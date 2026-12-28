@@ -79,6 +79,22 @@ extension _AsrServiceEventsHealth on AsrService {
     _flushPendingTakes();
   }
 
+  /// Restores ready health after a local-engine take that was stopped before
+  /// the engine was ready completed successfully through the stop-wait path.
+  /// [_sessionReady] stays gated by `session.isStopping`, so a stopping take
+  /// never raises health while it waits; only its successful completion
+  /// reports the engine is healthy again and clears a stale failure detail.
+  /// Queued takes are not flushed here.
+  void _sessionStopWaitReady(_TakeSessionHandle session) {
+    if (!_started || _shuttingDown) return;
+    _setHealth(AsrServiceHealth.ready);
+    _setDetail(
+      _withTransportNote(
+        AppL10n.current.asrHealthReady(session.transportLabel),
+      ),
+    );
+  }
+
   void _sessionRecovering(_TakeSessionHandle session, String detail) {
     if (!_started || _shuttingDown || session.isStopping) return;
     // The external enum stays at six values; "recovering" is represented as
@@ -125,6 +141,7 @@ extension _AsrServiceEventsHealth on AsrService {
     String text, {
     List<TranscriptSegment>? segments,
     String? draftText,
+    bool resultPartial = false,
   }) {
     _emit(
       AsrEvent(
@@ -134,6 +151,7 @@ extension _AsrServiceEventsHealth on AsrService {
         text: text,
         segments: segments,
         draftText: draftText,
+        resultPartial: resultPartial,
       ),
     );
   }
@@ -142,6 +160,7 @@ extension _AsrServiceEventsHealth on AsrService {
     _TakeSessionHandle session,
     String text, {
     List<TranscriptSegment>? segments,
+    bool resultPartial = false,
   }) {
     _emit(
       AsrEvent(
@@ -150,17 +169,23 @@ extension _AsrServiceEventsHealth on AsrService {
         fileId: session.fileId,
         text: text,
         segments: segments,
+        resultPartial: resultPartial,
       ),
     );
   }
 
-  void _emitError(_TakeSessionHandle session, String code) {
+  void _emitError(
+    _TakeSessionHandle session,
+    String code, {
+    bool resultPartial = false,
+  }) {
     _emit(
       AsrEvent(
         type: 'error',
         takeToken: session.token,
         fileId: session.fileId,
         code: code,
+        resultPartial: resultPartial,
       ),
     );
   }

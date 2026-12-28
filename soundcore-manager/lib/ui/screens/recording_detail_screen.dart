@@ -898,6 +898,64 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         ),
         if (deviceDeleteStatus != null)
           _DeviceDeleteStatusLine(status: deviceDeleteStatus),
+        if (recording.partial)
+          _detailColumn(
+            key: const ValueKey('transcript-partial-notice'),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.info_outline,
+                    size: 14,
+                    color: context.appColors.warning,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Text(
+                    l.detailTranscriptPartialNotice,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.meta.copyWith(
+                      color: context.appColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (recording.liveTranscriptionIssueKey != null)
+          _detailColumn(
+            key: const ValueKey('live-transcription-issue'),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.info_outline,
+                    size: 14,
+                    color: context.appColors.warning,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Text(
+                    l.detailLiveTranscriptionIssueHint,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppType.meta.copyWith(
+                      color: context.appColors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ValueListenableBuilder<LocalTranscriptionProgress?>(
           valueListenable: c.localTranscription,
           builder: (context, _, _) {

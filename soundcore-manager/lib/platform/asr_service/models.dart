@@ -22,6 +22,7 @@ class AsrEvent {
     this.code,
     this.segments,
     this.draftText,
+    this.resultPartial = false,
   });
 
   final String type; // partial | final | error
@@ -36,6 +37,10 @@ class AsrEvent {
 
   /// In-progress streaming draft for local live partials, when available.
   final String? draftText;
+
+  /// True when the live result covered audio the local engine reported as
+  /// truncated, so the text is known to be incomplete.
+  final bool resultPartial;
 
   bool get isPartial => type == 'partial';
   bool get isFinal => type == 'final';
@@ -280,26 +285,6 @@ class AsrLocalOpen {
   final String? unavailableReason;
 
   bool get isReady => client != null;
-}
-
-/// Callbacks supplied while a profile adapter transcribes one local file.
-@immutable
-class AsrLocalPcmCallbacks {
-  const AsrLocalPcmCallbacks({
-    required this.onProgress,
-    required this.isCancelled,
-    required this.verifyUnchanged,
-    required this.onNotice,
-    this.onSegments,
-  });
-
-  final void Function(double fraction) onProgress;
-  final bool Function() isCancelled;
-  final Future<void> Function() verifyUnchanged;
-  final void Function(String noticeKey) onNotice;
-
-  /// Optional timestamped segments produced by a provider that supports them.
-  final void Function(List<TranscriptSegment> segments)? onSegments;
 }
 
 /// User-facing failure from a profile-backed local transcription run.

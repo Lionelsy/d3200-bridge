@@ -26,8 +26,10 @@ import '../l10n/app_messages.dart';
 import '../platform/app_log.dart';
 import '../platform/app_paths.dart';
 import '../platform/asr_config.dart';
+import '../platform/asr_destination.dart';
 import '../platform/asr_local_transcription.dart';
 import '../platform/asr_profile.dart';
+import '../platform/asr_provider_adapter.dart';
 import '../platform/asr_provider_registry.dart';
 import '../platform/asr_secret_bundle.dart';
 import '../platform/asr_service.dart';
@@ -88,6 +90,8 @@ part 'recorder_controller/local_library.dart';
 part 'recorder_controller/local_facts_scan.dart';
 part 'recorder_controller/local_wav_cleanup.dart';
 part 'recorder_controller/playback_asr.dart';
+part 'recorder_controller/transcript_revocation.dart';
+part 'recorder_controller/transcription_authorization.dart';
 part 'recorder_controller/wifi_export.dart';
 
 /// Structured snapshot of [RecorderController.statusMessage] for rollback.
@@ -106,6 +110,7 @@ typedef _PreservedTakeTranscript = ({
   List<TranscriptSegment>? segments,
   int lastEndMs,
   int? fileId,
+  bool resultPartial,
 });
 
 /// Prefix armed when a new live ASR session attaches to an in-progress take
@@ -114,6 +119,7 @@ typedef _AsrResumePrefix = ({
   String text,
   List<TranscriptSegment>? segments,
   int offsetMs,
+  bool resultPartial,
 });
 
 /// Pending ASR final tracked after a take's transport ends, including any
@@ -126,6 +132,7 @@ typedef _PendingAsrFinalEntry = ({
   List<TranscriptSegment>? segments,
   String draftText,
   int? elapsedMs,
+  bool resultPartial,
 });
 
 /// Immutable snapshot of live/pending partial transcripts captured before an
@@ -138,6 +145,7 @@ typedef _AsrStopSnapshot = ({
     List<TranscriptSegment>? segments,
     String draftText,
     int? elapsedMs,
+    bool resultPartial,
   })? live,
   Map<int, _PendingAsrFinalEntry> pending,
 });
@@ -1026,6 +1034,16 @@ class RecorderController extends ChangeNotifier {
           (session?.finalizing ?? false) || _finalizingRecordings.containsKey(key),
       segments: segments,
       liveDraftText: liveDraftText,
+      partial: liveForCurrent
+          ? _livePartialResultPartial
+          : staleStored
+          ? false
+          : hasStored
+          ? (metadata?.partial == true)
+          : (preservedForCurrent?.resultPartial ?? false),
+      liveTranscriptionIssueKey: id == null
+          ? null
+          : _liveAsrIssueByFileId[id]?.key,
     );
   }
 
@@ -1253,6 +1271,21 @@ class RecorderController extends ChangeNotifier {
   List<TranscriptSegment>? _livePartialSegments;
   String _livePartialDraftText = '';
 
+  /// True when the current live partial covers audio the local engine reported
+  /// as truncated. Sticky within one take token; reset on a token edge and
+  /// when the live partial is cleared.
+  bool _livePartialResultPartial = false;
+
+  /// fileId -> the local-engine error that ended its live take without a
+  /// transcript, plus the take token that reported it. Shown on the detail
+  /// view as a generic saved-recording hint; never part of the menu snapshot.
+  /// FIFO-bounded; cleared by a stored final, a successful or kept-existing
+  /// offline transcription, a delete revocation, a newer take claiming the id
+  /// and the retirement of the stored token.
+  final Map<int, ({String key, int token})> _liveAsrIssueByFileId =
+      <int, ({String key, int token})>{};
+  static const int _liveAsrIssueMaxEntries = 64;
+
   /// fileId → 写入过 final 的 take token，用于同一 file 暂停续录时的
   /// 前后段拼接判定。只做展示/落库合并，不参与删除决策。
   final Map<int, int> _asrFinalTokenByFileId = {};
@@ -1309,12 +1342,73 @@ class RecorderController extends ChangeNotifier {
   /// while a disable/switch write was in flight.
   final Set<int> _asrFinalizedTokens = <int>{};
 
+  /// Take tokens revoked by a successful local delete of their recording.
+  /// A revoked token must never write transcript state, claim file ownership
+  /// or arm a resume prefix again. FIFO bounded; see
+  /// `recorder_controller/transcript_revocation.dart`.
+  final Set<int> _revokedAsrTokens = <int>{};
+  static const int _revokedAsrTokensMaxEntries = 1024;
+
+  /// Local export paths removed by a successful delete. Path-only transcript
+  /// writers (speaker rename, offline commit without a delete sequence) are
+  /// refused while the path stays here; a legitimate rewrite removes it.
+  final Set<String> _revokedTranscriptPaths = <String>{};
+  static const int _revokedTranscriptPathsMaxEntries = 512;
+
+  /// Delete sequence numbers recorded when a path / file id's local export
+  /// was deleted. An offline transcription captures the sequence at claim and
+  /// is refused when a later delete advanced the path or id sequence.
+  final Map<String, int> _transcriptPathDeleteSeq = <String, int>{};
+  final Map<int, int> _transcriptIdDeleteSeq = <int, int>{};
+  static const int _transcriptDeleteSeqMaxEntries = 512;
+  int _transcriptDeleteSeq = 0;
+
+  /// Author of the id-keyed transcript state written for a file id: the take
+  /// token for a take write, 0 for a non-take writer (offline transcription),
+  /// absent when the author is unknown (loaded from the transcript store).
+  /// The delete revoke pass uses it to tell a deleted take's late write from
+  /// a same-id survivor's write.
+  final Map<int, int> _idTranscriptAuthorTokenByFileId = <int, int>{};
+
+  /// Path the id-keyed author mirrored the same transcript into
+  /// (`transcriptsByPath`), when the write had a resolved path.
+  final Map<int, String> _idTranscriptAuthorPathByFileId = <int, String>{};
+
+  /// Monotonic write stamp for every id-keyed transcript write and the last
+  /// stamp per file id, so the delete revoke pass can tell whether a write
+  /// landed after its top-of-call snapshot.
+  int _idTranscriptWriteSeq = 0;
+  final Map<int, int> _idTranscriptWriteSeqByFileId = <int, int>{};
+  static const int _idTranscriptTrackingMaxEntries = 64;
+
+  /// Monotonic write stamp for speaker alias renames and the last stamp per
+  /// recording id and path, so a keep-id delete does not roll back a survivor
+  /// rename that landed while the delete was in flight.
+  int _transcriptAliasWriteSeq = 0;
+  final Map<int, int> _transcriptAliasWriteSeqByFileId = <int, int>{};
+  final Map<String, int> _transcriptAliasWriteSeqByPath = <String, int>{};
+  static const int _transcriptAliasWriteSeqMaxEntries = 512;
+
   /// Read-only view of the App-take provenance map.
   ///
   /// Local transcription never writes here (no token to prove); tests use this
   /// to assert exactly that.
   @visibleForTesting
   int? asrFinalTokenFor(int fileId) => _asrFinalTokenByFileId[fileId];
+
+  /// Read-only view of the file-ownership map (the newest take proven to own
+  /// the id's current bytes).
+  @visibleForTesting
+  int? asrOwnerTokenFor(int fileId) => _asrFileOwnerTokenByFileId[fileId];
+
+  /// Test-only gate awaited immediately before an export candidate is
+  /// unlinked by [deleteLocalExports].
+  ///
+  /// Tests hold the unlink open to prove that a late ASR write racing the
+  /// delete is revoked and cannot resurrect deleted text. It must stay `null`
+  /// in production; `kDebugMode` makes it inert otherwise.
+  @visibleForTesting
+  static Future<void> Function(String path)? debugDeleteBeforeUnlinkGate;
 
   // ── 本地文件转写（用户显式触发；与实时 take / PcmTap 完全隔离） ──
 
@@ -1325,6 +1419,9 @@ class RecorderController extends ChangeNotifier {
   /// await** [AsrService.openLocalTranscription]（Key 读取是异步的，否则
   /// 两次点击会同时通过 `value == null` 的并发守卫），不可用/取消/
   /// 异常统一在 `finally` 释放并补一次结束通知。
+  /// Profile mode loads the profile document before the destination snapshot;
+  /// the core re-checks `localTranscription.value != null` after that await so
+  /// two rapid starts still cannot both claim the single job.
   Future<LocalTranscriptionOutcome> transcribeLocalExport(String path) async {
     if (_disposed) {
       return LocalTranscriptionOutcome.failed(AppL10n.current.errorAppExiting);
@@ -1334,16 +1431,27 @@ class RecorderController extends ChangeNotifier {
         AppL10n.current.errorTranscriptionBusy,
       );
     }
-    return _transcribeLocalExportCore(path);
+    await _ensureTranscriptionProfilesLoaded();
+    return _transcribeLocalExportCore(
+      path,
+      authorization: _transcriptionAuthorization(),
+    );
   }
 
   Future<LocalTranscriptionOutcome> _transcribeLocalExportCore(
-    String path,
-  ) async {
+    String path, {
+    required _TranscriptionAuthorization? authorization,
+    bool fromBatch = false,
+  }) async {
     if (_disposed) {
       return LocalTranscriptionOutcome.failed(AppL10n.current.errorAppExiting);
     }
     if (localTranscription.value != null) {
+      return LocalTranscriptionOutcome.failed(
+        AppL10n.current.errorTranscriptionBusy,
+      );
+    }
+    if (!fromBatch && _batchTranscriptionRunning) {
       return LocalTranscriptionOutcome.failed(
         AppL10n.current.errorTranscriptionBusy,
       );
@@ -1375,6 +1483,11 @@ class RecorderController extends ChangeNotifier {
         AppL10n.current.errorTranscriptStoreUnreadable,
       );
     }
+    // A new task supersedes any paused batch waiting for a decision.
+    _pendingTranscriptionApproval = null;
+    // Capture the delete sequence at the synchronous claim: a local delete
+    // that records a path/id sequence after this point invalidates the commit.
+    final deleteSeqFloor = _transcriptDeleteSeq;
     _localTranscription.value = LocalTranscriptionProgress(
       fileId: fileId,
       path: path,
@@ -1382,6 +1495,32 @@ class RecorderController extends ChangeNotifier {
     );
     notifyListeners(); // 开始边沿：本任务唯一一次
     var localSecrets = const <String>[];
+    _TranscriptionLoss? observedLoss;
+    bool cancelRequested() =>
+        _disposed || (_localTranscription.value?.cancelling ?? false);
+    LocalTranscriptionOutcome cancelledOutcome() => LocalTranscriptionOutcome(
+      status: LocalTranscriptionStatus.cancelled,
+      message: AppL10n.current.detailTranscribeCancelled,
+    );
+    // Records the first observed loss; never records while the user is
+    // cancelling, so an explicit cancel keeps its cancelled outcome.
+    _TranscriptionLoss? lossNow() {
+      if (cancelRequested()) return null;
+      final loss = _transcriptionLoss(authorization);
+      if (loss != null) observedLoss ??= loss;
+      return loss;
+    }
+
+    LocalTranscriptionOutcome? pausedIfLost() {
+      final loss = observedLoss ?? lossNow();
+      if (loss == null) return null;
+      return _pausedLocalTranscriptionOutcome(
+        auth: authorization,
+        loss: loss,
+        remainingPaths: <String>[path],
+      );
+    }
+
     try {
       // The constructor starts `_loadPersistedTranscripts()` unawaited, so at
       // this point `_transcriptsLoadFailed` may still be the default `false`
@@ -1394,30 +1533,41 @@ class RecorderController extends ChangeNotifier {
       // this await on purpose — joining the load before the claim would
       // reopen the double-start race.
       await _transcriptsLoaded;
-      if (_disposed || (_localTranscription.value?.cancelling ?? false)) {
-        return LocalTranscriptionOutcome(
-          status: LocalTranscriptionStatus.cancelled,
-          message: AppL10n.current.detailTranscribeCancelled,
-        );
-      }
+      if (cancelRequested()) return cancelledOutcome();
       if (_transcriptsLoadFailed) {
         return LocalTranscriptionOutcome.failed(
           AppL10n.current.errorTranscriptStoreUnreadable,
         );
       }
+      // (i) A destination change before opening sends nothing at all.
+      final preOpenLoss = pausedIfLost();
+      if (preOpenLoss != null) return preOpenLoss;
       final open = await _asr.openLocalTranscription();
-      if (_disposed || (_localTranscription.value?.cancelling ?? false)) {
-        return LocalTranscriptionOutcome(
-          status: LocalTranscriptionStatus.cancelled,
-          message: AppL10n.current.detailTranscribeCancelled,
-        );
-      }
+      if (cancelRequested()) return cancelledOutcome();
+      // (iv) Re-check after the handle opened, before any request.
+      final postOpenLoss = pausedIfLost();
+      if (postOpenLoss != null) return postOpenLoss;
       if (!open.isReady) {
         return LocalTranscriptionOutcome.failed(
           open.unavailableReason ?? AppL10n.current.asrHealthNotConfigured,
         );
       }
       final client = open.client!;
+      // (vi) Defensive: the handle captured a destination that differs from
+      // the authorized one (for example one that appeared while opening).
+      final clientDestination = client.destination;
+      if (authorization != null &&
+          clientDestination != authorization.destination) {
+        final loss =
+            observedLoss ??
+            _transcriptionLoss(authorization) ??
+            _TranscriptionLoss(off: false, next: clientDestination);
+        return _pausedLocalTranscriptionOutcome(
+          auth: authorization,
+          loss: loss,
+          remainingPaths: <String>[path],
+        );
+      }
       localSecrets = client.secretValues.isEmpty && client.bearer != null
           ? <String>[client.bearer!]
           : client.secretValues;
@@ -1426,9 +1576,46 @@ class RecorderController extends ChangeNotifier {
         if (key.isNotEmpty && !noticeKeys.contains(key)) noticeKeys.add(key);
       }
 
+      bool transcribeCancelled() {
+        if (cancelRequested()) return true;
+        return lossNow() != null;
+      }
+
       List<TranscriptSegment>? localSegments;
-      final text = client.supportsWholeFilePcm
-          ? await const LocalTranscriptionService().transcribeWholeFile(
+      final String text;
+      if (client.supportsBoundedPcm) {
+        text = await const LocalTranscriptionService().transcribeBounded(
+          path: path,
+          run: (file, callbacks) => client.transcribeBounded(
+            file,
+            AsrLocalPcmCallbacks(
+              onProgress: callbacks.onProgress,
+              isCancelled: callbacks.isCancelled,
+              verifyUnchanged: callbacks.verifyUnchanged,
+              onNotice: (key) {
+                recordNotice(key);
+                callbacks.onNotice(key);
+              },
+              onSegments: (segments) {
+                localSegments = List<TranscriptSegment>.unmodifiable(segments);
+              },
+            ),
+          ),
+          onProgress: (uploaded, fraction) {
+            if (_disposed) return;
+            final job = _localTranscription.value;
+            if (job == null || job.path != path) return;
+            _localTranscription.value = job.copyWith(
+              uploadedChunks: uploaded,
+              fraction: fraction,
+              starting: false,
+            );
+          },
+          isCancelled: transcribeCancelled,
+          onNotice: recordNotice,
+        );
+      } else if (client.supportsWholeFilePcm) {
+        text = await const LocalTranscriptionService().transcribeWholeFile(
               path: path,
               run: (pcm16k, {
                 required onProgress,
@@ -1462,12 +1649,11 @@ class RecorderController extends ChangeNotifier {
                   starting: false,
                 );
               },
-              isCancelled: () =>
-                  _disposed ||
-                  (_localTranscription.value?.cancelling ?? false),
+              isCancelled: transcribeCancelled,
               onNotice: recordNotice,
-            )
-          : await const LocalTranscriptionService().transcribe(
+            );
+      } else {
+        text = await const LocalTranscriptionService().transcribe(
               path: path,
               settings: client.settings,
               upload: client.upload,
@@ -1482,20 +1668,44 @@ class RecorderController extends ChangeNotifier {
                   starting: false,
                 );
               },
-              isCancelled: () =>
-                  _disposed ||
-                  (_localTranscription.value?.cancelling ?? false),
+              isCancelled: transcribeCancelled,
             );
+      }
+      // (x) Never commit (or even evaluate) a result after a loss or a cancel.
+      if (cancelRequested()) return cancelledOutcome();
+      final postTranscribeLoss = pausedIfLost();
+      if (postTranscribeLoss != null) return postTranscribeLoss;
+      final noticeKey = _selectLocalNoticeKey(noticeKeys);
+      final notice = noticeKey == null
+          ? null
+          : _localTranscriptionNoticeText(noticeKey);
+      final partial = noticeKeys.any(_isLocalPartialNoticeKey);
       final trimmed = text.trim();
       if (trimmed.isEmpty) {
+        // A partial result may never erase an existing complete transcript and
+        // may never write empty text over it; otherwise empty text fails
+        // before commit.
+        if (partial &&
+            _hasCompleteExistingTranscript(fileId: fileId, path: path)) {
+          final preApplyLoss = pausedIfLost();
+          if (preApplyLoss != null) return preApplyLoss;
+          return await _applyLocalTranscript(
+            fileId: fileId,
+            path: path,
+            text: '',
+            segments: localSegments,
+            notice: notice,
+            noticeKey: noticeKey,
+            deleteSeqFloor: deleteSeqFloor,
+            partial: true,
+          );
+        }
         return LocalTranscriptionOutcome.failed(
           AppL10n.current.errorTranscriptionEmpty,
         );
       }
-      final noticeKey = noticeKeys.isEmpty ? null : noticeKeys.first;
-      final notice = noticeKey == null
-          ? null
-          : _localTranscriptionNoticeText(noticeKey);
+      final preApplyLoss = pausedIfLost();
+      if (preApplyLoss != null) return preApplyLoss;
       return await _applyLocalTranscript(
         fileId: fileId,
         path: path,
@@ -1503,13 +1713,23 @@ class RecorderController extends ChangeNotifier {
         segments: localSegments,
         notice: notice,
         noticeKey: noticeKey,
+        deleteSeqFloor: deleteSeqFloor,
+        partial: partial,
       );
     } on LocalTranscriptionCancelled {
-      return LocalTranscriptionOutcome(
-        status: LocalTranscriptionStatus.cancelled,
-        message: AppL10n.current.detailTranscribeCancelled,
-      );
+      if (_disposed) return cancelledOutcome();
+      final loss = observedLoss ?? lossNow();
+      if (loss != null) {
+        return _pausedLocalTranscriptionOutcome(
+          auth: authorization,
+          loss: loss,
+          remainingPaths: <String>[path],
+        );
+      }
+      return cancelledOutcome();
     } on AsrLocalProfileException catch (error) {
+      final lost = pausedIfLost();
+      if (lost != null) return lost;
       final base = redactAsrSecretText(
         error.message,
         secrets: localSecrets,
@@ -1521,14 +1741,37 @@ class RecorderController extends ChangeNotifier {
         notice == null ? base : '$base\n$notice',
       );
     } on LocalTranscriptionFailure catch (error) {
+      final lost = pausedIfLost();
+      if (lost != null) return lost;
       return LocalTranscriptionOutcome.failed(
         redactAsrSecretText(error.message, secrets: localSecrets),
       );
     } on AsrTransportException catch (error) {
+      final lost = pausedIfLost();
+      if (lost != null) return lost;
       return LocalTranscriptionOutcome.failed(
         redactAsrSecretText(error.message, secrets: localSecrets),
       );
+    } on FileSystemException catch (error) {
+      // A raw I/O error from reading the recording names the absolute path.
+      // The bounded and whole-file clients already report a localized cause;
+      // this covers the remaining legacy reader, on screen and in the log.
+      final lost = pausedIfLost();
+      if (lost != null) return lost;
+      final osError = error.osError?.errorCode;
+      stderr.writeln(
+        '[Asr] local transcription failed: ${error.runtimeType}'
+        '${osError == null ? '' : ' (OS Error: $osError)'}',
+      );
+      final l = AppL10n.current;
+      return LocalTranscriptionOutcome.failed(
+        error is PathNotFoundException
+            ? l.errorRecordingFileMissing
+            : l.asrLocalFileUnreadable,
+      );
     } catch (error) {
+      final lost = pausedIfLost();
+      if (lost != null) return lost;
       final safe = redactAsrSecretText('$error', secrets: localSecrets);
       stderr.writeln('[Asr] local transcription failed: $safe');
       return LocalTranscriptionOutcome.failed(
@@ -1542,13 +1785,41 @@ class RecorderController extends ChangeNotifier {
     }
   }
 
+  /// Notice keys that mark the transcription result as known-incomplete, in
+  /// selector priority order.
+  static const List<String> _localPartialNoticeKeys = <String>[
+    'settingsAsrLocalTruncatedNotice',
+    'settingsAsrLocalPartialNotice',
+  ];
+
+  bool _isLocalPartialNoticeKey(String key) =>
+      _localPartialNoticeKeys.contains(key);
+
   String? _localTranscriptionNoticeText(String key) {
     final l = AppL10n.current;
     return switch (key) {
       'settingsAsrFallbackIatNotice' => l.settingsAsrFallbackIatNotice,
       'settingsAsrLocalPartialNotice' => l.settingsAsrLocalPartialNotice,
+      'settingsAsrLocalTruncatedNotice' => l.settingsAsrLocalTruncatedNotice,
       _ => null,
     };
+  }
+
+  /// Selects the notice key shown for one offline transcription run.
+  ///
+  /// Priority: the truncated key, then the failed-segment partial key, then
+  /// the first key with rendered notice text, then the first raw key. Returns
+  /// null when no notice was recorded.
+  String? _selectLocalNoticeKey(Iterable<String> keys) {
+    final list = keys.toList(growable: false);
+    if (list.isEmpty) return null;
+    for (final preferred in _localPartialNoticeKeys) {
+      if (list.contains(preferred)) return preferred;
+    }
+    for (final key in list) {
+      if (_localTranscriptionNoticeText(key) != null) return key;
+    }
+    return list.first;
   }
 
   /// 请求取消当前本地转写；只翻窄信号（UI 由 ValueListenableBuilder 刷新），
@@ -1638,18 +1909,25 @@ class RecorderController extends ChangeNotifier {
     _batchTranscriptionRunning = true;
     _batchTranscriptionCancelRequested = false;
     _batchProgress = null;
+    // A new task supersedes any paused batch waiting for a decision.
+    _pendingTranscriptionApproval = null;
     notifyListeners();
 
     var transcribed = 0;
     var unpersisted = 0;
+    var keptExisting = 0;
     var partialNoticeCount = 0;
     String? firstNotice;
     var skipped = 0;
     var cancelled = false;
     final failed = <BatchTranscriptionFailure>[];
     final remainingPaths = <String>[];
+    _TranscriptionAuthorization? authorization;
+    _TranscriptionLoss? pausedLoss;
 
     try {
+      await _ensureTranscriptionProfilesLoaded();
+      authorization = _transcriptionAuthorization();
       if (autoTransferActive) {
         await _yieldAutoTransfer();
       }
@@ -1690,6 +1968,13 @@ class RecorderController extends ChangeNotifier {
           }
           if (_batchTranscriptionCancelRequested) {
             cancelled = true;
+            remainingPaths.addAll(requested.skip(i));
+            break;
+          }
+          // No new item may start once the authorized destination changed.
+          final topLoss = _transcriptionLoss(authorization);
+          if (topLoss != null) {
+            pausedLoss = topLoss;
             remainingPaths.addAll(requested.skip(i));
             break;
           }
@@ -1751,10 +2036,15 @@ class RecorderController extends ChangeNotifier {
           if (autoTransferActive) {
             await _yieldAutoTransfer();
           }
-          final outcome = await _transcribeLocalExportCore(path);
+          final outcome = await _transcribeLocalExportCore(
+            path,
+            authorization: authorization,
+            fromBatch: true,
+          );
           if (_disposed) {
             if (outcome.status != LocalTranscriptionStatus.done &&
-                outcome.status != LocalTranscriptionStatus.doneUnpersisted) {
+                outcome.status != LocalTranscriptionStatus.doneUnpersisted &&
+                outcome.status != LocalTranscriptionStatus.keptExisting) {
               remainingPaths.add(path);
             }
             remainingPaths.addAll(requested.skip(i + 1));
@@ -1773,17 +2063,38 @@ class RecorderController extends ChangeNotifier {
                 partialNoticeCount++;
                 firstNotice ??= outcome.notice;
               }
+            case LocalTranscriptionStatus.keptExisting:
+              keptExisting++;
+              if (outcome.notice != null && outcome.notice!.isNotEmpty) {
+                partialNoticeCount++;
+                firstNotice ??= outcome.notice;
+              }
             case LocalTranscriptionStatus.cancelled:
               cancelled = true;
               remainingPaths.add(path);
               remainingPaths.addAll(requested.skip(i + 1));
+              i = requested.length;
+            case LocalTranscriptionStatus.destinationChanged:
+              pausedLoss = _TranscriptionLoss(
+                off: outcome.destinationOff,
+                next: outcome.newDestination,
+              );
+              remainingPaths.addAll(requested.skip(i));
               i = requested.length;
             case LocalTranscriptionStatus.failed:
               failed.add((path: path, reason: outcome.message));
               remainingPaths.add(path);
           }
         }
-        if (_batchTranscriptionCancelRequested) {
+        if (pausedLoss != null) {
+          _pendingTranscriptionApproval = PendingTranscriptionApproval(
+            remainingPaths: List<String>.unmodifiable(remainingPaths),
+            overwriteExisting: overwriteExisting,
+            previousDestination: authorization?.destination,
+            newDestination: pausedLoss.next,
+            destinationOff: pausedLoss.off,
+          );
+        } else if (_batchTranscriptionCancelRequested) {
           cancelled = true;
         }
       }
@@ -1808,37 +2119,131 @@ class RecorderController extends ChangeNotifier {
       unpersisted: unpersisted,
       partialNoticeCount: partialNoticeCount,
       firstNotice: firstNotice,
+      keptExisting: keptExisting,
+      destinationChanged: pausedLoss != null,
+      destinationOff: pausedLoss?.off ?? false,
+      previousDestination: pausedLoss == null
+          ? null
+          : authorization?.destination,
+      newDestination: pausedLoss?.next,
     );
+  }
+
+  /// The paused batch waiting for a destination decision, if any.
+  PendingTranscriptionApproval? get pendingTranscriptionApproval =>
+      _pendingTranscriptionApproval;
+
+  /// Approves the pending destination change and continues the paused batch.
+  ///
+  /// Returns null when there is nothing pending. When the active destination
+  /// is neither the one the pause reported nor the one the batch started
+  /// with, the approval stays paused with the updated destination and sends
+  /// nothing. Otherwise the remaining items run as a fresh batch whose new
+  /// destination snapshot is the explicit consent.
+  Future<BatchTranscriptionOutcome?>
+  approvePendingTranscriptionDestination() async {
+    final pending = _pendingTranscriptionApproval;
+    if (pending == null || _disposed) return null;
+    final current = _asr.localTranscriptionDestination;
+    if (pending.destinationOff) {
+      if (!asrEnabled) {
+        // The modal dialog cannot turn ASR back on: keep waiting with no
+        // request leaving until the user cancels and re-runs transcription.
+        return _pausedBatchOutcomeFromPending(pending);
+      }
+      if (current != null &&
+          (current == pending.previousDestination ||
+              current == pending.newDestination)) {
+        _pendingTranscriptionApproval = null;
+        return transcribeLocalExports(
+          pending.remainingPaths,
+          overwriteExisting: pending.overwriteExisting,
+        );
+      }
+      final updated = PendingTranscriptionApproval(
+        remainingPaths: pending.remainingPaths,
+        overwriteExisting: pending.overwriteExisting,
+        previousDestination: pending.previousDestination,
+        newDestination: current,
+        destinationOff: false,
+      );
+      _pendingTranscriptionApproval = updated;
+      return _pausedBatchOutcomeFromPending(updated);
+    }
+    if (current == pending.newDestination ||
+        current == pending.previousDestination) {
+      _pendingTranscriptionApproval = null;
+      return transcribeLocalExports(
+        pending.remainingPaths,
+        overwriteExisting: pending.overwriteExisting,
+      );
+    }
+    final updated = PendingTranscriptionApproval(
+      remainingPaths: pending.remainingPaths,
+      overwriteExisting: pending.overwriteExisting,
+      previousDestination: pending.previousDestination,
+      newDestination: current,
+      destinationOff: false,
+    );
+    _pendingTranscriptionApproval = updated;
+    return _pausedBatchOutcomeFromPending(updated);
+  }
+
+  /// Cancels the remaining items of a paused batch and returns their paths.
+  List<String> cancelPendingTranscriptionDestination() {
+    final pending = _pendingTranscriptionApproval;
+    if (pending == null) return const <String>[];
+    _pendingTranscriptionApproval = null;
+    return List<String>.unmodifiable(pending.remainingPaths);
   }
 
   /// Download one device recording (when not already complete locally) and
   /// immediately transcribe it offline.
+  ///
+  /// Profile mode loads the profile document on demand before the configured
+  /// check, like the batch and single-file entries. Another task may claim
+  /// during that await, so the synchronous guards run again afterwards and
+  /// neither the claim nor the pending clear happens before the configured
+  /// check.
   Future<LocalTranscriptionOutcome> downloadAndTranscribeDeviceFile(
     OfflineFileEntry file,
   ) async {
-    if (_disposed) {
-      return LocalTranscriptionOutcome.failed(AppL10n.current.errorAppExiting);
+    LocalTranscriptionOutcome? preGuardRejection() {
+      if (_disposed) {
+        return LocalTranscriptionOutcome.failed(
+          AppL10n.current.errorAppExiting,
+        );
+      }
+      if (_downloadAndTranscribeRunning ||
+          _batchTranscriptionRunning ||
+          localTranscription.value != null) {
+        return LocalTranscriptionOutcome.failed(
+          AppL10n.current.errorTranscriptionBusy,
+        );
+      }
+      final hardBlocked =
+          _nonAutoTransferMutationBlockedReason ??
+          (_wavCleanupRunning ? M.wavCleanupRunning : null);
+      if (hardBlocked != null) {
+        return LocalTranscriptionOutcome.failed(
+          hardBlocked.text(AppL10n.current),
+        );
+      }
+      if (_liveProcessing ||
+          _isRecordingAudioLocked(file.fileId, localPathFor(file.fileId))) {
+        return LocalTranscriptionOutcome.failed(
+          M.blockedWaitForSave.text(AppL10n.current),
+        );
+      }
+      return null;
     }
-    if (_downloadAndTranscribeRunning ||
-        _batchTranscriptionRunning ||
-        localTranscription.value != null) {
-      return LocalTranscriptionOutcome.failed(
-        AppL10n.current.errorTranscriptionBusy,
-      );
-    }
-    final hardBlocked =
-        _nonAutoTransferMutationBlockedReason ??
-        (_wavCleanupRunning ? M.wavCleanupRunning : null);
-    if (hardBlocked != null) {
-      return LocalTranscriptionOutcome.failed(
-        hardBlocked.text(AppL10n.current),
-      );
-    }
-    if (_liveProcessing ||
-        _isRecordingAudioLocked(file.fileId, localPathFor(file.fileId))) {
-      return LocalTranscriptionOutcome.failed(
-        M.blockedWaitForSave.text(AppL10n.current),
-      );
+
+    final initialRejection = preGuardRejection();
+    if (initialRejection != null) return initialRejection;
+    if (_asr.profilesEnabled && !_asr.profilesLoaded) {
+      await _ensureTranscriptionProfilesLoaded();
+      final racedRejection = preGuardRejection();
+      if (racedRejection != null) return racedRejection;
     }
     if (!asrConfigured) {
       return LocalTranscriptionOutcome.failed(
@@ -1852,6 +2257,9 @@ class RecorderController extends ChangeNotifier {
     }
 
     _downloadAndTranscribeRunning = true;
+    // A new task supersedes any paused batch waiting for a decision.
+    _pendingTranscriptionApproval = null;
+    final authorization = _transcriptionAuthorization();
     try {
       if (autoTransferActive) {
         await _yieldAutoTransfer();
@@ -1884,7 +2292,10 @@ class RecorderController extends ChangeNotifier {
         }
         final resolvedPath = localPathFor(file.fileId) ?? existingPath;
         if (!ExportCatalog.isEncryptedRawPath(resolvedPath)) {
-          return await transcribeLocalExport(resolvedPath);
+          return await _transcribeLocalExportCore(
+            resolvedPath,
+            authorization: authorization,
+          );
         }
       }
 
@@ -1957,7 +2368,10 @@ class RecorderController extends ChangeNotifier {
           AppL10n.current.libraryEncryptedCannotTranscribe,
         );
       }
-      return await transcribeLocalExport(localPath);
+      return await _transcribeLocalExportCore(
+        localPath,
+        authorization: authorization,
+      );
     } finally {
       _downloadAndTranscribeRunning = false;
       if (!_disposed) _scheduleAutoTransferMissing();
@@ -2659,6 +3073,9 @@ class RecorderController extends ChangeNotifier {
     String speakerId,
     String value,
   ) async {
+    if (!_transcriptWriteAllowed(path: path, source: 'speaker_rename')) {
+      throw ArgumentError(AppL10n.current.errorSpeakerNotFound);
+    }
     final id = speakerId.trim();
     final raw = _rawTranscriptForPath(path);
     if (id.isEmpty ||
@@ -2694,6 +3111,7 @@ class RecorderController extends ChangeNotifier {
     if (fileId != null) {
       _setSpeakerAlias(speakerAliasesByFileId, fileId, id, alias, defaultLabel);
     }
+    _noteSpeakerAliasWrite(path: path, fileId: fileId);
     notifyListeners();
     await _persistTranscripts();
   }
@@ -5823,6 +6241,11 @@ class RecorderController extends ChangeNotifier {
   bool _batchTranscriptionRunning = false;
   bool _batchTranscriptionCancelRequested = false;
 
+  /// Paused batch waiting for the user to approve its new destination or
+  /// cancel the remaining items. In-memory only; see
+  /// `recorder_controller/transcription_authorization.dart`.
+  PendingTranscriptionApproval? _pendingTranscriptionApproval;
+
   /// True while [transcribeLocalExports] owns a serial batch transcription.
   bool get batchTranscriptionActive => _batchTranscriptionRunning;
 
@@ -8020,6 +8443,10 @@ class RecorderController extends ChangeNotifier {
     Iterable<String> paths,
   ) async {
     final selected = paths.toSet();
+    // First synchronous action: snapshot the id-keyed (and preferred-path)
+    // transcript state before any refusal gate or await, so a same-id survivor
+    // can be restored if a late ASR write lands while this delete is in flight.
+    final transcriptDeleteSnapshot = _snapshotTranscriptStateForDelete(selected);
     // D24: an export / Wi‑Fi session / auto transfer / BLE pull owns the
     // catalog and the wire. Refuse the whole batch before touching any file.
     final mutationBlocked = _localMutationBlockedReason;
@@ -8277,6 +8704,10 @@ class RecorderController extends ChangeNotifier {
             // catalogue row, transcript and device-delete intent.
             var deletedNow = false;
             try {
+              if (kDebugMode) {
+                final gate = RecorderController.debugDeleteBeforeUnlinkGate;
+                if (gate != null) await gate(candidate);
+              }
               await File(candidate).delete();
               deletedNow = true;
             } on PathNotFoundException {
@@ -8359,7 +8790,10 @@ class RecorderController extends ChangeNotifier {
       // Per-id deferred transcript decision: id-keyed state survives only when
       // a surviving same-id path of a different recording still needs it.
       // Any failed selected path of the id keeps the id-keyed state untouched
-      // (fail closed).
+      // (fail closed). This whole pass is synchronous: the transcript
+      // revocation must be in place before any later await opens a window for
+      // a late ASR write.
+      final markerRemovalIds = <int>[];
       for (final entry in deletedByPathId.entries) {
         final id = entry.key;
         if (failedIds.contains(id)) continue;
@@ -8394,6 +8828,11 @@ class RecorderController extends ChangeNotifier {
                 (deletedCandidates.contains(session.path) ||
                     removedSelectedPaths.contains(session.path)),
           );
+          _revokeTranscriptsForKeepIdDelete(
+            id: id,
+            deletedPaths: deletedCandidates,
+            snapshot: transcriptDeleteSnapshot[id],
+          );
           continue;
         }
         _tombstoneTranscriptFileId(id);
@@ -8402,14 +8841,6 @@ class RecorderController extends ChangeNotifier {
         speakerAliasesByFileId.remove(id);
         _transcriptMetadata.remove('file:$id');
         _recordingTranslations.remove('file:$id');
-        // A deleted local export must not leave a marker that could later
-        // suppress conversion for this id.
-        try {
-          await (await _wavMarkerStore()).remove(id);
-        } catch (error) {
-          debugPrint('[Exports] wav cleanup marker removal failed for $id: '
-              '${error.runtimeType}');
-        }
         _wavCleanupLabels.remove(id);
         _recordingSessions.removeWhere(
           (_, session) =>
@@ -8418,6 +8849,22 @@ class RecorderController extends ChangeNotifier {
                   (deletedCandidates.contains(session.path) ||
                       ExportCatalog.fileIdFromPath(session.path!) == id)),
         );
+        _revokeTranscriptsForDeletedId(
+          id: id,
+          deletedPaths: deletedCandidates,
+        );
+        markerRemovalIds.add(id);
+      }
+      // A deleted local export must not leave a marker that could later
+      // suppress conversion for this id. The marker store is async, so the
+      // removal runs after the synchronous revoke pass above.
+      for (final id in markerRemovalIds) {
+        try {
+          await (await _wavMarkerStore()).remove(id);
+        } catch (error) {
+          debugPrint('[Exports] wav cleanup marker removal failed for $id: '
+              '${error.runtimeType}');
+        }
       }
       // Every selected path is resolved now. Only ids whose local copies are
       // all gone lose their delete intent; a failed id keeps its claim,
@@ -10695,6 +11142,7 @@ class RecorderController extends ChangeNotifier {
     _disposed = true;
     _batchTranscriptionCancelRequested = true;
     _batchProgress = null;
+    _pendingTranscriptionApproval = null;
     final flushSettled = _deviceDeleteFlushSettled;
     _deviceDeleteFlushSettled = null;
     if (flushSettled != null && !flushSettled.isCompleted) {

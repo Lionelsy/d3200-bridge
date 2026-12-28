@@ -11,7 +11,27 @@ import '../audio/opus_pcm_decoder.dart';
 import '../l10n/app_l10n.dart';
 import '../state/asr_local_notification.dart';
 import 'asr_config.dart';
+import 'asr_destination.dart';
+import 'asr_pcm_source.dart';
 import 'asr_transport.dart';
+
+/// Renders one destination identity for the user.
+///
+/// Thin wrapper over [describeTranscriptionDestination] for libraries that
+/// already import this file but cannot import `asr_destination.dart` (the
+/// files-screen part files take their imports from `files_screen.dart`).
+String describeLocalTranscriptionDestination(
+  AppLocalizations l,
+  TranscriptionDestination? destination, {
+  required bool off,
+}) => describeTranscriptionDestination(l, destination, off: off);
+
+/// Renders which identity fields changed between two destinations.
+String describeLocalTranscriptionDestinationChange(
+  AppLocalizations l,
+  TranscriptionDestination previous,
+  TranscriptionDestination next,
+) => describeTranscriptionDestinationChange(l, previous, next);
 
 /// One 16 kHz PCM16 mono WAV chunk in, recognized text out.
 typedef WavChunkUpload = Future<String> Function(List<int> wavBytes);
@@ -70,7 +90,14 @@ class LocalTranscriptionCancelled implements Exception {
   String toString() => 'LocalTranscriptionCancelled';
 }
 
-enum LocalTranscriptionStatus { done, doneUnpersisted, cancelled, failed }
+enum LocalTranscriptionStatus {
+  done,
+  doneUnpersisted,
+  cancelled,
+  failed,
+  keptExisting,
+  destinationChanged,
+}
 
 /// Narrow progress signal for one local transcription job.
 ///
@@ -131,12 +158,19 @@ class LocalTranscriptionOutcome {
     this.text = '',
     this.notice,
     this.noticeKey,
+    this.partial = false,
+    this.destinationChanged = false,
+    this.destinationOff = false,
+    this.previousDestination,
+    this.newDestination,
+    this.remainingPaths = const <String>[],
   });
 
   factory LocalTranscriptionOutcome.done(
     String text, {
     String? notice,
     String? noticeKey,
+    bool partial = false,
   }) => LocalTranscriptionOutcome(
     status: LocalTranscriptionStatus.done,
     message: notice == null
@@ -145,13 +179,20 @@ class LocalTranscriptionOutcome {
     text: text,
     notice: notice,
     noticeKey: noticeKey,
+    partial: partial,
   );
 
   const LocalTranscriptionOutcome.failed(this.message)
     : status = LocalTranscriptionStatus.failed,
       text = '',
       notice = null,
-      noticeKey = null;
+      noticeKey = null,
+      partial = false,
+      destinationChanged = false,
+      destinationOff = false,
+      previousDestination = null,
+      newDestination = null,
+      remainingPaths = const <String>[];
 
   final LocalTranscriptionStatus status;
 
@@ -166,6 +207,28 @@ class LocalTranscriptionOutcome {
 
   /// Semantic ARB key backing [notice], when one exists.
   final String? noticeKey;
+
+  /// True when the result (or, for [LocalTranscriptionStatus.keptExisting],
+  /// the rejected replacement) is known to be incomplete.
+  final bool partial;
+
+  /// True when a running task paused because its authorized destination
+  /// changed; [remainingPaths] lists the items still to transcribe.
+  final bool destinationChanged;
+
+  /// True when the pause is because transcription was turned off.
+  final bool destinationOff;
+
+  /// Destination the task was authorized to use; null when no destination was
+  /// available at start.
+  final TranscriptionDestination? previousDestination;
+
+  /// Destination observed after the change; null when transcription is off or
+  /// no destination is available.
+  final TranscriptionDestination? newDestination;
+
+  /// Paths not transcribed by this call (the paused task's remaining work).
+  final List<String> remainingPaths;
 }
 
 /// Splits a 16 kHz PCM16 stream into fixed-size upload chunks.
@@ -238,7 +301,7 @@ class WavPcm16Header {
   static WavPcm16Header? parse(Uint8List header, int fileLength) {
     if (!OggOpus.isWav(header)) return null;
     if (header.length < headerBytes) return null;
-    if (!_formatSupported(header)) return null;
+    if (!formatSupported(header)) return null;
     final data = ByteData.sublistView(header);
     final declared = data.getUint32(40, Endian.little);
     final available = math.max(0, fileLength - headerBytes);
@@ -252,7 +315,7 @@ class WavPcm16Header {
   }
 
   /// PCM (1), mono, 16-bit, 16 kHz or 48 kHz, and a literal `data` tag.
-  static bool _formatSupported(Uint8List header) {
+  static bool formatSupported(Uint8List header) {
     if (header.length < headerBytes) return false;
     final data = ByteData.sublistView(header);
     final audioFormat = data.getUint16(20, Endian.little);
@@ -354,7 +417,7 @@ class LocalPcm16Reader {
       }
       final parsed = WavPcm16Header.parse(header, length);
       if (parsed == null) {
-        if (!WavPcm16Header._formatSupported(header)) {
+        if (!WavPcm16Header.formatSupported(header)) {
           throw LocalTranscriptionFailure(
             AppL10n.current.asrLocalUnsupportedWav,
           );
@@ -896,6 +959,174 @@ class LocalTranscriptionService {
       progressTimer?.cancel();
       pollTimer?.cancel();
       await reader.close();
+    }
+  }
+
+  /// Transcribes one local file through a bounded [LocalPcm16File] run.
+  ///
+  /// Unlike [transcribeWholeFile], the decoded PCM never accumulates in one
+  /// buffer: each provider pulls 16 kHz PCM segments from [LocalPcm16File].
+  /// Empty valid WAV files return `''` without invoking [run].
+  Future<String> transcribeBounded({
+    required String path,
+    required BoundedPcmRun run,
+    void Function(int uploadedChunks, double fraction)? onProgress,
+    bool Function()? isCancelled,
+    Future<void>? cancelSignal,
+    void Function(String noticeKey)? onNotice,
+    Duration progressInterval = const Duration(milliseconds: 150),
+  }) async {
+    final stopwatch = Stopwatch()..start();
+    final abort = AsrRequestAbort();
+    Timer? pollTimer;
+    var closed = false;
+    Timer? progressTimer;
+    var lastProgressAt = DateTime.fromMillisecondsSinceEpoch(0);
+    int? pendingChunks;
+    double? pendingFraction;
+    int? emittedChunks;
+    double? emittedFraction;
+
+    void emitProgress(int chunks, double fraction) {
+      final sink = onProgress;
+      if (sink == null) return;
+      final value = fraction.clamp(0.0, 1.0).toDouble();
+      final now = DateTime.now();
+      final hasPending = pendingChunks != null;
+      if (!hasPending &&
+          (emittedChunks == null ||
+              now.difference(lastProgressAt) >= progressInterval)) {
+        lastProgressAt = now;
+        emittedChunks = chunks;
+        emittedFraction = value;
+        sink(chunks, value);
+        return;
+      }
+      pendingChunks = chunks;
+      pendingFraction = value;
+      if (progressTimer != null) return;
+      final elapsed = now.difference(lastProgressAt);
+      final remaining = progressInterval - elapsed;
+      progressTimer = Timer(
+        remaining.isNegative ? Duration.zero : remaining,
+        () {
+          progressTimer = null;
+          if (closed) return;
+          final nextChunks = pendingChunks;
+          final nextFraction = pendingFraction;
+          pendingChunks = null;
+          pendingFraction = null;
+          if (nextChunks == null || nextFraction == null) return;
+          lastProgressAt = DateTime.now();
+          emittedChunks = nextChunks;
+          emittedFraction = nextFraction;
+          sink(nextChunks, nextFraction);
+        },
+      );
+    }
+
+    void flushProgress() {
+      progressTimer?.cancel();
+      progressTimer = null;
+      final sink = onProgress;
+      final nextChunks = pendingChunks;
+      final nextFraction = pendingFraction;
+      pendingChunks = null;
+      pendingFraction = null;
+      if (sink == null || nextChunks == null || nextFraction == null) return;
+      if (emittedChunks == nextChunks && emittedFraction == nextFraction) {
+        return;
+      }
+      lastProgressAt = DateTime.now();
+      emittedChunks = nextChunks;
+      emittedFraction = nextFraction;
+      sink(nextChunks, nextFraction);
+    }
+
+    if (cancelSignal != null) {
+      unawaited(
+        cancelSignal.then<void>(
+          (_) => abort.abort(),
+          onError: (Object _, StackTrace _) => abort.abort(),
+        ),
+      );
+    }
+    if (isCancelled != null) {
+      pollTimer = Timer.periodic(_cancelPollInterval, (_) {
+        if (closed || abort.isAborted) return;
+        try {
+          if (isCancelled()) abort.abort();
+        } catch (_) {
+          // A throwing predicate must not break the job.
+        }
+      });
+    }
+    bool cancelledNow() {
+      if (abort.isAborted) return true;
+      try {
+        return isCancelled?.call() ?? false;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    try {
+      final file = await LocalPcm16File.open(
+        path,
+        decoderFactory: _decoderFactory,
+        isCancelled: cancelledNow,
+      );
+      await file.verifyUnchanged();
+      if (file.isEmptyAudio) {
+        if (cancelledNow()) {
+          throw const AsrRequestCancelledException();
+        }
+        return '';
+      }
+      final text = await run(
+        file,
+        AsrLocalPcmCallbacks(
+          onProgress: (fraction) {
+            if (cancelledNow()) return;
+            emitProgress(0, fraction);
+          },
+          isCancelled: cancelledNow,
+          verifyUnchanged: file.verifyUnchanged,
+          onNotice: onNotice ?? (_) {},
+        ),
+      );
+      if (cancelledNow()) {
+        throw const AsrRequestCancelledException();
+      }
+      await file.verifyUnchanged();
+      flushProgress();
+      if (text.trim().isEmpty) return text;
+      await _notifyCompletion(
+        fileName: p.basename(path),
+        elapsed: stopwatch.elapsed,
+        abort: abort,
+        cancelledNow: cancelledNow,
+      );
+      if (cancelledNow()) {
+        throw const AsrRequestCancelledException();
+      }
+      return text;
+    } on AsrRequestCancelledException {
+      throw const LocalTranscriptionCancelled();
+    } on FileSystemException catch (error) {
+      // Defence in depth: the bounded source already maps its own I/O errors,
+      // and a raw one carries the absolute path in its message.
+      throw LocalTranscriptionFailure(
+        error is PathNotFoundException
+            ? AppL10n.current.errorRecordingFileMissing
+            : AppL10n.current.asrLocalFileUnreadable,
+      );
+    } on AsrTransportException catch (error) {
+      throw LocalTranscriptionFailure(redactAsrSecretText(error.message));
+    } finally {
+      closed = true;
+      progressTimer?.cancel();
+      pollTimer?.cancel();
     }
   }
 

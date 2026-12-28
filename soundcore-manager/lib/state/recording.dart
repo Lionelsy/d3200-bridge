@@ -25,6 +25,7 @@ class TranscriptMetadata {
     this.provider = SttProvider.soniox,
     this.sourceLanguage,
     this.revision = 0,
+    this.partial = false,
   });
 
   /// Legacy enum value for pre-existing records, or a provider id string for
@@ -33,6 +34,11 @@ class TranscriptMetadata {
   final String? sourceLanguage;
   final int revision;
 
+  /// True when the latest result for this transcript was known to be incomplete
+  /// (for example a truncated local-engine reply). Absent in old files means
+  /// complete.
+  final bool partial;
+
   String get providerId =>
       provider is SttProvider ? (provider as SttProvider).name : '$provider';
 
@@ -40,6 +46,7 @@ class TranscriptMetadata {
     'provider': providerId,
     'sourceLanguage': sourceLanguage,
     'revision': revision,
+    if (partial) 'partial': true,
   };
 
   static const Set<String> _knownProviderIds = <String>{
@@ -65,6 +72,7 @@ class TranscriptMetadata {
           ? json['sourceLanguage'] as String
           : null,
       revision: json['revision'] is int ? json['revision'] as int : 0,
+      partial: json['partial'] == true,
     );
   }
 }
@@ -390,6 +398,8 @@ class RecordingViewData {
     this.finalizing = false,
     this.segments,
     this.liveDraftText,
+    this.partial = false,
+    this.liveTranscriptionIssueKey,
   });
 
   final RecordingReference reference;
@@ -411,6 +421,17 @@ class RecordingViewData {
 
   /// In-progress streaming draft shown softly below completed live segments.
   final String? liveDraftText;
+
+  /// True when the displayed transcript is a partial result and may be
+  /// incomplete.
+  final bool partial;
+
+  /// ARB key of the local-engine error that prevented this recording's live
+  /// transcription from producing a transcript, or null when none applies.
+  ///
+  /// Rendered as a generic saved-recording hint (the key itself is never
+  /// shown); cleared once a transcript lands or the recording is deleted.
+  final String? liveTranscriptionIssueKey;
 }
 
 extension RecordingViewDataTakeState on RecordingViewData {

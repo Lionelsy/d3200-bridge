@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import '../l10n/app_l10n.dart';
+import 'asr_local_transcription.dart' show LocalTranscriptionFailure;
 import 'asr_provider_adapter.dart';
 import 'asr_secret_bundle.dart';
 
@@ -379,10 +380,20 @@ class AsrHttpClient {
     final headers = request.headers;
     final contentType = request.contentType;
     final bodyBytes = request.bodyBytes;
+    final streamingBody = request.streamingBody;
     _throwIfAborted(abort);
     final stopwatch = Stopwatch()..start();
     HttpClientRequest? httpRequest;
+    AsrStreamingBodyAttempt? streamingAttempt;
     try {
+      if (streamingBody != null) {
+        streamingAttempt = await _openStreamingAttempt(
+          streamingBody,
+          stopwatch,
+          timeout,
+          abort,
+        );
+      }
       httpRequest = await _open(
         method,
         uri,
@@ -410,14 +421,25 @@ class AsrHttpClient {
           permanent: true,
         );
       }
-      httpRequest.contentLength = bodyBytes.length;
+      httpRequest.contentLength = request.contentLength;
       _throwIfAborted(abort);
-      if (bodyBytes.isNotEmpty) httpRequest.add(bodyBytes);
-      await _flushRequest(
-        httpRequest,
-        _remaining(stopwatch, timeout),
-        abort: abort,
-      );
+      if (streamingBody != null) {
+        await _pumpStreamingBody(
+          httpRequest,
+          streamingBody,
+          streamingAttempt!,
+          stopwatch,
+          timeout,
+          abort,
+        );
+      } else {
+        if (bodyBytes.isNotEmpty) httpRequest.add(bodyBytes);
+        await _flushRequest(
+          httpRequest,
+          _remaining(stopwatch, timeout),
+          abort: abort,
+        );
+      }
       final response = await _closeRequest(
         httpRequest,
         _remaining(stopwatch, timeout),
@@ -448,7 +470,160 @@ class AsrHttpClient {
         throw const AsrRequestCancelledException();
       }
       rethrow;
+    } finally {
+      final activeAttempt = streamingAttempt;
+      streamingAttempt = null;
+      if (activeAttempt != null) {
+        try {
+          await activeAttempt.close();
+        } catch (_) {}
+      }
     }
+  }
+
+  Object _classifyStreamingSourceError(Object error) {
+    if (error is AsrTransportException ||
+        error is AsrRequestCancelledException) {
+      return error;
+    }
+    if (error is LocalTranscriptionFailure) {
+      return AsrTransportException(
+        AsrTransportFailure.network,
+        error.message,
+        permanent: true,
+      );
+    }
+    if (error is TimeoutException) {
+      return AsrTransportException(
+        AsrTransportFailure.timeout,
+        _timeoutRequest,
+      );
+    }
+    // A streaming source is a local file reader. Never echo raw exception
+    // text, which can include the formatted path or URL. A
+    // FileSystemException's message field is path-free by definition; any
+    // other unexpected error maps to a fixed localized message.
+    final l = AppL10n.current;
+    final detail = error is FileSystemException && error.message.isNotEmpty
+        ? error.message
+        : l.settingsAsrErrorUnknown;
+    return AsrTransportException(
+      AsrTransportFailure.network,
+      l.asrErrorBatchRequestFailed(detail),
+      permanent: true,
+    );
+  }
+
+  Future<AsrStreamingBodyAttempt> _openStreamingAttempt(
+    AsrStreamingBody body,
+    Stopwatch stopwatch,
+    Duration timeout,
+    AsrRequestAbort? abort,
+  ) {
+    final remaining = _remaining(stopwatch, timeout);
+    if (remaining <= Duration.zero) {
+      throw AsrTransportException(
+        AsrTransportFailure.timeout,
+        _timeoutRequest,
+      );
+    }
+    return _raceStage<AsrStreamingBodyAttempt>(
+      start: body.open,
+      timeout: remaining,
+      timeoutMessage: _timeoutRequest,
+      abort: abort,
+      discardLateValue: (late) {
+        unawaited(late.close().catchError((Object _) {}));
+      },
+      classifyError: _classifyStreamingSourceError,
+    );
+  }
+
+  Future<void> _pumpStreamingBody(
+    HttpClientRequest httpRequest,
+    AsrStreamingBody body,
+    AsrStreamingBodyAttempt attempt,
+    Stopwatch stopwatch,
+    Duration timeout,
+    AsrRequestAbort? abort,
+  ) async {
+    final expected = body.contentLength;
+    var written = 0;
+
+    Future<List<int>?> pull() async {
+      _throwIfAborted(abort);
+      final remaining = _remaining(stopwatch, timeout);
+      if (remaining <= Duration.zero) {
+        throw AsrTransportException(
+          AsrTransportFailure.timeout,
+          _timeoutRequest,
+        );
+      }
+      var chunk = await _raceStage<List<int>?>(
+        start: attempt.next,
+        timeout: remaining,
+        timeoutMessage: _timeoutRequest,
+        abort: abort,
+        discardLateValue: (_) {},
+        classifyError: _classifyStreamingSourceError,
+      );
+      while (chunk != null && chunk.isEmpty) {
+        _throwIfAborted(abort);
+        final nextRemaining = _remaining(stopwatch, timeout);
+        if (nextRemaining <= Duration.zero) {
+          throw AsrTransportException(
+            AsrTransportFailure.timeout,
+            _timeoutRequest,
+          );
+        }
+        chunk = await _raceStage<List<int>?>(
+          start: attempt.next,
+          timeout: nextRemaining,
+          timeoutMessage: _timeoutRequest,
+          abort: abort,
+          discardLateValue: (_) {},
+          classifyError: _classifyStreamingSourceError,
+        );
+      }
+      return chunk;
+    }
+
+    Future<void> writeChunk(List<int> chunk) async {
+      _throwIfAborted(abort);
+      if (written + chunk.length > expected) {
+        throw AsrTransportException(
+          AsrTransportFailure.network,
+          AppL10n.current.asrErrorBatchRequestFailed('body length mismatch'),
+          permanent: true,
+        );
+      }
+      httpRequest.add(chunk);
+      written += chunk.length;
+      await _flushRequest(
+        httpRequest,
+        _remaining(stopwatch, timeout),
+        abort: abort,
+      );
+    }
+
+    // Pull the next chunk before flushing the current one so a source that
+    // fails before producing real data never puts request headers on the
+    // wire; each flushed chunk still applies socket backpressure.
+    var pending = await pull();
+    while (pending != null) {
+      final current = pending;
+      final next = await pull();
+      await writeChunk(current);
+      pending = next;
+    }
+    if (written != expected) {
+      throw AsrTransportException(
+        AsrTransportFailure.network,
+        AppL10n.current.asrErrorBatchRequestFailed('body length mismatch'),
+        permanent: true,
+      );
+    }
+    _throwIfAborted(abort);
   }
 
   /// Sends [request] with [AsrRetryPolicy] retries for transient transport
@@ -1629,10 +1804,10 @@ class AsrDownsampler48to16 {
   }
 }
 
-/// 44-byte RIFF/WAVE header + PCM16 LE mono 16 kHz payload.
-Uint8List buildWav16k(List<int> pcm16kBytes) {
-  final usable = pcm16kBytes.length - (pcm16kBytes.length % 2);
-  final dataLength = usable;
+/// 44-byte RIFF/WAVE header for a PCM16 LE mono 16 kHz payload of
+/// [wavDataBytes] bytes. Shared by [buildWav16k] and streamed WAV bodies.
+Uint8List buildWav16kHeader(int wavDataBytes) {
+  final dataLength = wavDataBytes;
   final header = ByteData(44);
   void ascii(int offset, String value) {
     for (var i = 0; i < value.length; i++) {
@@ -1653,10 +1828,15 @@ Uint8List buildWav16k(List<int> pcm16kBytes) {
   header.setUint16(34, 16, Endian.little);
   ascii(36, 'data');
   header.setUint32(40, dataLength, Endian.little);
+  return header.buffer.asUint8List();
+}
 
-  final result = Uint8List(44 + dataLength);
-  result.setRange(0, 44, header.buffer.asUint8List());
-  result.setRange(44, 44 + dataLength, pcm16kBytes);
+/// 44-byte RIFF/WAVE header + PCM16 LE mono 16 kHz payload.
+Uint8List buildWav16k(List<int> pcm16kBytes) {
+  final usable = pcm16kBytes.length - (pcm16kBytes.length % 2);
+  final result = Uint8List(44 + usable);
+  result.setRange(0, 44, buildWav16kHeader(usable));
+  result.setRange(44, 44 + usable, pcm16kBytes);
   return result;
 }
 

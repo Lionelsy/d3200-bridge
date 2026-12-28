@@ -477,6 +477,7 @@ extension _RecorderControllerRecordingLive on RecorderController {
     _livePartialText = '';
     _livePartialSegments = null;
     _livePartialDraftText = '';
+    _livePartialResultPartial = false;
   }
 
   void _showStartCancelNotice() {

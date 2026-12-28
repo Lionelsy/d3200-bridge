@@ -227,6 +227,22 @@ class AsrDoubaoAdapter implements AsrProviderAdapter {
     return buffer.toString();
   }
 
+  /// Transcribes one already bounded segment (<=10 min) through the
+  /// fast-push streaming protocol.
+  Future<String> transcribeSegmentPcm16k(
+    AsrProfile profile,
+    AsrSecretBundle secret,
+    Uint8List pcm, {
+    Duration? timeout,
+    AsrRequestAbort? abort,
+  }) => _transcribeSegment(
+    profile,
+    secret,
+    pcm,
+    timeout: timeout,
+    abort: abort,
+  );
+
   Future<String> _transcribeSegment(
     AsrProfile profile,
     AsrSecretBundle secret,

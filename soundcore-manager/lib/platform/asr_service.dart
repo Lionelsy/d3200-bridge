@@ -20,6 +20,9 @@ import '../state/asr_settings_store.dart';
 import '../state/hotword_store.dart';
 import 'app_paths.dart';
 import 'asr_config.dart';
+import 'asr_destination.dart';
+import 'asr_packaging.dart';
+import 'asr_pcm_source.dart';
 import 'asr_profile.dart';
 import 'asr_provider_adapter.dart';
 import 'asr_provider_registry.dart';
@@ -38,15 +41,19 @@ import 'transcription_model_catalog.dart';
 import 'transcription_model_store.dart';
 import 'transcription_presets.dart';
 
+export 'asr_pcm_source.dart' show AsrLocalPcmCallbacks;
+
 part 'asr_service/models.dart';
 part 'asr_service/take_session.dart';
 part 'asr_service/settings_credentials.dart';
 part 'asr_service/transport_session.dart';
 part 'asr_service/events_health.dart';
 part 'asr_service/profile_runtime.dart';
+part 'asr_service/destination.dart';
 part 'asr_service/profile_take_session.dart';
 part 'asr_service/profile_local_transcription.dart';
 part 'asr_service/profile_local_engine.dart';
+part 'asr_service/inference_reply.dart';
 
 /// Profile-backed whole-file transcription primitive.
 ///
@@ -71,28 +78,45 @@ class AsrLocalClient {
     required this.settings,
     required AsrHttpClient http,
     AsrLocalPcmRunner? profileRunner,
+    BoundedPcmRun? boundedRunner,
     List<String> secretValues = const <String>[],
+    TranscriptionDestination? destination,
   }) : _endpoint = endpoint,
        _http = http,
        _profileRunner = profileRunner,
+       _boundedRunner = boundedRunner,
+       _destination = destination,
        secretValues = secretValues;
 
   final AsrEndpoint? _endpoint;
 
-  /// Legacy HTTP endpoint. Profile-backed clients use [transcribePcm16k] and
-  /// never touch this getter.
+  /// Legacy HTTP endpoint. Profile-backed whole-file clients use
+  /// [transcribePcm16k]; a plain inference profile's text-only [upload] still
+  /// reads this getter.
   AsrEndpoint get endpoint =>
       _endpoint ?? (throw StateError('profile client has no HTTP endpoint'));
   final String? bearer;
   final AsrSettings settings;
   final AsrHttpClient _http;
   final AsrLocalPcmRunner? _profileRunner;
+  final BoundedPcmRun? _boundedRunner;
+  final TranscriptionDestination? _destination;
+
+  /// Destination identity captured when this client was opened.
+  ///
+  /// Non-null on every ready client; the chunks of one file keep going to
+  /// this destination even if the configuration changes meanwhile.
+  TranscriptionDestination? get destination => _destination;
 
   /// Every non-empty credential value belonging to this client, for redaction.
   final List<String> secretValues;
 
   /// Whether this handle transcribes whole 16 kHz PCM via a provider adapter.
   bool get supportsWholeFilePcm => _profileRunner != null;
+
+  /// Whether this handle transcribes a local file through the bounded PCM
+  /// source without buffering the whole decoded audio.
+  bool get supportsBoundedPcm => _boundedRunner != null;
 
   /// Uploads one 16 kHz PCM16 mono WAV and returns the recognized text.
   ///
@@ -150,6 +174,18 @@ class AsrLocalClient {
       throw StateError('local transcription client is not profile-backed');
     }
     return runner(pcm16k, callbacks);
+  }
+
+  /// Transcribes one local file through the bounded PCM source.
+  Future<String> transcribeBounded(
+    LocalPcm16File file,
+    AsrLocalPcmCallbacks callbacks,
+  ) {
+    final runner = _boundedRunner;
+    if (runner == null) {
+      throw StateError('local transcription client has no bounded runner');
+    }
+    return runner(file, callbacks);
   }
 }
 
@@ -225,6 +261,7 @@ class AsrService {
     TranscriptionEngineService? transcriptionEngineService,
     TranscriptionModelStore? transcriptionModelStore,
     Duration localEngineReadyTimeout = defaultLocalEngineReadyTimeout,
+    Duration localEngineStopWaitTimeout = defaultLocalEngineStopWaitTimeout,
     int localEngineWholeFileMaxBytes = defaultLocalEngineWholeFileMaxBytes,
     bool bindLocalEngineHooks = false,
   }) : assert(maxBatchPendingChunks > 0),
@@ -254,6 +291,7 @@ class AsrService {
        _transcriptionEngineServiceOverride = transcriptionEngineService,
        _transcriptionModelStoreOverride = transcriptionModelStore,
        _localEngineReadyTimeout = localEngineReadyTimeout,
+       _localEngineStopWaitTimeout = localEngineStopWaitTimeout,
        _localEngineWholeFileMaxBytes = localEngineWholeFileMaxBytes,
        _bindLocalEngineHooks = bindLocalEngineHooks {
     if (_bindLocalEngineHooks) {
@@ -286,6 +324,14 @@ class AsrService {
   /// Cold-start ceiling for waiting on the local transcription engine's
   /// `ready` marker. The supervisor enforces the same 60 s upper bound.
   static const Duration defaultLocalEngineReadyTimeout = Duration(seconds: 60);
+
+  /// Bounded wait for the local transcription engine to become ready after a
+  /// live take was stopped during its cold start. Covers a normal cold start
+  /// after the stop while staying far below the 60 s engine-ready timeout and
+  /// bounding how long the detail page waits for the final.
+  static const Duration defaultLocalEngineStopWaitTimeout = Duration(
+    seconds: 10,
+  );
 
   /// Local file transcription uploads the whole WAV (and lets the helper's
   /// VAD split long audio) up to this size; larger recordings are chunked at
@@ -356,6 +402,7 @@ class AsrService {
     TranscriptionEngineService? transcriptionEngineService,
     TranscriptionModelStore? transcriptionModelStore,
     Duration localEngineReadyTimeout = defaultLocalEngineReadyTimeout,
+    Duration localEngineStopWaitTimeout = defaultLocalEngineStopWaitTimeout,
     int localEngineWholeFileMaxBytes = defaultLocalEngineWholeFileMaxBytes,
   }) : this._(
          settingsLoader: settingsLoader ?? _defaultTestSettingsLoader,
@@ -382,6 +429,7 @@ class AsrService {
          transcriptionEngineService: transcriptionEngineService,
          transcriptionModelStore: transcriptionModelStore,
          localEngineReadyTimeout: localEngineReadyTimeout,
+         localEngineStopWaitTimeout: localEngineStopWaitTimeout,
          localEngineWholeFileMaxBytes: localEngineWholeFileMaxBytes,
          bindLocalEngineHooks:
              transcriptionEngineService != null ||
@@ -434,6 +482,7 @@ class AsrService {
   final TranscriptionEngineService? _transcriptionEngineServiceOverride;
   final TranscriptionModelStore? _transcriptionModelStoreOverride;
   final Duration _localEngineReadyTimeout;
+  final Duration _localEngineStopWaitTimeout;
   final int _localEngineWholeFileMaxBytes;
   final bool _bindLocalEngineHooks;
 
@@ -521,6 +570,15 @@ class AsrService {
   TranscriptionModelStore? _boundLocalModelStore;
   final Map<String, MemoryAsrSecretBundleStore> _profileMemoryStores =
       <String, MemoryAsrSecretBundleStore>{};
+
+  /// Credential version serial per credential scope, for destination
+  /// identity. Only incremented when the credential material behind a scope
+  /// actually changes; entries are kept after a profile is deleted so a
+  /// same-id recreation never reuses a version.
+  final Map<String, int> _credentialSerials = <String, int>{};
+
+  /// Credential version serial for the pre-profile legacy key store.
+  int _legacyCredentialSerial = 0;
 
   /// Non-empty credential values remembered for log redaction. Kept across
   /// cache invalidation so late error text from a previous profile still
@@ -658,6 +716,9 @@ class AsrService {
       await loadProfiles(publishHealth: false);
       await _syncLegacySettingsFromProfiles(publishHealth: false);
     }
+    // Captured once for this handle so every request of one file stays bound
+    // to the destination that was current when it opened.
+    final destination = localTranscriptionDestination;
     if (profilesEnabled && _profilesLoaded) {
       final l = AppL10n.current;
       if (_profileUnsupportedSchema) {
@@ -700,8 +761,30 @@ class AsrService {
           _renderAsrErrorKey(AsrErrorKeys.localFileNotSupported),
         );
       }
+      if (destination == null) {
+        // No usable destination identity: fail closed before any client is
+        // built. A rejected non-empty active-profile address reports the
+        // invalid-URL reason; every other state already returned above.
+        final invalidBaseUrl =
+            !AsrLocalEngineProfile.matches(profile) &&
+            profile.baseUrl.trim().isNotEmpty &&
+            normalizedAsrBaseUrl(profile.baseUrl) == null;
+        return AsrLocalOpen.unavailable(
+          invalidBaseUrl
+              ? l.asrHealthInvalidUrl
+              : l.settingsAsrErrorNotConfigured,
+        );
+      }
       final isLocalEngine = AsrLocalEngineProfile.matches(profile);
-      if (_usesProfileAdapterProvider(profile.provider) || isLocalEngine) {
+      // Plain inference profiles (provider inference without the local engine
+      // option) must parse the structured reply too, so they use the profile
+      // path's bounded runner. Their whole-file runner stays absent and the
+      // text-only upload keeps the legacy transport.
+      final isPlainInference =
+          profile.provider == AsrProviderIds.inference && !isLocalEngine;
+      if (_usesProfileAdapterProvider(profile.provider) ||
+          isLocalEngine ||
+          isPlainInference) {
         final profileId = profile.id;
         final secret = await _readBundleForProfile(profile, useCache: true);
         final blocked = _credentialsBlocked(epoch);
@@ -753,18 +836,30 @@ class AsrService {
         }
         return AsrLocalOpen.ready(
           AsrLocalClient._(
-            endpoint: null,
+            // A plain inference upload keeps the text-only legacy transport.
+            endpoint: isPlainInference ? _endpoint : null,
             bearer: bundle.apiKey.isEmpty ? null : bundle.apiKey,
             settings: _settings,
             http: _httpClient,
             secretValues: secretValues,
-            profileRunner: (pcm16k, callbacks) => _runProfileLocalTranscription(
-              effectiveProfile,
-              adapter,
-              bundle,
-              pcm16k,
-              callbacks,
-            ),
+            destination: destination,
+            profileRunner: isPlainInference
+                ? null
+                : (pcm16k, callbacks) => _runProfileLocalTranscription(
+                    effectiveProfile,
+                    adapter,
+                    bundle,
+                    pcm16k,
+                    callbacks,
+                  ),
+            boundedRunner: (file, callbacks) =>
+                _runProfileLocalTranscriptionBounded(
+                  effectiveProfile,
+                  adapter,
+                  bundle,
+                  file,
+                  callbacks,
+                ),
           ),
         );
       }
@@ -778,6 +873,17 @@ class AsrService {
             : l.asrHealthInvalidUrl,
       );
     }
+    if (destination == null) {
+      // Fail closed instead of building a client without an identity.
+      final l = AppL10n.current;
+      return AsrLocalOpen.unavailable(
+        profilesEnabled
+            ? l.settingsAsrErrorNotConfigured
+            : (_settings.baseUrl.trim().isEmpty
+                  ? l.asrHealthNotConfigured
+                  : l.asrHealthInvalidUrl),
+      );
+    }
     final keyError = await _ensureKey();
     if (keyError != null) return AsrLocalOpen.unavailable(keyError);
     final blocked = _credentialsBlocked(epoch);
@@ -788,6 +894,7 @@ class AsrService {
         bearer: _apiKey,
         settings: _settings,
         http: _httpClient,
+        destination: destination,
         secretValues: _apiKey == null || _apiKey!.isEmpty
             ? const <String>[]
             : <String>[_apiKey!],
@@ -1329,15 +1436,23 @@ class AsrService {
       _secretStore = keyStore;
       _secretStoreRef = keyStore.backend.wireName;
     }
+    // Legacy credential version: a committed key write bumps only when its
+    // value differs from the previously cached key (an identical re-save is
+    // not a change); a committed clear always bumps because the stored key
+    // was deleted even when the in-memory cache was already empty. Non-key
+    // settings saves and failed or rejected saves never bump.
+    final previousApiKey = _apiKey;
     if (keyWritten) {
       _apiKey = newKey;
       _apiKeyLoaded = true;
       _apiKeyError = null;
       _rememberSecrets(<String>[newKey]);
+      if (newKey != previousApiKey) _legacyCredentialSerial++;
     } else if (keyCleared) {
       _apiKey = null;
       _apiKeyLoaded = true;
       _apiKeyError = null;
+      _legacyCredentialSerial++;
     }
     if (profilesEnabled) {
       _invalidateProfileCredentials();

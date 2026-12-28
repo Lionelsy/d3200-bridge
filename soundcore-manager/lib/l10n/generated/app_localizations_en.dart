@@ -4233,6 +4233,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get asrLocalFileChanged => 'The file changed during transcription';
 
   @override
+  String get asrLocalFileUnreadable => 'The recording file could not be read';
+
+  @override
   String get asrSecretBackendKeychain => 'macOS Keychain';
 
   @override
@@ -6038,4 +6041,112 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hotwordsCorruptConfirmAction => 'Overwrite';
+
+  @override
+  String get libraryAsrDestinationChangedTitle =>
+      'Transcription service changed';
+
+  @override
+  String get libraryAsrDestinationSettingsChangedTitle =>
+      'Transcription settings changed';
+
+  @override
+  String libraryAsrDestinationChangedBody(
+    String oldDestination,
+    String newDestination,
+    int count,
+  ) {
+    return 'Paused. Previous service: $oldDestination; new service: $newDestination. Continuing sends the remaining $count recordings to the new service.';
+  }
+
+  @override
+  String libraryAsrDestinationSettingsChangedBody(
+    String destination,
+    String changed,
+    int count,
+  ) {
+    return 'Paused. The transcription settings for $destination changed ($changed). Continuing sends the remaining $count recordings to the new settings.';
+  }
+
+  @override
+  String libraryAsrDestinationChangeJoin(String first, String second) {
+    return '$first, $second';
+  }
+
+  @override
+  String get libraryAsrDestinationChangeModel => 'model';
+
+  @override
+  String get libraryAsrDestinationChangeMode => 'mode';
+
+  @override
+  String get libraryAsrDestinationChangeCredentials => 'credentials';
+
+  @override
+  String get libraryAsrDestinationChangeSettings => 'connection settings';
+
+  @override
+  String get libraryAsrDestinationContinue => 'Continue on new service';
+
+  @override
+  String get libraryAsrDestinationCancelRemaining => 'Cancel remaining';
+
+  @override
+  String get libraryAsrDestinationOff => 'Transcription off';
+
+  @override
+  String get libraryAsrDestinationUnavailable =>
+      'Current configuration unavailable';
+
+  @override
+  String get libraryAsrDestinationLocalHost => 'This Mac';
+
+  @override
+  String get libraryAsrDestinationDefaultHost => 'Provider default';
+
+  @override
+  String libraryAsrDestinationWithHost(String label, String host) {
+    return '$label ($host)';
+  }
+
+  @override
+  String detailTranscribePausedDestination(
+    String oldDestination,
+    String newDestination,
+  ) {
+    return 'Transcription paused. Previous service: $oldDestination; new service: $newDestination. Start transcription again to continue.';
+  }
+
+  @override
+  String detailTranscribePausedSettingsChanged(
+    String destination,
+    String changed,
+  ) {
+    return 'Transcription paused. The transcription settings for $destination changed ($changed). Start transcription again to continue.';
+  }
+
+  @override
+  String get settingsAsrErrorLocalEngineNotReady =>
+      'The local transcription engine was not ready in time.';
+
+  @override
+  String get detailLiveTranscriptionIssueHint =>
+      'Live transcription did not finish. The recording is saved; you can transcribe it again from this page.';
+
+  @override
+  String get settingsAsrLocalTruncatedNotice =>
+      'The local engine output reached its length limit; the transcript may be incomplete.';
+
+  @override
+  String get detailTranscriptPartialNotice =>
+      'This transcript is a partial result and may be incomplete; you can transcribe it again.';
+
+  @override
+  String get asrLocalKeptExistingTranscript =>
+      'The new transcription was incomplete, so the existing complete transcript was kept.';
+
+  @override
+  String libraryBatchTranscribedKeptExisting(int count) {
+    return 'Kept existing complete transcripts: $count';
+  }
 }

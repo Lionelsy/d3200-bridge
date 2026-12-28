@@ -1,5 +1,13 @@
 part of '../asr_service.dart';
 
+/// Outcome of one live take's local-engine cold start.
+///
+/// [_ProfileTakeSession.start] completes the take's init completer once with
+/// one of these values so a stop that arrives while the engine is still
+/// resolving can wait for it within a bounded budget instead of aborting the
+/// initialisation.
+enum _LocalInitOutcome { ready, failed, aborted }
+
 /// Live take session backed by a cloud provider adapter.
 ///
 /// It owns the same PcmTap loopback input and stop/final lifecycle as
@@ -58,6 +66,17 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   bool _finalEmitted = false;
   bool _doneReported = false;
   bool _streamReady = false;
+
+  // Local-engine cold start: stopping audio intake is decoupled from aborting
+  // the engine initialisation, so a stop that arrives before the engine is
+  // ready waits for the init outcome within a bounded budget.
+  bool _localEngineColdStart = false;
+  Completer<_LocalInitOutcome>? _localInitCompleter;
+  _LocalInitOutcome? _localInitOutcome;
+
+  /// Stop-time terminal latch: once set, no final or second error is emitted
+  /// for this take and a late engine resolution never starts the stream.
+  bool _terminalReported = false;
   String _textPrefix = '';
   String _lastPartial = '';
   String? _finalText;
@@ -75,15 +94,18 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   String _batchText = '';
   AsrProfile? _localEngineSourceProfile;
   bool _batchIncomplete = false;
+  bool _batchTruncated = false;
   static const int _maxBatchPendingChunks = 8;
 
   // Local streaming mode (16 kHz PCM16 fed to a VAD segmenter).
   bool _localStreamMode = false;
   LocalStreamSegmenter? _localSegmenter;
   bool _localStreamIncomplete = false;
+  bool _localStreamTruncated = false;
   String _localCommittedText = '';
   String _localDraftText = '';
   String _lastLocalPreview = '';
+  bool _lastLocalPreviewPartial = false;
   List<TranscriptSegment> _localCommittedSegments = <TranscriptSegment>[];
   int _lastLocalSegmentCount = 0;
   final ListQueue<({Uint8List pcm16, int startMs, int endMs})>
@@ -101,6 +123,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   Socket? _audio;
   Timer? _audioReconnect;
   int _audioAttempts = 0;
+  int _audioBytesReceived = 0;
 
   // Adapter stream.
   AsrStreamSession? _session;
@@ -130,6 +153,23 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         : l.asrConfigModeStream;
   }
 
+  /// Whether the local-engine profile this take started with is no longer the
+  /// service's active local-engine profile.
+  ///
+  /// Profile switches, launch-parameter edits and deletions stop the engine
+  /// supervisor, which rejects a pending engine start; that stop cancels the
+  /// take silently like an explicit service stop instead of reporting an
+  /// engine failure. A genuine engine failure keeps the active profile and
+  /// still reports its error.
+  bool _localEngineProfileSwitchedAway() {
+    final original = _localEngineSourceProfile;
+    if (original == null) return false;
+    final active = service._runtimeActiveProfile;
+    if (active == null || !AsrLocalEngineProfile.matches(active)) return true;
+    if (active.id != original.id) return true;
+    return !AsrLocalEngineProfile.sameLaunchParams(active, original);
+  }
+
   @override
   Future<void> start() async {
     if (service._profileBlocked || service._secretSavePending) {
@@ -142,23 +182,55 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       await abort();
       return;
     }
-    if (AsrLocalEngineProfile.matches(profile)) {
+    final localEngineProfile = AsrLocalEngineProfile.matches(profile);
+    if (localEngineProfile) {
+      _localEngineColdStart = true;
+      _localInitCompleter = Completer<_LocalInitOutcome>();
       _localEngineSourceProfile = profile;
       service._retainLocalEngineKeepReady();
     }
     unawaited(_connectAudio());
     try {
       final originalProfile = _localEngineSourceProfile ?? profile;
-      if (AsrLocalEngineProfile.matches(profile)) {
+      if (localEngineProfile) {
         final resolution = await service._resolveLocalEngineProfile(profile);
-        if (_finished || _stopping || _aborted) return;
+        if (_aborted || _terminalReported || _finished) {
+          _completeLocalInit(
+            _aborted ? _LocalInitOutcome.aborted : _LocalInitOutcome.failed,
+          );
+          return;
+        }
         if (!resolution.ok) {
           final key = resolution.failureKey!;
+          if (_aborted) {
+            _completeLocalInit(_LocalInitOutcome.aborted);
+            return;
+          }
+          if (_terminalReported || _finished) {
+            _completeLocalInit(_LocalInitOutcome.failed);
+            return;
+          }
+          if (_localEngineProfileSwitchedAway()) {
+            // The engine stop came from a profile mutation that cancels this
+            // take; finish the local init as aborted and stay silent.
+            _completeLocalInit(_LocalInitOutcome.aborted);
+            await abort();
+            return;
+          }
+          _terminalReported = true;
+          _completeLocalInit(_LocalInitOutcome.failed);
           final l = AppL10n.current;
           final rendered = service._renderAsrErrorKey(key);
           final safe = rendered.isEmpty ? l.settingsAsrErrorUnknown : rendered;
           service._sessionBatchFailed(this, safe);
           service._emitError(this, key);
+          await abort();
+          return;
+        }
+        if (_localEngineProfileSwitchedAway()) {
+          // The profile changed while the engine resolved; cancel the take
+          // silently instead of streaming to the old engine configuration.
+          _completeLocalInit(_LocalInitOutcome.aborted);
           await abort();
           return;
         }
@@ -169,7 +241,14 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         profile,
         useCache: true,
       );
-      if (_finished || _stopping || _aborted) return;
+      if (_localEngineColdStart
+          ? (_aborted || _terminalReported || _finished)
+          : (_finished || _stopping || _aborted)) {
+        _completeLocalInit(
+          _aborted ? _LocalInitOutcome.aborted : _LocalInitOutcome.failed,
+        );
+        return;
+      }
       if (resolved.error != null) {
         service._sessionAuthFailed(this, resolved.error!);
         await abort();
@@ -202,7 +281,12 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         }
       } else if (AsrLocalEngineProfile.matches(profile)) {
         await HotwordStore.ensureLoaded();
-        if (_finished || _stopping || _aborted) return;
+        if (_aborted || _terminalReported || _finished) {
+          _completeLocalInit(
+            _aborted ? _LocalInitOutcome.aborted : _LocalInitOutcome.failed,
+          );
+          return;
+        }
         _startLocalStream();
         return;
       } else if (adapter.capabilities.supportsBatch &&
@@ -245,22 +329,37 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   }
 
   void _startLocalStream() {
-    if (_finished || _stopping || _aborted) return;
-    // Keep _batchMode for transportLabel/health compatibility (batch helper
-    // surface), while local streaming bypasses the fixed chunk timer.
-    _batchMode = true;
-    _localStreamMode = true;
-    final pending = _stream.takeWithDangling();
-    final segmenter = LocalStreamSegmenter(
-      onTimedSegment: _enqueueLocalSegment,
-      onDraft: _onLocalDraft,
-    );
-    _localSegmenter = segmenter;
-    if (pending.isNotEmpty) {
-      segmenter.addPcm16(pending);
-      if (_paused) segmenter.flush();
+    if (_finished || _aborted || _terminalReported) {
+      _completeLocalInit(
+        _aborted ? _LocalInitOutcome.aborted : _LocalInitOutcome.failed,
+      );
+      return;
     }
-    service._sessionReady(this);
+    try {
+      // Keep _batchMode for transportLabel/health compatibility (batch helper
+      // surface), while local streaming bypasses the fixed chunk timer.
+      _batchMode = true;
+      _localStreamMode = true;
+      final pending = _stream.takeWithDangling();
+      final segmenter = LocalStreamSegmenter(
+        onTimedSegment: _enqueueLocalSegment,
+        onDraft: _onLocalDraft,
+      );
+      _localSegmenter = segmenter;
+      if (pending.isNotEmpty) {
+        segmenter.addPcm16(pending);
+        if (_paused) segmenter.flush();
+      }
+      service._sessionReady(this);
+      _completeLocalInit(_LocalInitOutcome.ready);
+    } finally {
+      final completer = _localInitCompleter;
+      if (completer != null && !completer.isCompleted) {
+        _completeLocalInit(
+          _aborted ? _LocalInitOutcome.aborted : _LocalInitOutcome.failed,
+        );
+      }
+    }
   }
 
   /// Updates non-launch local engine options (such as per-request context,
@@ -347,22 +446,20 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return;
       }
-      final text = adapter.parseBatchResponse(
-        response.statusCode,
-        response.headers,
-        response.text,
-      );
+      final reply = _parseAsrReply(adapter, response);
       if (!isCurrent()) return;
       _observeLocalInference(stopwatch.elapsedMilliseconds, pcm16.length);
       if (!isCurrent()) return;
-      if (_localSegmenter?.isBackpressured ?? false) {
+      if (reply.truncated || (_localSegmenter?.isBackpressured ?? false)) {
+        // A truncated draft is incomplete and never surfaced unmarked, and it
+        // must not arm the sticky partial flag for committed segments.
         if (_localDraftText.isNotEmpty) {
           _localDraftText = '';
           _emitLocalPreview();
         }
         return;
       }
-      _localDraftText = text;
+      _localDraftText = reply.text;
       _emitLocalPreview();
     } on AsrRequestCancelledException {
       return;
@@ -403,11 +500,13 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (_finished || _aborted || _finalEmitted) return;
     final combined = joinAsrText(_localCommittedText, _localDraftText);
     if (combined == _lastLocalPreview &&
-        _localCommittedSegments.length == _lastLocalSegmentCount) {
+        _localCommittedSegments.length == _lastLocalSegmentCount &&
+        _localStreamTruncated == _lastLocalPreviewPartial) {
       return;
     }
     _lastLocalPreview = combined;
     _lastLocalSegmentCount = _localCommittedSegments.length;
+    _lastLocalPreviewPartial = _localStreamTruncated;
     if (combined.isNotEmpty) {
       service._emitPartial(
         this,
@@ -416,6 +515,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
             ? null
             : List<TranscriptSegment>.unmodifiable(_localCommittedSegments),
         draftText: _localDraftText.isEmpty ? null : _localDraftText,
+        resultPartial: _localStreamTruncated,
       );
     }
   }
@@ -542,13 +642,11 @@ class _ProfileTakeSession implements _TakeSessionHandle {
           sendChunk,
         );
         stopwatch.stop();
-        final text = adapter.parseBatchResponse(
-          response.statusCode,
-          response.headers,
-          response.text,
-        );
+        final reply = _parseAsrReply(adapter, response);
         if (stopped()) return;
+        if (reply.truncated) _localStreamTruncated = true;
         _observeLocalInference(stopwatch.elapsedMilliseconds, pcm16.length);
+        final text = reply.text;
         if (text.isNotEmpty) {
           _localCommittedText = joinAsrText(_localCommittedText, text);
           _localCommittedSegments = <TranscriptSegment>[
@@ -794,15 +892,16 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         final response = _localEngineSourceProfile != null
             ? await service._localEngineService.trackRequest(sendChunk)
             : await sendChunk();
-        final text = adapter.parseBatchResponse(
-          response.statusCode,
-          response.headers,
-          response.text,
-        );
+        final reply = _parseAsrReply(adapter, response);
         if (stopped()) return;
-        if (text.isNotEmpty) {
-          _batchText = joinAsrText(_batchText, text);
-          service._emitPartial(this, _batchText);
+        if (reply.truncated) _batchTruncated = true;
+        if (reply.text.isNotEmpty) {
+          _batchText = joinAsrText(_batchText, reply.text);
+          service._emitPartial(
+            this,
+            _batchText,
+            resultPartial: _batchTruncated,
+          );
         }
         service._sessionReady(this);
         return;
@@ -1170,8 +1269,27 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _audioReconnect = Timer(delay, () => unawaited(_connectAudio()));
   }
 
+  /// Yields event-loop turns until no new loopback audio arrived for two
+  /// consecutive turns (bounded), so audio the tap already wrote is read
+  /// before the stop path destroys the socket.
+  Future<void> _drainQueuedAudio() async {
+    var lastBytes = _audioBytesReceived;
+    var quietTurns = 0;
+    for (var turn = 0; turn < 8; turn++) {
+      await Future<void>.delayed(Duration.zero);
+      if (_audioBytesReceived == lastBytes) {
+        quietTurns++;
+        if (quietTurns >= 2) return;
+      } else {
+        lastBytes = _audioBytesReceived;
+        quietTurns = 0;
+      }
+    }
+  }
+
   void _onAudioData(Uint8List data) {
     if (_finished || _aborted || data.isEmpty || _paused) return;
+    _audioBytesReceived += data.length;
     if (_localStreamMode) {
       final segmenter = _localSegmenter;
       if (segmenter == null) return;
@@ -1237,11 +1355,16 @@ class _ProfileTakeSession implements _TakeSessionHandle {
 
   Future<void> _stopInternal() async {
     if (_aborted) {
+      _completeLocalInit(_LocalInitOutcome.aborted);
       _finished = true;
       _reportDone();
       return;
     }
     _stopping = true;
+    // Whether the local engine cold start had not finished when this stop
+    // arrived. Such a take only reaches ready health if it completes with a
+    // final through the stop-wait path below.
+    final stoppedBeforeLocalReady = _localEngineColdStart && !_localStreamMode;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _chunkTimer?.cancel();
@@ -1250,6 +1373,9 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     if (tailDrain > Duration.zero) {
       await Future<void>.delayed(tailDrain);
     }
+    // Let bytes already queued on the loopback socket reach _onAudioData
+    // before the socket is destroyed (also when no tail-drain delay is set).
+    await _drainQueuedAudio();
     _audioReconnect?.cancel();
     _audioReconnect = null;
     final audio = _audio;
@@ -1259,15 +1385,66 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     } catch (_) {}
 
     if (_aborted) {
+      _completeLocalInit(_LocalInitOutcome.aborted);
       _finished = true;
       _reportDone();
       return;
+    }
+
+    if (_localEngineColdStart && !_terminalReported && !_localStreamMode) {
+      // Audio intake is stopped (the socket is gone and cached audio is
+      // frozen), but the local engine cold start may still be resolving. Wait
+      // for it within the bounded stop-wait budget instead of aborting the
+      // initialisation, then let the cached audio reach inference normally.
+      final completer = _localInitCompleter;
+      _LocalInitOutcome? outcome = _localInitOutcome;
+      if (completer != null && !completer.isCompleted) {
+        try {
+          outcome = await completer.future.timeout(
+            service._localEngineStopWaitTimeout,
+          );
+        } on TimeoutException {
+          outcome = null;
+        }
+      }
+      if (_aborted) {
+        _completeLocalInit(_LocalInitOutcome.aborted);
+        _finished = true;
+        _reportDone();
+        return;
+      }
+      if (!_localStreamMode) {
+        if (outcome == _LocalInitOutcome.failed ||
+            outcome == _LocalInitOutcome.aborted) {
+          // A resolution failure already emitted its error and an aborted
+          // initialisation emits nothing; never emit an empty final.
+          _finished = true;
+          _reportDone();
+          return;
+        }
+        // An expired budget (outcome null) or a ready init without a wired
+        // stream reports the bounded stop-wait failure exactly once.
+        _failLocalEngineStopWait();
+        _finished = true;
+        _reportDone();
+        return;
+      }
+      // The local stream became ready inside the budget: fall through to the
+      // normal local stream stop below and transcribe the cached audio.
     }
 
     if (_lfasrBatchMode && _streamAdapter == null) {
       await _stopLfasrBatch();
     } else if (_localStreamMode) {
       await _stopLocalStream();
+      if (stoppedBeforeLocalReady &&
+          _finalEmitted &&
+          !_aborted &&
+          !_terminalReported) {
+        // The cached audio was transcribed successfully after the stop: the
+        // engine is healthy again and the previous failure detail is stale.
+        service._sessionStopWaitReady(this);
+      }
     } else if (_batchMode) {
       await _stopBatch();
     } else {
@@ -1327,7 +1504,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       _log('[ASR] 等待本地流式分段超时，标记转写不完整');
       _localStreamIncomplete = true;
     } catch (_) {}
-    if (_aborted) return;
+    if (_terminalReported || _aborted) return;
     if (_localStreamIncomplete) {
       _localLiveAbort?.abort();
       final l = AppL10n.current;
@@ -1335,7 +1512,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
         this,
         l.settingsAsrErrorLocalTranscriptionIncomplete,
       );
-      service._emitError(this, AsrErrorKeys.localTranscriptionIncomplete);
+      _emitErrorOnce(AsrErrorKeys.localTranscriptionIncomplete);
       return;
     }
     _emitFinalOnce(
@@ -1343,6 +1520,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       segments: _localCommittedSegments.isEmpty
           ? null
           : List<TranscriptSegment>.unmodifiable(_localCommittedSegments),
+      resultPartial: _localStreamTruncated,
     );
   }
 
@@ -1377,7 +1555,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       service._emitError(this, AsrErrorKeys.localTranscriptionIncomplete);
       return;
     }
-    _emitFinalOnce(_batchText);
+    _emitFinalOnce(_batchText, resultPartial: _batchTruncated);
   }
 
   void _dispatchBatchChunkForTail(Uint8List raw) {
@@ -1514,6 +1692,7 @@ class _ProfileTakeSession implements _TakeSessionHandle {
   @override
   Future<void> abort() async {
     if (_finished) {
+      _completeLocalInit(_LocalInitOutcome.aborted);
       _reportDone();
       return;
     }
@@ -1559,11 +1738,17 @@ class _ProfileTakeSession implements _TakeSessionHandle {
       // finish in the background. Its result is ignored once aborted.
       unawaited(lfasrFuture.catchError((Object _) {}));
     }
+    // Wake a stop that is waiting for the local engine cold start.
+    _completeLocalInit(_LocalInitOutcome.aborted);
     _reportDone();
   }
 
-  void _emitFinalOnce(String text, {List<TranscriptSegment>? segments}) {
-    if (_finalEmitted || _aborted) return;
+  void _emitFinalOnce(
+    String text, {
+    List<TranscriptSegment>? segments,
+    bool resultPartial = false,
+  }) {
+    if (_finalEmitted || _aborted || _terminalReported) return;
     _finalEmitted = true;
     _batchAbort?.abort();
     _localLiveAbort?.abort();
@@ -1571,7 +1756,38 @@ class _ProfileTakeSession implements _TakeSessionHandle {
     _pendingDraftPcm = null;
     _localDraftAbort?.abort();
     _localDraftAbort = null;
-    service._emitFinal(this, text, segments: segments);
+    service._emitFinal(
+      this,
+      text,
+      segments: segments,
+      resultPartial: resultPartial,
+    );
+  }
+
+  /// Emits one stop-time terminal error for this take, at most once.
+  void _emitErrorOnce(String code) {
+    if (_terminalReported || _aborted || _finalEmitted) return;
+    _terminalReported = true;
+    service._emitError(this, code);
+  }
+
+  /// Reports that the bounded stop wait expired before the local engine was
+  /// ready. The cached audio is not uploaded; the recording file is kept and
+  /// the user can transcribe it again from its detail page.
+  void _failLocalEngineStopWait() {
+    final l = AppL10n.current;
+    service._sessionBatchFailed(this, l.settingsAsrErrorLocalEngineNotReady);
+    _emitErrorOnce(AsrErrorKeys.localEngineNotReady);
+    _localStreamIncomplete = true;
+    _finished = true;
+    _completeLocalInit(_LocalInitOutcome.failed);
+  }
+
+  void _completeLocalInit(_LocalInitOutcome outcome) {
+    final completer = _localInitCompleter;
+    if (completer == null || completer.isCompleted) return;
+    _localInitOutcome = outcome;
+    completer.complete(outcome);
   }
 
   void _reportDone() {

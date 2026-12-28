@@ -202,7 +202,25 @@ class AsrXfyunIatAdapter implements AsrProviderAdapter {
       }
     });
     try {
-      session.sendPcm16(pcm16k);
+      // Feed in <=1 s slices and yield between them so the event loop (and the
+      // cancellation timer) stays responsive while a long segment streams.
+      const sliceBytes = 32000;
+      for (var offset = 0; offset < pcm16k.length; offset += sliceBytes) {
+        if (abort?.isAborted ?? false) {
+          throw const AsrRequestCancelledException();
+        }
+        final end = offset + sliceBytes < pcm16k.length
+            ? offset + sliceBytes
+            : pcm16k.length;
+        session.sendPcm16(Uint8List.sublistView(pcm16k, offset, end));
+        await Future<void>.delayed(Duration.zero);
+      }
+      // A cancel may have landed in the yield after the last slice. Completing
+      // the stream would send its completion frame, so check once more: the
+      // finally block below then cancels the session without final frames.
+      if (abort?.isAborted ?? false) {
+        throw const AsrRequestCancelledException();
+      }
       unawaited(session.close());
       final limit = timeout ?? Duration(milliseconds: profile.timeoutMs);
       return await completer.future.timeout(
@@ -966,13 +984,20 @@ class _XfyunIatSession implements AsrCancellableStreamSession {
   }
 
   void _drainFrames() {
-    while (_frameBuffer.length >= AsrXfyunIatAdapter.frameBytes) {
-      final bytes = _frameBuffer.takeBytes();
-      final frame = bytes.sublist(0, AsrXfyunIatAdapter.frameBytes);
-      if (bytes.length > AsrXfyunIatAdapter.frameBytes) {
-        _frameBuffer.add(bytes.sublist(AsrXfyunIatAdapter.frameBytes));
-      }
+    const frameBytes = AsrXfyunIatAdapter.frameBytes;
+    if (_frameBuffer.length < frameBytes) return;
+    final bytes = _frameBuffer.takeBytes();
+    final completeLength = bytes.length - (bytes.length % frameBytes);
+    var offset = 0;
+    while (offset < completeLength) {
+      final frame = Uint8List.sublistView(bytes, offset, offset + frameBytes);
+      offset += frameBytes;
       _processFrame(frame);
+    }
+    if (offset < bytes.length) {
+      _frameBuffer.add(
+        Uint8List.fromList(Uint8List.sublistView(bytes, offset)),
+      );
     }
   }
 

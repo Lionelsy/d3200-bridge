@@ -727,20 +727,8 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     );
   }
 
-  Future<void> _runTranscribeSelected(
-    BuildContext context, {
-    required List<String> paths,
-    required bool overwriteExisting,
-  }) async {
-    if (paths.isEmpty) return;
-    final controller = context.read<RecorderController>();
-    final outcome = await controller.transcribeLocalExports(
-      paths,
-      overwriteExisting: overwriteExisting,
-    );
-    if (!mounted || !context.mounted) return;
-
-    final pending = outcome.remainingPaths;
+  /// Keeps the local selection on the paths a batch still has to transcribe.
+  void _retainPendingSelection(List<String> pending) {
     if (pending.isEmpty) {
       setState(() {
         _selected.clear();
@@ -753,18 +741,123 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
           ..addAll(pending);
       });
     }
+  }
 
-    final messenger = ScaffoldMessenger.of(context);
-    final l = context.l10n;
-    String withWarnings(String base) {
+  /// Shows the destination-change prompt for one paused batch outcome.
+  ///
+  /// Returns true when the user chose to continue on the new destination and
+  /// false for any cancel path. The dialog cannot be dismissed by a barrier
+  /// tap, Escape, system back or a forced null result: only the two buttons
+  /// decide.
+  Future<bool> _confirmDestinationChange(
+    BuildContext context,
+    RecorderController controller,
+    BatchTranscriptionOutcome outcome,
+  ) async {
+    final pending = controller.pendingTranscriptionApproval;
+    final off = pending != null
+        ? pending.destinationOff
+        : outcome.destinationOff;
+    final previous = pending != null
+        ? pending.previousDestination
+        : outcome.previousDestination;
+    final next = pending != null
+        ? pending.newDestination
+        : outcome.newDestination;
+    final count = outcome.remainingPaths.length;
+    final proceed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        final l = dialogContext.l10n;
+        final previousDescription = describeLocalTranscriptionDestination(
+          l,
+          previous,
+          off: false,
+        );
+        final nextDescription = describeLocalTranscriptionDestination(
+          l,
+          next,
+          off: off,
+        );
+        final settingsChanged =
+            !off &&
+            previous != null &&
+            next != null &&
+            previousDescription == nextDescription;
+        final title = settingsChanged
+            ? l.libraryAsrDestinationSettingsChangedTitle
+            : l.libraryAsrDestinationChangedTitle;
+        final body = settingsChanged
+            ? l.libraryAsrDestinationSettingsChangedBody(
+                previousDescription,
+                describeLocalTranscriptionDestinationChange(
+                  l,
+                  previous,
+                  next,
+                ),
+                count,
+              )
+            : l.libraryAsrDestinationChangedBody(
+                previousDescription,
+                nextDescription,
+                count,
+              );
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            key: const ValueKey('asr-destination-changed-dialog'),
+            scrollable: true,
+            title: Text(title),
+            content: Text(body),
+            actions: [
+              TextButton(
+                key: const ValueKey('asr-destination-cancel-remaining'),
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(l.libraryAsrDestinationCancelRemaining),
+              ),
+              FilledButton(
+                key: const ValueKey('asr-destination-continue'),
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(l.libraryAsrDestinationContinue),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    return proceed == true;
+  }
+
+  Future<void> _runTranscribeSelected(
+    BuildContext context, {
+    required List<String> paths,
+    required bool overwriteExisting,
+  }) async {
+    if (paths.isEmpty) return;
+    final controller = context.read<RecorderController>();
+    var outcome = await controller.transcribeLocalExports(
+      paths,
+      overwriteExisting: overwriteExisting,
+    );
+    if (!mounted || !context.mounted) return;
+
+    String withWarnings(BatchTranscriptionOutcome result, String base) {
+      final l = context.l10n;
       var text = base;
-      if (outcome.unpersisted > 0) {
+      if (result.unpersisted > 0) {
         text = l.libraryBatchTranscribedSummaryJoin(
           text,
-          l.libraryBatchTranscribedUnpersisted(outcome.unpersisted),
+          l.libraryBatchTranscribedUnpersisted(result.unpersisted),
         );
       }
-      final notice = outcome.firstNotice?.trim();
+      if (result.keptExisting > 0) {
+        text = l.libraryBatchTranscribedSummaryJoin(
+          text,
+          l.libraryBatchTranscribedKeptExisting(result.keptExisting),
+        );
+      }
+      final notice = result.firstNotice?.trim();
       if (notice != null && notice.isNotEmpty) {
         text = l.libraryBatchTranscribedSummaryJoin(
           text,
@@ -773,6 +866,56 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
       }
       return text;
     }
+
+    // A paused batch keeps exactly its remaining work selected and shows the
+    // destination prompt; no summary SnackBar or retry action appears until
+    // the user decides. Continuing re-checks the destination and may prompt
+    // again, so the loop is sequential.
+    while (outcome.destinationChanged) {
+      _retainPendingSelection(outcome.remainingPaths);
+      final proceed = await _confirmDestinationChange(
+        context,
+        controller,
+        outcome,
+      );
+      if (!mounted || !context.mounted) return;
+      if (!proceed) {
+        controller.cancelPendingTranscriptionDestination();
+        setState(() {
+          _selected.clear();
+          _selecting = false;
+        });
+        final l = context.l10n;
+        final messenger = ScaffoldMessenger.of(context);
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              withWarnings(
+                outcome,
+                l.libraryBatchTranscribeStoppedSummary(outcome.transcribed),
+              ),
+            ),
+          ),
+        );
+        return;
+      }
+      final approved = await controller.approvePendingTranscriptionDestination();
+      if (!mounted || !context.mounted) return;
+      if (approved == null) {
+        // Nothing is pending any more (for example the controller was
+        // disposed); keep the remaining rows selected and show no summary.
+        return;
+      }
+      outcome = approved;
+    }
+
+    final pending = outcome.remainingPaths;
+    _retainPendingSelection(pending);
+
+    final messenger = ScaffoldMessenger.of(context);
+    final l = context.l10n;
+    String joinedWarnings(String base) => withWarnings(outcome, base);
 
     messenger.hideCurrentSnackBar();
     if (outcome.cancelled) {
@@ -783,7 +926,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
               outcome.failed.first.reason,
             )
           : l.libraryBatchTranscribeStoppedSummary(outcome.transcribed);
-      messenger.showSnackBar(SnackBar(content: Text(withWarnings(base))));
+      messenger.showSnackBar(SnackBar(content: Text(joinedWarnings(base))));
       return;
     }
 
@@ -808,7 +951,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
         : l.libraryBatchTranscribedCount(outcome.transcribed);
     messenger.showSnackBar(
       SnackBar(
-        content: Text(withWarnings(base)),
+        content: Text(joinedWarnings(base)),
         action: pending.isEmpty
             ? null
             : SnackBarAction(

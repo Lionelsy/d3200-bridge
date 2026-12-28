@@ -687,11 +687,7 @@ extension AsrServiceProfiles on AsrService {
           final result = AsrLocalEngineProfile.matches(profile)
               ? await _localEngineService.trackRequest(sendRequest)
               : await sendRequest();
-          text = adapter.parseBatchResponse(
-            result.statusCode,
-            result.headers,
-            result.text,
-          );
+          text = _parseAsrReply(adapter, result).text;
         } else {
           return AsrTranscriptionTestResult(
             kind: AsrTranscriptionTestKind.invalidUrl,
@@ -924,6 +920,8 @@ extension AsrServiceProfiles on AsrService {
         l.settingsAsrErrorLocalEngineUnavailable,
       AsrErrorKeys.localEngineStartFailed =>
         l.settingsAsrErrorLocalEngineStartFailed,
+      AsrErrorKeys.localEngineNotReady =>
+        l.settingsAsrErrorLocalEngineNotReady,
       AsrErrorKeys.localTranscriptionIncomplete =>
         l.settingsAsrErrorLocalTranscriptionIncomplete,
       _ => l.settingsAsrErrorUnknown,
@@ -1434,6 +1432,15 @@ extension AsrServiceProfiles on AsrService {
         final next = nextDocument();
         _profilesDocument = next;
         _profileCorrupt = false;
+        // A fully committed secret write or clear changes the credential
+        // version of the profile's scope. This runs before the non-launch
+        // split so an active local-engine key edit is observed across both
+        // branches. Failed or unconfirmed transactions do not count here;
+        // their resolution bumps once instead.
+        if (tx == AsrProfileTxResult.committed &&
+            (writeBundle || clearSecret)) {
+          _bumpCredentialSerial(_credentialScopeForProfile(updated));
+        }
         final localNonLaunchEdit =
             tx == AsrProfileTxResult.committed &&
             wasActiveLocal &&
@@ -1666,6 +1673,12 @@ extension AsrServiceProfiles on AsrService {
       );
       if (recovered == AsrProfileTxResult.committed) {
         await _reloadProfilesAfterResolution();
+        // Applying or restoring a pending clear changes the credential state
+        // of the profile row that is current after the reload. A pending
+        // delete already bumped when the deletion settled.
+        if (record.isClear) {
+          _bumpCredentialSerialForProfileId(record.profileId);
+        }
         _profileBlocked = false;
         _secretSavePending = false;
         _saveJournalRecord = null;
@@ -1826,6 +1839,9 @@ extension AsrServiceProfiles on AsrService {
     );
     if (discarded == AsrProfileTxResult.committed) {
       await _reloadProfilesAfterResolution();
+      // Discarding applies or restores the pending credential operation of
+      // the profile row that is current after the reload; count it once.
+      _bumpCredentialSerialForProfileId(record.profileId);
       _profileBlocked = false;
       _secretSavePending = false;
       _saveJournalRecord = null;
@@ -2084,6 +2100,10 @@ extension AsrServiceProfiles on AsrService {
         final next = nextDocument();
         _profilesDocument = next;
         _profileCorrupt = false;
+        // The deleted profile's scope keeps its version entry (never removed)
+        // so a same-id recreation starts from an incremented version. All
+        // three settled outcomes applied the deletion on disk.
+        _bumpCredentialSerial(_credentialScopeForProfile(existing));
         if (profileId == AsrProfileStoreLimits.legacyProfileId) {
           _profileMigrationFallback = false;
         }

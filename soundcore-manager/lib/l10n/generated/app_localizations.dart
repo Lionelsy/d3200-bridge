@@ -6773,6 +6773,12 @@ abstract class AppLocalizations {
   /// **'文件在转写期间发生变化'**
   String get asrLocalFileChanged;
 
+  /// No description provided for @asrLocalFileUnreadable.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法读取录音文件'**
+  String get asrLocalFileUnreadable;
+
   /// No description provided for @asrSecretBackendKeychain.
   ///
   /// In zh, this message translates to:
@@ -9572,6 +9578,164 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'确认覆盖'**
   String get hotwordsCorruptConfirmAction;
+
+  /// No description provided for @libraryAsrDestinationChangedTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写服务已更改'**
+  String get libraryAsrDestinationChangedTitle;
+
+  /// No description provided for @libraryAsrDestinationSettingsChangedTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写设置已更改'**
+  String get libraryAsrDestinationSettingsChangedTitle;
+
+  /// No description provided for @libraryAsrDestinationChangedBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停。原服务：{oldDestination}；新服务：{newDestination}。继续后将把剩余 {count} 个录音发送到新服务。'**
+  String libraryAsrDestinationChangedBody(
+    String oldDestination,
+    String newDestination,
+    int count,
+  );
+
+  /// No description provided for @libraryAsrDestinationSettingsChangedBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'已暂停。{destination} 的转写设置已更改（{changed}）。继续后将把剩余 {count} 个录音发送到新设置。'**
+  String libraryAsrDestinationSettingsChangedBody(
+    String destination,
+    String changed,
+    int count,
+  );
+
+  /// No description provided for @libraryAsrDestinationChangeJoin.
+  ///
+  /// In zh, this message translates to:
+  /// **'{first}、{second}'**
+  String libraryAsrDestinationChangeJoin(String first, String second);
+
+  /// No description provided for @libraryAsrDestinationChangeModel.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型'**
+  String get libraryAsrDestinationChangeModel;
+
+  /// No description provided for @libraryAsrDestinationChangeMode.
+  ///
+  /// In zh, this message translates to:
+  /// **'模式'**
+  String get libraryAsrDestinationChangeMode;
+
+  /// No description provided for @libraryAsrDestinationChangeCredentials.
+  ///
+  /// In zh, this message translates to:
+  /// **'密钥'**
+  String get libraryAsrDestinationChangeCredentials;
+
+  /// No description provided for @libraryAsrDestinationChangeSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接设置'**
+  String get libraryAsrDestinationChangeSettings;
+
+  /// No description provided for @libraryAsrDestinationContinue.
+  ///
+  /// In zh, this message translates to:
+  /// **'继续转写到新服务'**
+  String get libraryAsrDestinationContinue;
+
+  /// No description provided for @libraryAsrDestinationCancelRemaining.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消剩余项'**
+  String get libraryAsrDestinationCancelRemaining;
+
+  /// No description provided for @libraryAsrDestinationOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'未启用'**
+  String get libraryAsrDestinationOff;
+
+  /// No description provided for @libraryAsrDestinationUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前配置不可用'**
+  String get libraryAsrDestinationUnavailable;
+
+  /// No description provided for @libraryAsrDestinationLocalHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机'**
+  String get libraryAsrDestinationLocalHost;
+
+  /// No description provided for @libraryAsrDestinationDefaultHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'服务默认地址'**
+  String get libraryAsrDestinationDefaultHost;
+
+  /// No description provided for @libraryAsrDestinationWithHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'{label}（{host}）'**
+  String libraryAsrDestinationWithHost(String label, String host);
+
+  /// No description provided for @detailTranscribePausedDestination.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写已暂停。原服务：{oldDestination}；新服务：{newDestination}。重新发起转写即可继续。'**
+  String detailTranscribePausedDestination(
+    String oldDestination,
+    String newDestination,
+  );
+
+  /// No description provided for @detailTranscribePausedSettingsChanged.
+  ///
+  /// In zh, this message translates to:
+  /// **'转写已暂停。{destination} 的转写设置已更改（{changed}）。重新发起转写即可继续。'**
+  String detailTranscribePausedSettingsChanged(
+    String destination,
+    String changed,
+  );
+
+  /// No description provided for @settingsAsrErrorLocalEngineNotReady.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地转写引擎未在等待时间内就绪'**
+  String get settingsAsrErrorLocalEngineNotReady;
+
+  /// No description provided for @detailLiveTranscriptionIssueHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'实时转写未完成，录音已保存；可在录音页重新转写'**
+  String get detailLiveTranscriptionIssueHint;
+
+  /// No description provided for @settingsAsrLocalTruncatedNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地引擎输出达到长度上限，文字稿可能不完整'**
+  String get settingsAsrLocalTruncatedNotice;
+
+  /// No description provided for @detailTranscriptPartialNotice.
+  ///
+  /// In zh, this message translates to:
+  /// **'此文字稿为部分结果，可能不完整，可重新转写'**
+  String get detailTranscriptPartialNotice;
+
+  /// No description provided for @asrLocalKeptExistingTranscript.
+  ///
+  /// In zh, this message translates to:
+  /// **'新的转写结果不完整，已保留原有完整文字稿'**
+  String get asrLocalKeptExistingTranscript;
+
+  /// No description provided for @libraryBatchTranscribedKeptExisting.
+  ///
+  /// In zh, this message translates to:
+  /// **'保留原有完整文字稿 {count} 条'**
+  String libraryBatchTranscribedKeptExisting(int count);
 }
 
 class _AppLocalizationsDelegate

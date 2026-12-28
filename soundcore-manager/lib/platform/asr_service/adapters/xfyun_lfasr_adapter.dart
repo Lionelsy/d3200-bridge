@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../../asr_config.dart';
+import '../../asr_pcm_source.dart';
 import '../../asr_profile.dart';
 import '../../asr_provider_adapter.dart';
 import '../../asr_secret_bundle.dart';
@@ -119,6 +120,67 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
       bodyBytes: wav16k,
     );
   }
+
+  /// Builds the streaming LFASR upload request: the body emits the 44-byte
+  /// RIFF header and PCM chunks produced by [body]; [wavLength] is the total
+  /// WAV byte length (`44 + wavDataBytes`).
+  AsrBatchRequest buildUploadStreamRequest(
+    AsrProfile profile,
+    AsrSecretBundle secret, {
+    required int wavLength,
+    required int durationMs,
+    String? fileName,
+    required AsrStreamingBody body,
+  }) {
+    final ts = _timestampSeconds();
+    final signa = xfyunLfasrSigna(
+      appId: secret.appId,
+      apiSecret: secret.apiSecret,
+      timestampSeconds: ts,
+    );
+    final query = _encodeQuery(<String, String>{
+      'appId': secret.appId,
+      'signa': signa,
+      'ts': '$ts',
+      'fileSize': '$wavLength',
+      'fileName':
+          fileName ??
+          profile.optionString('fileName') ??
+          'audio.wav',
+      'duration': '$durationMs',
+      'audioMode': 'fileStream',
+      'language': _normalizeLfasrLanguage(profile.language),
+    });
+    final uri = Uri.parse(
+      '${_apiBase(profile)}$uploadPath?$query',
+    );
+    return AsrBatchRequest(
+      method: 'POST',
+      uri: uri,
+      contentType: 'application/octet-stream',
+      bodyBytes: Uint8List(0),
+      streamingBody: body,
+    );
+  }
+
+  /// Whether this profile routes [durationMs] of audio through the IAT path:
+  /// `fileMode=iat`, or `fileMode=auto` with an API key and audio that fits
+  /// one IAT segment.
+  bool routesToIat(
+    AsrProfile profile,
+    AsrSecretBundle secret, {
+    required int durationMs,
+  }) {
+    final mode = _fileMode(profile);
+    final hasKey = secret.apiKey.trim().isNotEmpty;
+    return mode == fileModeIat ||
+        (mode == fileModeAuto &&
+            hasKey &&
+            durationMs <= maxIatSegmentSeconds * 1000);
+  }
+
+  /// The IAT profile derived from an LFASR profile (same API key/secret).
+  AsrProfile iatProfileFor(AsrProfile profile) => _iatProfile(profile);
 
   AsrBatchRequest buildGetResultRequest(
     AsrProfile profile,
@@ -307,10 +369,7 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
     final hasKey = secret.apiKey.trim().isNotEmpty;
     // `fileMode=auto` without an IAT apiKey must route straight to LFASR:
     // sending the short file to IAT otherwise fails with providerNotConfigured.
-    final useIat = mode == fileModeIat ||
-        (mode == fileModeAuto &&
-            hasKey &&
-            durationMs <= maxIatSegmentSeconds * 1000);
+    final useIat = routesToIat(profile, secret, durationMs: durationMs);
     if (useIat) {
       final text = await _transcribeWithIat(
         profile,
@@ -444,6 +503,240 @@ class AsrXfyunLfasrAdapter implements AsrProviderAdapter {
       );
     } finally {
       if (ownsClient) http.close();
+    }
+  }
+
+  /// Bounded variant of [transcribeFile] over a streamed [LocalPcm16File].
+  ///
+  /// The WAV payload is streamed from the source for each upload attempt
+  /// (44-byte RIFF header + PCM chunks, exact Content-Length); routing,
+  /// polling, timeouts, cancellation and the 10105/11200 IAT fallback mirror
+  /// [transcribeFile].
+  Future<AsrXfyunFileResult> transcribeFileStream(
+    AsrProfile profile,
+    AsrSecretBundle secret,
+    LocalPcm16File file, {
+    AsrHttpClient? client,
+    Duration? pollInterval,
+    int? maxPollCount,
+    void Function(String noticeKey)? onNotice,
+    AsrRequestAbort? abort,
+    Duration? totalTimeout,
+    AsrRetryPolicy retryPolicy = const AsrRetryPolicy(),
+  }) async {
+    void throwIfAborted() {
+      if (abort?.isAborted ?? false) {
+        throw const AsrRequestCancelledException();
+      }
+    }
+
+    throwIfAborted();
+    final mode = _fileMode(profile);
+    final wavDataBytes = await file.pcm16BytesWithCancellation(
+      () => abort?.isAborted ?? false,
+    );
+    final durationMs = wavDataBytes * 1000 ~/ 32000;
+    final hasKey = secret.apiKey.trim().isNotEmpty;
+    if (routesToIat(profile, secret, durationMs: durationMs)) {
+      final text = await _transcribeStreamWithIatSegmented(
+        profile,
+        secret,
+        file,
+        abort: abort,
+      );
+      return AsrXfyunFileResult(text: text);
+    }
+    final http = client ?? AsrHttpClient();
+    final ownsClient = client == null;
+    final interval = pollInterval ?? defaultPollInterval;
+    final limit = maxPollCount ?? maxPolls;
+    final perRequest = Duration(milliseconds: profile.timeoutMs);
+    final overallLimit =
+        totalTimeout ??
+        interval * limit +
+            perRequest * 2 +
+            const Duration(seconds: 5);
+    final stopwatch = Stopwatch()..start();
+
+    Duration remainingBudget() {
+      final left = overallLimit - stopwatch.elapsed;
+      if (left <= Duration.zero) {
+        throw const AsrProviderException(
+          AsrProviderError(
+            kind: AsrProviderErrorKind.timeout,
+            userMessageKey: AsrErrorKeys.timeout,
+            retryable: true,
+          ),
+        );
+      }
+      return left;
+    }
+
+    Duration requestTimeout() {
+      final left = remainingBudget();
+      return left < perRequest ? left : perRequest;
+    }
+
+    Future<AsrXfyunFileResult> handleFallback(
+      AsrProviderException error,
+    ) async {
+      if (mode == fileModeAuto && _isFallbackCode(error.error.providerCode)) {
+        if (!hasKey) throw error;
+        throwIfAborted();
+        onNotice?.call(fallbackIatNoticeKey);
+        final text = await _transcribeStreamWithIatSegmented(
+          profile,
+          secret,
+          file,
+          abort: abort,
+          plainConcat: true,
+        );
+        return AsrXfyunFileResult(
+          text: text,
+          usedIatFallback: true,
+          noticeKey: fallbackIatNoticeKey,
+        );
+      }
+      throw error;
+    }
+
+    try {
+      String orderId;
+      try {
+        final uploadRequest = buildUploadStreamRequest(
+          profile,
+          secret,
+          wavLength: 44 + wavDataBytes,
+          durationMs: durationMs,
+          body: RiffWavStreamingBody(
+            file: file,
+            wavDataBytes: wavDataBytes,
+          ),
+        );
+        final uploadResult = await http.sendWithRetry(
+          uploadRequest,
+          policy: retryPolicy,
+          timeout: requestTimeout(),
+          abort: abort,
+        );
+        orderId = parseUploadResponse(
+          uploadResult.statusCode,
+          uploadResult.headers,
+          uploadResult.text,
+        );
+      } on AsrProviderException catch (error) {
+        return await handleFallback(error);
+      }
+      for (var attempt = 0; attempt < limit; attempt++) {
+        throwIfAborted();
+        try {
+          final request = buildGetResultRequest(
+            profile,
+            secret,
+            orderId: orderId,
+          );
+          final result = await http.sendWithRetry(
+            request,
+            policy: retryPolicy,
+            timeout: requestTimeout(),
+            abort: abort,
+          );
+          final parsed = parseResultResponse(
+            result.statusCode,
+            result.headers,
+            result.text,
+          );
+          if (parsed.isCompleted) {
+            return AsrXfyunFileResult(text: parsed.text);
+          }
+          if (parsed.isFailed) {
+            throw const AsrProviderException(
+              AsrProviderError(
+                kind: AsrProviderErrorKind.server,
+                userMessageKey: AsrErrorKeys.server,
+              ),
+            );
+          }
+        } on AsrProviderException catch (error) {
+          return await handleFallback(error);
+        }
+        if (attempt + 1 < limit) {
+          final left = remainingBudget();
+          final delay = interval < left ? interval : left;
+          await _sleepUnlessAborted(delay, abort);
+        }
+      }
+      throw const AsrProviderException(
+        AsrProviderError(
+          kind: AsrProviderErrorKind.timeout,
+          userMessageKey: AsrErrorKeys.timeout,
+          retryable: true,
+        ),
+      );
+    } finally {
+      if (ownsClient) http.close();
+    }
+  }
+
+  /// Streams [file] through the IAT segmenter, one session per segment.
+  ///
+  /// With [plainConcat] the per-session texts are concatenated unchanged,
+  /// matching the whole-buffer 10105/11200 fallback in [transcribeFile].
+  /// Otherwise consecutive sessions are joined with [joinAsrText], which is
+  /// the routed IAT path (`fileMode=iat` or a short `auto` request).
+  Future<String> _transcribeStreamWithIatSegmented(
+    AsrProfile profile,
+    AsrSecretBundle secret,
+    LocalPcm16File file, {
+    AsrRequestAbort? abort,
+    bool plainConcat = false,
+  }) async {
+    if (secret.apiKey.isEmpty) {
+      throw const AsrProviderException(
+        AsrProviderError(
+          kind: AsrProviderErrorKind.invalidRequest,
+          userMessageKey: AsrErrorKeys.providerNotConfigured,
+        ),
+      );
+    }
+    final iatProfile = _iatProfile(profile);
+    final iat = AsrXfyunIatAdapter(now: now);
+    final source = await file.open();
+    try {
+      final segmenter = Pcm16BoundedSegmenter(
+        source,
+        maxSeconds: maxIatSegmentSeconds,
+        lookbackSeconds: 3,
+        frameBytes: 1280,
+        silenceThresholdRms: 350,
+      );
+      var text = '';
+      final buffer = StringBuffer();
+      while (true) {
+        if (abort?.isAborted ?? false) {
+          throw const AsrRequestCancelledException();
+        }
+        final segment = await segmenter.nextSegment();
+        if (segment == null || segment.isEmpty) break;
+        if (abort?.isAborted ?? false) {
+          throw const AsrRequestCancelledException();
+        }
+        final part = await iat.transcribePcm16k(
+          iatProfile,
+          secret,
+          segment,
+          timeout: Duration(milliseconds: profile.timeoutMs),
+          abort: abort,
+        );
+        if (plainConcat) {
+          buffer.write(part);
+        } else {
+          text = joinAsrText(text, part);
+        }
+      }
+      return plainConcat ? buffer.toString() : text;
+    } finally {
+      await source.close();
     }
   }
 
@@ -961,4 +1254,73 @@ List<Uint8List> splitPcm16kForIat(
     start = cut;
   }
   return segments;
+}
+
+/// Streams one LFASR upload WAV: 44-byte RIFF header followed by 16 kHz PCM
+/// chunks from a fresh [LocalPcm16File] source per open attempt.
+class RiffWavStreamingBody implements AsrStreamingBody {
+  RiffWavStreamingBody({
+    required this.file,
+    required this.wavDataBytes,
+  }) : contentLength = 44 + wavDataBytes;
+
+  final LocalPcm16File file;
+  final int wavDataBytes;
+
+  @override
+  final int contentLength;
+
+  @override
+  Future<AsrStreamingBodyAttempt> open() async {
+    final source = await file.open();
+    return _RiffWavStreamingAttempt(
+      source: source,
+      header: Uint8List.fromList(buildWav16kHeader(wavDataBytes)),
+      wavDataBytes: wavDataBytes,
+    );
+  }
+}
+
+class _RiffWavStreamingAttempt implements AsrStreamingBodyAttempt {
+  _RiffWavStreamingAttempt({
+    required this.source,
+    required this.header,
+    required this.wavDataBytes,
+  }) : remaining = wavDataBytes;
+
+  static const int maxChunkBytes = 65536;
+
+  final LocalPcm16Source source;
+  final Uint8List header;
+  final int wavDataBytes;
+  int remaining;
+  bool _sentHeader = false;
+  bool _closed = false;
+
+  @override
+  Future<List<int>?> next() async {
+    if (_closed) return null;
+    if (!_sentHeader) {
+      _sentHeader = true;
+      return header;
+    }
+    if (remaining <= 0) return null;
+    final want = min(maxChunkBytes, remaining);
+    final chunk = await source.read(maxBytes: want);
+    if (chunk == null || chunk.isEmpty) return null;
+    if (chunk.length > remaining) {
+      final usable = Uint8List.sublistView(chunk, 0, remaining);
+      remaining = 0;
+      return usable;
+    }
+    remaining -= chunk.length;
+    return chunk;
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await source.close();
+  }
 }

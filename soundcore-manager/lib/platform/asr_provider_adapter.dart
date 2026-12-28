@@ -194,6 +194,8 @@ class AsrErrorKeys {
       'settingsAsrErrorLocalEngineUnavailable';
   static const String localEngineStartFailed =
       'settingsAsrErrorLocalEngineStartFailed';
+  static const String localEngineNotReady =
+      'settingsAsrErrorLocalEngineNotReady';
   static const String localTranscriptionIncomplete =
       'settingsAsrErrorLocalTranscriptionIncomplete';
 }
@@ -277,6 +279,21 @@ class AsrProviderCapabilities {
   final bool requiresBaseUrl;
 }
 
+/// One streaming request body: an exact [contentLength] produced lazily by
+/// repeated [AsrStreamingBodyAttempt.next] calls on the main isolate.
+abstract interface class AsrStreamingBody {
+  int get contentLength;
+
+  Future<AsrStreamingBodyAttempt> open();
+}
+
+/// One opened attempt of an [AsrStreamingBody]; [next] returns null at EOF.
+abstract interface class AsrStreamingBodyAttempt {
+  Future<List<int>?> next();
+
+  Future<void> close();
+}
+
 /// The sole input to the generic HTTP transport batch path.
 @immutable
 class AsrBatchRequest {
@@ -286,7 +303,12 @@ class AsrBatchRequest {
     Map<String, String> headers = const <String, String>{},
     this.contentType,
     required Uint8List bodyBytes,
-  }) : headers = Map<String, String>.unmodifiable(headers),
+    this.streamingBody,
+  }) : assert(
+         streamingBody == null || bodyBytes.isEmpty,
+         'a streaming request must not also carry materialized body bytes',
+       ),
+       headers = Map<String, String>.unmodifiable(headers),
        bodyBytes = Uint8List.fromList(bodyBytes);
 
   final String method;
@@ -295,7 +317,10 @@ class AsrBatchRequest {
   final String? contentType;
   final Uint8List bodyBytes;
 
-  int get contentLength => bodyBytes.length;
+  /// Optional lazy body used instead of [bodyBytes].
+  final AsrStreamingBody? streamingBody;
+
+  int get contentLength => streamingBody?.contentLength ?? bodyBytes.length;
 }
 
 /// Stream event emitted by [AsrStreamSession.events].
@@ -408,15 +433,24 @@ class AsrMultipartPayload {
   final Uint8List bodyBytes;
 }
 
+/// A fixed-length (46 char) multipart boundary: `----anker-asr-` plus 32 hex
+/// characters. The stable length lets callers compute exact Content-Length
+/// values for streamed bodies.
+String newAsrMultipartBoundary() {
+  final random = Random();
+  final buffer = StringBuffer('----anker-asr-');
+  for (var i = 0; i < 16; i++) {
+    buffer.write(random.nextInt(256).toRadixString(16).padLeft(2, '0'));
+  }
+  return buffer.toString();
+}
+
 AsrMultipartPayload buildAsrMultipart({
   required List<int> wavBytes,
   required Map<String, String> fields,
   String? boundary,
 }) {
-  final actualBoundary =
-      boundary ??
-      '----anker-asr-${DateTime.now().microsecondsSinceEpoch}-'
-          '${Random().nextInt(1 << 32).toRadixString(16)}';
+  final actualBoundary = boundary ?? newAsrMultipartBoundary();
   final builder = BytesBuilder(copy: false);
   void text(String value) => builder.add(utf8.encode(value));
   text('--$actualBoundary\r\n');

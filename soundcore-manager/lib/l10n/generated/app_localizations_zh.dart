@@ -3808,6 +3808,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get asrLocalFileChanged => '文件在转写期间发生变化';
 
   @override
+  String get asrLocalFileUnreadable => '无法读取录音文件';
+
+  @override
   String get asrSecretBackendKeychain => 'macOS Keychain';
 
   @override
@@ -5497,4 +5500,104 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get hotwordsCorruptConfirmAction => '确认覆盖';
+
+  @override
+  String get libraryAsrDestinationChangedTitle => '转写服务已更改';
+
+  @override
+  String get libraryAsrDestinationSettingsChangedTitle => '转写设置已更改';
+
+  @override
+  String libraryAsrDestinationChangedBody(
+    String oldDestination,
+    String newDestination,
+    int count,
+  ) {
+    return '已暂停。原服务：$oldDestination；新服务：$newDestination。继续后将把剩余 $count 个录音发送到新服务。';
+  }
+
+  @override
+  String libraryAsrDestinationSettingsChangedBody(
+    String destination,
+    String changed,
+    int count,
+  ) {
+    return '已暂停。$destination 的转写设置已更改（$changed）。继续后将把剩余 $count 个录音发送到新设置。';
+  }
+
+  @override
+  String libraryAsrDestinationChangeJoin(String first, String second) {
+    return '$first、$second';
+  }
+
+  @override
+  String get libraryAsrDestinationChangeModel => '模型';
+
+  @override
+  String get libraryAsrDestinationChangeMode => '模式';
+
+  @override
+  String get libraryAsrDestinationChangeCredentials => '密钥';
+
+  @override
+  String get libraryAsrDestinationChangeSettings => '连接设置';
+
+  @override
+  String get libraryAsrDestinationContinue => '继续转写到新服务';
+
+  @override
+  String get libraryAsrDestinationCancelRemaining => '取消剩余项';
+
+  @override
+  String get libraryAsrDestinationOff => '未启用';
+
+  @override
+  String get libraryAsrDestinationUnavailable => '当前配置不可用';
+
+  @override
+  String get libraryAsrDestinationLocalHost => '本机';
+
+  @override
+  String get libraryAsrDestinationDefaultHost => '服务默认地址';
+
+  @override
+  String libraryAsrDestinationWithHost(String label, String host) {
+    return '$label（$host）';
+  }
+
+  @override
+  String detailTranscribePausedDestination(
+    String oldDestination,
+    String newDestination,
+  ) {
+    return '转写已暂停。原服务：$oldDestination；新服务：$newDestination。重新发起转写即可继续。';
+  }
+
+  @override
+  String detailTranscribePausedSettingsChanged(
+    String destination,
+    String changed,
+  ) {
+    return '转写已暂停。$destination 的转写设置已更改（$changed）。重新发起转写即可继续。';
+  }
+
+  @override
+  String get settingsAsrErrorLocalEngineNotReady => '本地转写引擎未在等待时间内就绪';
+
+  @override
+  String get detailLiveTranscriptionIssueHint => '实时转写未完成，录音已保存；可在录音页重新转写';
+
+  @override
+  String get settingsAsrLocalTruncatedNotice => '本地引擎输出达到长度上限，文字稿可能不完整';
+
+  @override
+  String get detailTranscriptPartialNotice => '此文字稿为部分结果，可能不完整，可重新转写';
+
+  @override
+  String get asrLocalKeptExistingTranscript => '新的转写结果不完整，已保留原有完整文字稿';
+
+  @override
+  String libraryBatchTranscribedKeptExisting(int count) {
+    return '保留原有完整文字稿 $count 条';
+  }
 }

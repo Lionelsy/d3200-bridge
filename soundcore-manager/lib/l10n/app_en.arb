@@ -1102,6 +1102,7 @@
   "asrLocalRawOpusRequired": "Raw Opus frames are required",
   "asrLocalOpusDecodeFailed": "Opus decoding failed",
   "asrLocalFileChanged": "The file changed during transcription",
+  "asrLocalFileUnreadable": "The recording file could not be read",
   "asrSecretBackendKeychain": "macOS Keychain",
   "asrSecretBackendFile": "0600 file in app container",
   "asrSecretBackendMemory": "Process memory for this run",
@@ -1801,5 +1802,102 @@
   "hotwordsCorruptResetDone": "Hotword dictionary file reset",
   "hotwordsCorruptConfirmTitle": "Overwrite damaged hotwords file?",
   "hotwordsCorruptConfirmBody": "The existing hotword dictionary file could not be read (a backup was attempted). Saving now will overwrite it with the current list.",
-  "hotwordsCorruptConfirmAction": "Overwrite"
+  "hotwordsCorruptConfirmAction": "Overwrite",
+  "libraryAsrDestinationChangedTitle": "Transcription service changed",
+  "libraryAsrDestinationSettingsChangedTitle": "Transcription settings changed",
+  "libraryAsrDestinationChangedBody": "Paused. Previous service: {oldDestination}; new service: {newDestination}. Continuing sends the remaining {count} recordings to the new service.",
+  "@libraryAsrDestinationChangedBody": {
+    "placeholders": {
+      "oldDestination": {
+        "type": "String"
+      },
+      "newDestination": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryAsrDestinationSettingsChangedBody": "Paused. The transcription settings for {destination} changed ({changed}). Continuing sends the remaining {count} recordings to the new settings.",
+  "@libraryAsrDestinationSettingsChangedBody": {
+    "placeholders": {
+      "destination": {
+        "type": "String"
+      },
+      "changed": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryAsrDestinationChangeJoin": "{first}, {second}",
+  "@libraryAsrDestinationChangeJoin": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryAsrDestinationChangeModel": "model",
+  "libraryAsrDestinationChangeMode": "mode",
+  "libraryAsrDestinationChangeCredentials": "credentials",
+  "libraryAsrDestinationChangeSettings": "connection settings",
+  "libraryAsrDestinationContinue": "Continue on new service",
+  "libraryAsrDestinationCancelRemaining": "Cancel remaining",
+  "libraryAsrDestinationOff": "Transcription off",
+  "libraryAsrDestinationUnavailable": "Current configuration unavailable",
+  "libraryAsrDestinationLocalHost": "This Mac",
+  "libraryAsrDestinationDefaultHost": "Provider default",
+  "libraryAsrDestinationWithHost": "{label} ({host})",
+  "@libraryAsrDestinationWithHost": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "detailTranscribePausedDestination": "Transcription paused. Previous service: {oldDestination}; new service: {newDestination}. Start transcription again to continue.",
+  "@detailTranscribePausedDestination": {
+    "placeholders": {
+      "oldDestination": {
+        "type": "String"
+      },
+      "newDestination": {
+        "type": "String"
+      }
+    }
+  },
+  "detailTranscribePausedSettingsChanged": "Transcription paused. The transcription settings for {destination} changed ({changed}). Start transcription again to continue.",
+  "@detailTranscribePausedSettingsChanged": {
+    "placeholders": {
+      "destination": {
+        "type": "String"
+      },
+      "changed": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrErrorLocalEngineNotReady": "The local transcription engine was not ready in time.",
+  "detailLiveTranscriptionIssueHint": "Live transcription did not finish. The recording is saved; you can transcribe it again from this page.",
+  "settingsAsrLocalTruncatedNotice": "The local engine output reached its length limit; the transcript may be incomplete.",
+  "detailTranscriptPartialNotice": "This transcript is a partial result and may be incomplete; you can transcribe it again.",
+  "asrLocalKeptExistingTranscript": "The new transcription was incomplete, so the existing complete transcript was kept.",
+  "libraryBatchTranscribedKeptExisting": "Kept existing complete transcripts: {count}",
+  "@libraryBatchTranscribedKeptExisting": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

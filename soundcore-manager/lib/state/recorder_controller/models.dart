@@ -149,6 +149,11 @@ class BatchTranscriptionOutcome {
     this.unpersisted = 0,
     this.partialNoticeCount = 0,
     this.firstNotice,
+    this.keptExisting = 0,
+    this.destinationChanged = false,
+    this.destinationOff = false,
+    this.previousDestination,
+    this.newDestination,
   });
 
   /// Items this call transcribed and persisted cleanly.
@@ -178,6 +183,57 @@ class BatchTranscriptionOutcome {
 
   /// First user-visible partial/fallback notice text from completed items.
   final String? firstNotice;
+
+  /// Items whose existing complete transcript was kept because the new result
+  /// was partial. Counted separately from [transcribed] and never included in
+  /// [remainingPaths].
+  final int keptExisting;
+
+  /// True when the batch paused because its authorized destination changed.
+  final bool destinationChanged;
+
+  /// True when the pause is because transcription was turned off.
+  final bool destinationOff;
+
+  /// Destination the batch was authorized to use; null when none was available
+  /// at start.
+  final TranscriptionDestination? previousDestination;
+
+  /// Destination observed after the change; null when transcription is off or
+  /// no destination is available.
+  final TranscriptionDestination? newDestination;
+}
+
+/// A paused batch waiting for the user to approve its new destination or
+/// cancel the remaining items.
+///
+/// In-memory only: cleared by dispose, cancel, approval and the start of any
+/// new transcription task.
+class PendingTranscriptionApproval {
+  const PendingTranscriptionApproval({
+    required this.remainingPaths,
+    required this.overwriteExisting,
+    required this.previousDestination,
+    required this.newDestination,
+    required this.destinationOff,
+  });
+
+  /// Items still to transcribe, in retry order (earlier failures included).
+  final List<String> remainingPaths;
+
+  /// Whether the approved retry overwrites existing transcripts.
+  final bool overwriteExisting;
+
+  /// The destination the paused batch was originally authorized to use; null
+  /// when none was available at start.
+  final TranscriptionDestination? previousDestination;
+
+  /// The destination currently active; null when transcription is off or no
+  /// destination is available.
+  final TranscriptionDestination? newDestination;
+
+  /// True when transcription is currently turned off.
+  final bool destinationOff;
 }
 
 /// Which batch operation a [BatchProgress] describes.

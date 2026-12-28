@@ -5,6 +5,8 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
   /// token sign (App tokens are positive, device tokens negative).
   int _asrOrderOf(int token) {
     if (token == 0) return 0;
+    // A revoked token never receives an order and never re-enters the map.
+    if (_revokedAsrTokens.contains(token)) return 0;
     final existing = _asrTokenOrder[token];
     if (existing != null) return existing;
     final order = ++_asrTokenOrderSeq;
@@ -17,11 +19,14 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
 
   void _noteAsrTokenOrder(int token) {
     if (token == 0) return;
+    if (_revokedAsrTokens.contains(token)) return;
     _asrOrderOf(token);
   }
 
   void _claimAsrFileOwner(int fileId, int token) {
     if (fileId <= 0 || token == 0) return;
+    // A revoked token must not claim ownership again (fail-closed).
+    if (_revokedAsrTokens.contains(token)) return;
     final order = _asrOrderOf(token);
     final floor = _asrFileReuseFloorOrderByFileId[fileId];
     if (floor != null && order <= floor) return;
@@ -29,6 +34,10 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     if (existing != null) {
       if (existing == token) return;
       if (_asrOrderOf(existing) >= order) return;
+    }
+    final issueEntry = _liveAsrIssueByFileId[fileId];
+    if (issueEntry != null && issueEntry.token != token) {
+      _liveAsrIssueByFileId.remove(fileId);
     }
     _asrFileOwnerTokenByFileId[fileId] = token;
     while (_asrFileOwnerTokenByFileId.length > RecorderController._asrFinalTokenMaxEntries) {
@@ -78,6 +87,12 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       _asrResumePrefixByToken.remove(oldToken);
       _asrFinalizedTokens.remove(oldToken);
     }
+    // A reused file id names new bytes: an issue hint recorded for the old
+    // take (any token other than the retained new one) no longer applies.
+    final issueEntry = _liveAsrIssueByFileId[fileId];
+    if (issueEntry != null && issueEntry.token != retainedToken) {
+      _liveAsrIssueByFileId.remove(fileId);
+    }
     if (retainedToken != null) {
       _claimAsrFileOwner(fileId, retainedToken);
     }
@@ -110,11 +125,13 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         _livePartialTakeToken != null ||
         _livePartialText.isNotEmpty ||
         _livePartialSegments != null ||
-        _livePartialDraftText.isNotEmpty;
+        _livePartialDraftText.isNotEmpty ||
+        _livePartialResultPartial;
     _livePartialTakeToken = null;
     _livePartialText = '';
     _livePartialSegments = null;
     _livePartialDraftText = '';
+    _livePartialResultPartial = false;
     if (had) _notifyLivePartialUpdate(immediate: immediate);
   }
 
@@ -243,6 +260,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
                 : List<TranscriptSegment>.unmodifiable(_livePartialSegments!),
             draftText: _livePartialDraftText,
             elapsedMs: _asrAudioElapsedMs(token),
+            resultPartial: _livePartialResultPartial,
           )
         : null;
     final pending = Map<int, _PendingAsrFinalEntry>.from(_pendingAsrFinals);
@@ -313,6 +331,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         rawSegments: _livePartialSegments,
         draftText: _livePartialDraftText,
         elapsedMs: _asrAudioElapsedMs(liveToken),
+        resultPartial: _livePartialResultPartial,
       )) {
         committedTokens.add(liveToken);
       }
@@ -327,6 +346,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
           rawSegments: snapLive.segments,
           draftText: snapLive.draftText,
           elapsedMs: snapLive.elapsedMs,
+          resultPartial: snapLive.resultPartial,
         )) {
           committedTokens.add(snapLive.takeToken);
         }
@@ -360,6 +380,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
           rawSegments: pending.segments,
           draftText: pending.draftText,
           elapsedMs: pending.elapsedMs,
+          resultPartial: pending.resultPartial,
         )) {
           committedTokens.add(token);
         }
@@ -380,6 +401,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     required List<TranscriptSegment>? rawSegments,
     required String draftText,
     required int? elapsedMs,
+    required bool resultPartial,
   }) {
     if (takeToken == 0) return false;
     final trimmedDraft = draftText.trim();
@@ -416,12 +438,20 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         ? finalSegments.last.endMs
         : (elapsedMs != null && elapsedMs > 0 ? elapsedMs : 0);
     final fileId = explicitFileId ?? _resolveFileIdForTakeToken(takeToken);
+    if (!_transcriptWriteAllowed(
+      takeToken: takeToken,
+      fileId: fileId,
+      source: 'preserved_commit',
+    )) {
+      return false;
+    }
 
     _preservedTakeTranscriptByToken[takeToken] = (
       text: text,
       segments: finalSegments,
       lastEndMs: lastEndMs,
       fileId: fileId,
+      resultPartial: resultPartial,
     );
     while (_preservedTakeTranscriptByToken.length >
         RecorderController._asrFinalTokenMaxEntries) {
@@ -452,6 +482,15 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     String? explicitPath,
   }) {
     if (takeToken == 0 || fileId <= 0 || text.isEmpty) return false;
+    final path = localPathsByFileId[fileId] ?? explicitPath;
+    if (!_transcriptWriteAllowed(
+      takeToken: takeToken,
+      fileId: fileId,
+      path: path,
+      source: 'preserved_write',
+    )) {
+      return false;
+    }
     final identity = _takeIdentity.identityForToken(takeToken);
     final currentToken = _appTake?.token ?? _takeToken;
     final isCurrentAppOrDeviceTake =
@@ -491,7 +530,6 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     }
     if (ownerOrder > 0 && eventOrder < ownerOrder) return false;
 
-    final path = localPathsByFileId[fileId] ?? explicitPath;
     transcriptsByFileId[fileId] = text;
     if (path != null) transcriptsByPath[path] = text;
     if (segments != null && segments.isNotEmpty) {
@@ -514,6 +552,13 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       provider: _activeAsrProviderId(),
       sourceLanguage: existingMeta?.sourceLanguage,
       revision: existingMeta?.revision ?? 0,
+      // A preserved snapshot is always an unfinished pre-final write.
+      partial: true,
+    );
+    _noteIdTranscriptWrite(
+      fileId: fileId,
+      authorToken: takeToken,
+      path: path,
     );
     stderr.writeln(
       '[Asr] partial committed before stop file=$fileId '
@@ -531,6 +576,13 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     String? path,
   }) {
     if (takeToken == 0 || fileId <= 0) return;
+    if (!_transcriptWriteAllowed(
+      takeToken: takeToken,
+      fileId: fileId,
+      source: 'preserved_flush',
+    )) {
+      return;
+    }
     final preserved = _preservedTakeTranscriptByToken[takeToken];
     if (preserved == null || preserved.text.isEmpty) return;
     if (preserved.fileId == null) {
@@ -546,6 +598,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
           segments: preserved.segments,
           lastEndMs: preserved.lastEndMs,
           fileId: fileId,
+          resultPartial: preserved.resultPartial,
         );
       }
       return;
@@ -553,6 +606,14 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     if (preserved.fileId != fileId) return;
     final resolvedPath = path ?? localPathsByFileId[fileId];
     if (resolvedPath == null) return;
+    if (!_transcriptWriteAllowed(
+      takeToken: takeToken,
+      fileId: fileId,
+      path: resolvedPath,
+      source: 'preserved_flush',
+    )) {
+      return;
+    }
     if (_asrFinalTokenByFileId[fileId] == takeToken &&
         transcriptsByFileId[fileId] == preserved.text &&
         transcriptsByPath[resolvedPath] != preserved.text) {
@@ -561,6 +622,11 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       if (segments != null && segments.isNotEmpty) {
         transcriptSegmentsByPath[resolvedPath] = segments;
       }
+      _noteIdTranscriptWrite(
+        fileId: fileId,
+        authorToken: takeToken,
+        path: resolvedPath,
+      );
       unawaited(_persistTranscripts());
     }
   }
@@ -569,16 +635,27 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
   /// running take that previously committed/preserved text.
   void _armAsrResumePrefixIfPreserved(int takeToken, {int? fileId}) {
     if (takeToken == 0) return;
+    final guardFileId = fileId ?? _resolveFileIdForTakeToken(takeToken);
+    if (!_transcriptWriteAllowed(
+      takeToken: takeToken,
+      fileId: guardFileId,
+      source: 'resume_prefix',
+    )) {
+      return;
+    }
     final preserved = _preservedTakeTranscriptByToken[takeToken];
     String? prefixText;
     List<TranscriptSegment>? prefixSegments;
     var lastSegEnd = 0;
+    var prefixPartial = false;
     if (preserved != null && preserved.text.isNotEmpty) {
       prefixText = preserved.text;
       prefixSegments = preserved.segments;
       lastSegEnd = preserved.segments != null && preserved.segments!.isNotEmpty
           ? preserved.segments!.last.endMs
           : preserved.lastEndMs;
+      // Preserved branch: the snapshot carries the live partial mark.
+      prefixPartial = preserved.resultPartial;
     } else {
       final resolvedFileId = fileId ?? _resolveFileIdForTakeToken(takeToken);
       if (resolvedFileId != null &&
@@ -600,6 +677,13 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
               prefixSegments != null && prefixSegments.isNotEmpty
                   ? prefixSegments.last.endMs
                   : 0;
+          // Stored branch: read the persisted partial mark (`file:<id>`).
+          prefixPartial =
+              _transcriptMetadata[_recordingKey(
+                    fileId: resolvedFileId,
+                    path: path,
+                  )]?.partial ==
+                  true;
         }
       }
     }
@@ -611,6 +695,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       text: prefixText,
       segments: prefixSegments,
       offsetMs: offsetMs < 0 ? 0 : offsetMs,
+      resultPartial: prefixPartial,
     );
     while (_asrResumePrefixByToken.length >
         RecorderController._asrFinalTokenMaxEntries) {
@@ -815,6 +900,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       var capturedText = '';
       List<TranscriptSegment>? capturedSegments;
       var capturedDraft = '';
+      var capturedPartial = false;
       if (_livePartialTakeToken == takeToken &&
           (_livePartialText.isNotEmpty ||
               (_livePartialSegments != null &&
@@ -825,16 +911,19 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
             ? null
             : List<TranscriptSegment>.unmodifiable(_livePartialSegments!);
         capturedDraft = _livePartialDraftText;
+        capturedPartial = _livePartialResultPartial;
       } else {
         final resumePrefix = _asrResumePrefixByToken[takeToken];
         if (resumePrefix != null && resumePrefix.text.isNotEmpty) {
           capturedText = resumePrefix.text;
           capturedSegments = resumePrefix.segments;
+          capturedPartial = resumePrefix.resultPartial;
         } else {
           final preserved = _preservedTakeTranscriptByToken[takeToken];
           if (preserved != null && preserved.text.isNotEmpty) {
             capturedText = preserved.text;
             capturedSegments = preserved.segments;
+            capturedPartial = preserved.resultPartial;
           }
         }
       }
@@ -846,9 +935,52 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         segments: capturedSegments,
         draftText: capturedDraft,
         elapsedMs: _asrAudioElapsedMs(takeToken),
+        resultPartial: capturedPartial,
       );
     }
     _asr.stopTake(takeToken);
+  }
+
+  static const Set<String> _localEngineLiveIssueCodes = <String>{
+    AsrErrorKeys.localEngineNotReady,
+    AsrErrorKeys.localEngineStartFailed,
+    AsrErrorKeys.localEngineUnavailable,
+    AsrErrorKeys.localModelMissing,
+  };
+
+  /// Records the generic saved-recording hint for a local-engine error that
+  /// ended a live take without a transcript. Returns true when the view
+  /// changed.
+  ///
+  /// Fail-closed: only a non-revoked token above the file's reuse floor (raw
+  /// order only; never minted here) that is currently attributable to the
+  /// recording id is accepted.
+  bool _recordLiveAsrIssue(AsrEvent event) {
+    final token = event.takeToken;
+    final code = event.code;
+    if (token == 0 || code == null) return false;
+    if (!_localEngineLiveIssueCodes.contains(code)) return false;
+    if (_revokedAsrTokens.contains(token)) return false;
+    final id = event.fileId ?? _resolveFileIdForTakeToken(token);
+    if (id == null || id <= 0) return false;
+    final floor = _asrFileReuseFloorOrderByFileId[id];
+    if (floor != null) {
+      final rawOrder = _asrTokenOrder[token] ?? 0;
+      if (rawOrder == 0 || rawOrder <= floor) return false;
+    }
+    final attributable =
+        _appTake?.token == token ||
+        _takeToken == token ||
+        _asrFileOwnerTokenByFileId[id] == token ||
+        _asrFinalTokenByFileId[id] == token ||
+        _takeIdentity.identityForToken(token)?.fileId == id;
+    if (!attributable) return false;
+    _liveAsrIssueByFileId[id] = (key: code, token: token);
+    while (_liveAsrIssueByFileId.length >
+        RecorderController._liveAsrIssueMaxEntries) {
+      _liveAsrIssueByFileId.remove(_liveAsrIssueByFileId.keys.first);
+    }
+    return true;
   }
 
   void _handleAsrEvent(AsrEvent event) {
@@ -858,7 +990,9 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       stderr.writeln(
         '[Asr] error token=${event.takeToken} code=${event.code ?? "unknown"}',
       );
-      if (_pendingAsrFinals.remove(event.takeToken) != null) notifyListeners();
+      final pendingRemoved = _pendingAsrFinals.remove(event.takeToken) != null;
+      final issueRecorded = _recordLiveAsrIssue(event);
+      if (pendingRemoved || issueRecorded) notifyListeners();
       return;
     }
     // App 只消费当前 App take 的事件；旧 token（含 ASR 服务精修期间的慢
@@ -868,6 +1002,15 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       if (expectedToken == null || event.takeToken != expectedToken) return;
       final incomingText = event.text?.trim() ?? '';
       if (incomingText.isEmpty) return;
+      final resolvedFileId =
+          event.fileId ?? _resolveFileIdForTakeToken(event.takeToken);
+      if (!_transcriptWriteAllowed(
+        takeToken: event.takeToken,
+        fileId: resolvedFileId,
+        source: 'asr_partial',
+      )) {
+        return;
+      }
       final incomingDraft = event.draftText?.trim() ?? '';
       final prefix = _asrResumePrefixByToken[event.takeToken];
       final String combinedText;
@@ -890,10 +1033,17 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
             : List<TranscriptSegment>.unmodifiable(segments);
       }
       final tokenEdge = _livePartialTakeToken != event.takeToken;
+      final priorPartial = tokenEdge ? false : _livePartialResultPartial;
       _livePartialTakeToken = event.takeToken;
       _livePartialText = combinedText;
       _livePartialSegments = combinedSegments;
       _livePartialDraftText = incomingDraft;
+      // Sticky within one take token: a truncated event or a partial resume
+      // prefix marks every later live partial of the same token.
+      _livePartialResultPartial =
+          priorPartial ||
+          event.resultPartial ||
+          (prefix?.resultPartial ?? false);
       _notifyLivePartialUpdate(immediate: tokenEdge);
       return;
     }
@@ -907,6 +1057,13 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
   /// final 落库：只读门禁消费 take identity（不写 journal、不触删除
   /// 策略），byPath+byFileId 双 key，经 [_persistTranscripts] 单入口写盘。
   void _handleAsrFinal(AsrEvent event) {
+    if (!_transcriptWriteAllowed(
+      takeToken: event.takeToken,
+      fileId: event.fileId,
+      source: 'asr_final',
+    )) {
+      return;
+    }
     // 门禁：只有身份台账里登记过的 App / device take 才允许落库（含精修完成
     // 晚于下一个 take 开始的旧 token——台账里仍有身份即放行；同时放行设备
     // 按键 take，旧身份不提供删除所有权）。未知身份与 background take 丢弃。
@@ -965,6 +1122,14 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       stderr.writeln(
         '[Asr] final token=${event.takeToken} dropped: no fileId to bind',
       );
+      return;
+    }
+    if (!_transcriptWriteAllowed(
+      takeToken: event.takeToken,
+      fileId: fileId,
+      path: localPathsByFileId[fileId],
+      source: 'asr_final',
+    )) {
       return;
     }
     // 归属按「fileId 当前由哪个 App take 写入」判定，绝不回退到滞后的全局
@@ -1031,17 +1196,26 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       transcriptSegmentsByFileId.remove(fileId);
       if (path != null) transcriptSegmentsByPath.remove(path);
     }
+    _liveAsrIssueByFileId.remove(fileId);
     _asrFinalTokenByFileId[fileId] = event.takeToken;
     while (_asrFinalTokenByFileId.length > RecorderController._asrFinalTokenMaxEntries) {
       _asrFinalTokenByFileId.remove(_asrFinalTokenByFileId.keys.first);
     }
     _claimAsrFileOwner(fileId, event.takeToken);
+    final resultPartial =
+        event.resultPartial || (prefix?.resultPartial ?? false);
     final metadataKey = _recordingKey(fileId: fileId, path: path);
     final existingMeta = _transcriptMetadata[metadataKey];
     _transcriptMetadata[metadataKey] = TranscriptMetadata(
       provider: _activeAsrProviderId(),
       sourceLanguage: existingMeta?.sourceLanguage,
       revision: existingMeta?.revision ?? 0,
+      partial: resultPartial,
+    );
+    _noteIdTranscriptWrite(
+      fileId: fileId,
+      authorToken: event.takeToken,
+      path: path,
     );
     stderr.writeln(
       '[Asr] final stored file=$fileId path=${path == null ? "-" : "yes"} '
@@ -1051,10 +1225,36 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     _notifyLivePartialUpdate(immediate: true);
   }
 
+  /// True when [fileId]/[path] currently holds a non-empty transcript whose
+  /// metadata is absent (legacy complete) or not marked partial.
+  ///
+  /// Negative controls: an existing partial transcript or an empty/absent one
+  /// is not protected and may be replaced.
+  bool _hasCompleteExistingTranscript({
+    required int fileId,
+    required String path,
+  }) {
+    final pathText = transcriptsByPath[path];
+    final idText = transcriptsByFileId[fileId];
+    final existing = pathText != null && pathText.trim().isNotEmpty
+        ? pathText
+        : idText;
+    if (existing == null || existing.trim().isEmpty) return false;
+    final metadata = _transcriptMetadata[_recordingKey(
+      fileId: fileId,
+      path: path,
+    )];
+    return metadata == null || !metadata.partial;
+  }
+
   /// 双 key 落库（与 [_handleAsrFinal] 同形态）；只在已有 `file:<id>`
   /// metadata 时 revision+1，让旧译文因 sourceRevision 不匹配不再显示
   /// （译文数据保留）。不写也不删 `_asrFinalTokenByFileId`——provenance 只
   /// 属于 App take。持久化失败保留内存文本并返回 doneUnpersisted。
+  ///
+  /// When [partial] is true and an existing complete transcript is present,
+  /// the existing text, segments, metadata, revision and translation are left
+  /// untouched and [LocalTranscriptionStatus.keptExisting] is returned.
   Future<LocalTranscriptionOutcome> _applyLocalTranscript({
     required int fileId,
     required String path,
@@ -1062,7 +1262,33 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
     List<TranscriptSegment>? segments,
     String? notice,
     String? noticeKey,
+    int deleteSeqFloor = -1,
+    bool partial = false,
   }) async {
+    if (!_transcriptWriteAllowed(
+      fileId: fileId,
+      path: path,
+      deleteSeqFloor: deleteSeqFloor,
+      source: 'offline',
+    )) {
+      return LocalTranscriptionOutcome.failed(
+        AppL10n.current.errorRecordingNotFoundRefresh,
+      );
+    }
+    if (partial &&
+        _hasCompleteExistingTranscript(fileId: fileId, path: path)) {
+      _liveAsrIssueByFileId.remove(fileId);
+      final l = AppL10n.current;
+      return LocalTranscriptionOutcome(
+        status: LocalTranscriptionStatus.keptExisting,
+        message: notice == null
+            ? l.asrLocalKeptExistingTranscript
+            : '${l.asrLocalKeptExistingTranscript}\n$notice',
+        notice: notice,
+        noticeKey: noticeKey,
+        partial: true,
+      );
+    }
     transcriptsByFileId[fileId] = text;
     transcriptsByPath[path] = text;
     if (segments == null || segments.isEmpty) {
@@ -1079,13 +1305,17 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
       provider: _activeAsrProviderId(),
       sourceLanguage: metadata?.sourceLanguage,
       revision: metadata == null ? 0 : metadata.revision + 1,
+      partial: partial,
     );
+    _noteIdTranscriptWrite(fileId: fileId, authorToken: 0, path: path);
+    _liveAsrIssueByFileId.remove(fileId);
     try {
       await _persistTranscripts(strict: true);
       return LocalTranscriptionOutcome.done(
         text,
         notice: notice,
         noticeKey: noticeKey,
+        partial: partial,
       );
     } catch (error) {
       stderr.writeln('[Asr] local transcript persist failed: $error');
@@ -1096,6 +1326,7 @@ extension _RecorderControllerPlaybackAsr on RecorderController {
         text: text,
         notice: notice,
         noticeKey: noticeKey,
+        partial: partial,
       );
     }
   }

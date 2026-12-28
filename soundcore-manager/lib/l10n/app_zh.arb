@@ -2778,6 +2778,7 @@
   "asrLocalRawOpusRequired": "需要原始 Opus 帧",
   "asrLocalOpusDecodeFailed": "Opus 解码失败",
   "asrLocalFileChanged": "文件在转写期间发生变化",
+  "asrLocalFileUnreadable": "无法读取录音文件",
   "asrSecretBackendKeychain": "macOS Keychain",
   "asrSecretBackendFile": "App 容器内 0600 文件",
   "asrSecretBackendMemory": "本次运行内存",
@@ -4269,5 +4270,102 @@
   "hotwordsCorruptResetDone": "已重置热词词典文件",
   "hotwordsCorruptConfirmTitle": "覆盖损坏的热词文件？",
   "hotwordsCorruptConfirmBody": "现有热词词典文件无法读取（已尝试备份）。继续保存将用当前列表覆盖原文件。",
-  "hotwordsCorruptConfirmAction": "确认覆盖"
+  "hotwordsCorruptConfirmAction": "确认覆盖",
+  "libraryAsrDestinationChangedTitle": "转写服务已更改",
+  "libraryAsrDestinationSettingsChangedTitle": "转写设置已更改",
+  "libraryAsrDestinationChangedBody": "已暂停。原服务：{oldDestination}；新服务：{newDestination}。继续后将把剩余 {count} 个录音发送到新服务。",
+  "@libraryAsrDestinationChangedBody": {
+    "placeholders": {
+      "oldDestination": {
+        "type": "String"
+      },
+      "newDestination": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryAsrDestinationSettingsChangedBody": "已暂停。{destination} 的转写设置已更改（{changed}）。继续后将把剩余 {count} 个录音发送到新设置。",
+  "@libraryAsrDestinationSettingsChangedBody": {
+    "placeholders": {
+      "destination": {
+        "type": "String"
+      },
+      "changed": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryAsrDestinationChangeJoin": "{first}、{second}",
+  "@libraryAsrDestinationChangeJoin": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryAsrDestinationChangeModel": "模型",
+  "libraryAsrDestinationChangeMode": "模式",
+  "libraryAsrDestinationChangeCredentials": "密钥",
+  "libraryAsrDestinationChangeSettings": "连接设置",
+  "libraryAsrDestinationContinue": "继续转写到新服务",
+  "libraryAsrDestinationCancelRemaining": "取消剩余项",
+  "libraryAsrDestinationOff": "未启用",
+  "libraryAsrDestinationUnavailable": "当前配置不可用",
+  "libraryAsrDestinationLocalHost": "本机",
+  "libraryAsrDestinationDefaultHost": "服务默认地址",
+  "libraryAsrDestinationWithHost": "{label}（{host}）",
+  "@libraryAsrDestinationWithHost": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "detailTranscribePausedDestination": "转写已暂停。原服务：{oldDestination}；新服务：{newDestination}。重新发起转写即可继续。",
+  "@detailTranscribePausedDestination": {
+    "placeholders": {
+      "oldDestination": {
+        "type": "String"
+      },
+      "newDestination": {
+        "type": "String"
+      }
+    }
+  },
+  "detailTranscribePausedSettingsChanged": "转写已暂停。{destination} 的转写设置已更改（{changed}）。重新发起转写即可继续。",
+  "@detailTranscribePausedSettingsChanged": {
+    "placeholders": {
+      "destination": {
+        "type": "String"
+      },
+      "changed": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAsrErrorLocalEngineNotReady": "本地转写引擎未在等待时间内就绪",
+  "detailLiveTranscriptionIssueHint": "实时转写未完成，录音已保存；可在录音页重新转写",
+  "settingsAsrLocalTruncatedNotice": "本地引擎输出达到长度上限，文字稿可能不完整",
+  "detailTranscriptPartialNotice": "此文字稿为部分结果，可能不完整，可重新转写",
+  "asrLocalKeptExistingTranscript": "新的转写结果不完整，已保留原有完整文字稿",
+  "libraryBatchTranscribedKeptExisting": "保留原有完整文字稿 {count} 条",
+  "@libraryBatchTranscribedKeptExisting": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

@@ -170,8 +170,12 @@ extension _AsrServiceTransportSession on AsrService {
     final activeProfile = profilesEnabled && _profilesLoaded && !_profileBlocked
         ? _runtimeActiveProfile
         : null;
+    // Plain inference profiles (provider inference without the built-in local
+    // engine option) also use the profile adapter session, so their live
+    // batch chunks share the structured reply parse.
     if (activeProfile != null &&
         (_usesProfileAdapterProvider(activeProfile.provider) ||
+            activeProfile.provider == AsrProviderIds.inference ||
             AsrLocalEngineProfile.matches(activeProfile))) {
       final adapter = AsrProviderRegistry.byId(activeProfile.provider);
       if (adapter != null) {
