@@ -1,5 +1,29 @@
 part of '../recorder_controller.dart';
 
+/// Result of the I/O-free ownership check used by the bounded read path and
+/// the reconcile's memory verdict.
+enum _LocalFactsOwnership { owned, notOwned, needsDisk }
+
+/// Remembered outcome of one content fingerprint: the bytes described by
+/// `(length, mtimeUs)` either matched or definitely did not match [record]'s
+/// sample digest when the file was last read.
+///
+/// The proof holds only for that record instance and those facts. A replaced
+/// record or a changed file misses it and asks the disk again.
+class _LocalOwnershipProof {
+  const _LocalOwnershipProof({
+    required this.record,
+    required this.length,
+    required this.mtimeUs,
+    required this.owned,
+  });
+
+  final ExportProvenanceRecord record;
+  final int length;
+  final int mtimeUs;
+  final bool owned;
+}
+
 /// Export provenance wiring shared by ownership, catalogue preference, the
 /// verified-download record and the live-take records.
 extension _RecorderControllerExportIdentity on RecorderController {
@@ -31,12 +55,33 @@ extension _RecorderControllerExportIdentity on RecorderController {
 
   /// Adopts the unrecorded file at [path] as a legacy record of the current
   /// device, but only while that device is the only known device.
-  /// Returns whether the file is now owned by the current device.
-  bool _tryAdoptLegacyExport(String path, _LocalFileFacts facts) {
+  ///
+  /// [knownDeviceIds], when supplied, is the known-device set the caller
+  /// already computed for the current batch slice. Returns whether the file
+  /// is now owned by the current device.
+  bool _tryAdoptLegacyExport(
+    String path,
+    _LocalFileFacts facts, {
+    Set<String>? knownDeviceIds,
+  }) {
+    // The path a live take is still writing belongs to that take: it is never
+    // an upgraded legacy file, and adopting it with the legacy identity 0
+    // would hide the take's own identity and source version from derivative
+    // ranking. The live record is created by [_syncLiveExportRecord] before
+    // the state moves on; a finished take whose state lingers (inactive, no
+    // live record) no longer owns its path. A resumable pause final keeps the
+    // claim because the same take may still append.
+    final live = realtimeState;
+    final livePath = live.path;
+    if (livePath != null &&
+        (live.active || live.finalizeReason == 'recording_paused') &&
+        _localFactsKey(livePath) == _localFactsKey(path)) {
+      return false;
+    }
     final deviceId = _currentDeviceId;
     if (deviceId == null) return false;
     if (!_exportIndexSettledForAdoption()) return false;
-    final known = _knownExportDeviceIds();
+    final known = knownDeviceIds ?? _knownExportDeviceIds();
     if (known.length != 1 || !known.contains(deviceId)) return false;
     final fileId = ExportCatalog.fileIdFromPath(path);
     final role = _exportRoleForPath(path);
@@ -87,27 +132,238 @@ extension _RecorderControllerExportIdentity on RecorderController {
     ExportProvenanceRecord record,
     String path,
     _LocalFileFacts facts,
+  ) => _matchRecordToDisk(record, path, facts).matches;
+
+  /// [_provenanceRecordMatchesDisk] with one more bit: whether the disk
+  /// settled the answer for the file as it is now. It did not while the live
+  /// take may still change it, nor for a file of the recorded length that
+  /// could not be fingerprinted; such an answer is taken again next time.
+  ({bool matches, bool definite}) _matchRecordToDisk(
+    ExportProvenanceRecord record,
+    String path,
+    _LocalFileFacts facts,
   ) {
     if (facts.length == record.bytes && facts.mtimeUs == record.modifiedUs) {
-      return true;
+      return (matches: true, definite: true);
     }
     if (_isActiveLiveRecordForPath(record, path)) {
       final active = realtimeState;
       final uncheckpointed = record.modifiedUs == 0 && record.changedUs == 0;
-      if (uncheckpointed && facts.length <= active.bytesReceived) return true;
+      if (uncheckpointed && facts.length <= active.bytesReceived) {
+        return (matches: true, definite: false);
+      }
       if (facts.length > record.bytes &&
           facts.length <= active.bytesReceived) {
-        return true;
+        return (matches: true, definite: false);
       }
     }
     // An uncheckpointed record has no digest to match outside the live branch.
-    if (record.sampleDigest.isEmpty) return false;
+    if (record.sampleDigest.isEmpty) return (matches: false, definite: true);
     final fingerprint = LocalFileFingerprint.capture(
       path,
       expectedLength: record.bytes,
     );
-    return fingerprint != null &&
-        fingerprint.sampleDigest == record.sampleDigest;
+    if (fingerprint == null) {
+      // A file of another length than its record is never the recorded bytes.
+      // One of the recorded length that could not be read may still be.
+      return (matches: false, definite: facts.length != record.bytes);
+    }
+    return (
+      matches: fingerprint.sampleDigest == record.sampleDigest,
+      definite: true,
+    );
+  }
+
+  /// Ownership in memory: mirrors [_exportOwnedByCurrentDevice] without any
+  /// I/O (no fingerprint, no adoption). Returns [needsDisk] where only the
+  /// content fingerprint or a legacy adoption can decide, unless that
+  /// fingerprint was already taken and remembered for the same record and
+  /// the same facts.
+  _LocalFactsOwnership _ownershipInMemory(String key, _LocalFileFacts facts) {
+    final currentDevice = _currentDeviceId;
+    if (currentDevice == null) return _LocalFactsOwnership.owned;
+    final record = _exportProvenance.recordForKey(key);
+    if (record == null) {
+      if (!_exportIndexSettledForAdoption()) {
+        return _LocalFactsOwnership.notOwned;
+      }
+      final known = _knownExportDeviceIds();
+      if (known.length != 1 || !known.contains(currentDevice)) {
+        return _LocalFactsOwnership.notOwned;
+      }
+      return _LocalFactsOwnership.needsDisk;
+    }
+    if (record.deviceId == null || record.deviceId != currentDevice) {
+      return _LocalFactsOwnership.notOwned;
+    }
+    if (facts.length == record.bytes && facts.mtimeUs == record.modifiedUs) {
+      return _LocalFactsOwnership.owned;
+    }
+    if (_activeLiveOwnedInMemory(key, record, facts)) {
+      return _LocalFactsOwnership.owned;
+    }
+    if (record.sampleDigest.isEmpty) return _LocalFactsOwnership.notOwned;
+    final proof = _localOwnershipProofs[key];
+    if (proof != null &&
+        identical(proof.record, record) &&
+        proof.length == facts.length &&
+        proof.mtimeUs == facts.mtimeUs) {
+      return proof.owned
+          ? _LocalFactsOwnership.owned
+          : _LocalFactsOwnership.notOwned;
+    }
+    return _LocalFactsOwnership.needsDisk;
+  }
+
+  /// In-memory mirror of the active-live branch of
+  /// [_provenanceRecordMatchesDisk] (uncheckpointed / growth of the take that
+  /// is streaming into this path right now).
+  bool _activeLiveOwnedInMemory(
+    String key,
+    ExportProvenanceRecord record,
+    _LocalFileFacts facts,
+  ) {
+    final active = realtimeState;
+    if (!active.active) return false;
+    final activePath = active.path;
+    if (activePath == null) return false;
+    if (_localFactsKey(activePath) != key) return false;
+    if (record.origin != ExportOrigin.live) return false;
+    if (active.fileId != null && active.fileId != record.fileId) return false;
+    if (record.liveToken != active.takeToken) return false;
+    final epoch =
+        _liveRecordEpochs[activePath] ?? _liveRecordEpochs[key];
+    if (epoch != _realtime.freshOpenEpochForFile(record.fileId)) return false;
+    final uncheckpointed = record.modifiedUs == 0 && record.changedUs == 0;
+    if (uncheckpointed && facts.length <= active.bytesReceived) return true;
+    if (facts.length > record.bytes &&
+        facts.length <= active.bytesReceived) {
+      return true;
+    }
+    return false;
+  }
+
+  _LocalFileFacts _factsFromFingerprint(
+    String path,
+    LocalFileFingerprint fingerprint,
+  ) {
+    final base = p.basename(path);
+    return _LocalFileFacts(
+      length: fingerprint.length,
+      mtimeUs: fingerprint.modifiedUs,
+      mtimeMs: fingerprint.modifiedUs ~/ 1000,
+      wavDurationMs: base.endsWith('.wav')
+          ? _readWavDurationMsSync(path, fingerprint.length)
+          : null,
+      wavHeaderReadAt: _now(),
+    );
+  }
+
+  /// Fresh ownership check for a bounded verification or a background pass,
+  /// remembered for as long as the same record describes the same bytes.
+  ///
+  /// A record and a file that differ only in mtime (a library copied without
+  /// preserving timestamps, a restored backup) would otherwise need a
+  /// fingerprint on every read, and past one read's verification budget such
+  /// rows could never be decided. The outcome is tied to the record instance
+  /// and to length+mtime, so a replaced record or a changed file is
+  /// fingerprinted again. Only an answer the disk settled is remembered: a
+  /// digest match or mismatch, or a file of another length than its record.
+  /// A file of the recorded length that could not be read is asked again next
+  /// time.
+  bool _checkLocalOwnershipRemembering(
+    String path,
+    String key,
+    _LocalFileFacts facts,
+  ) {
+    _localOwnershipCheckCount++;
+    // With no active recorder the check binds the copy to no device and says
+    // nothing about a later one.
+    final currentDevice = _currentDeviceId;
+    if (currentDevice == null) return _exportOwnedByCurrentDevice(path, facts);
+    // The path a live take is writing is owned, or not, by the live record
+    // alone: that verdict follows the take state and is never remembered.
+    final livePath = realtimeState.path;
+    if (livePath != null && _localFactsKey(livePath) == key) {
+      return _exportOwnedByCurrentDevice(path, facts);
+    }
+    // An unrecorded file is left to the legacy adoption, which reads the file
+    // itself; a record it writes then matches the file by length and mtime,
+    // so either way there is nothing to remember.
+    final record = _exportProvenance.recordFor(path);
+    if (record == null) return _exportOwnedByCurrentDevice(path, facts);
+    // Another recorder's record is never this recorder's copy. That is
+    // decided by the record alone, and it is not remembered: a proof would
+    // outlive a later switch to the recorder that owns the record.
+    if (record.deviceId == null || record.deviceId != currentDevice) {
+      return false;
+    }
+    final match = _matchRecordToDisk(record, path, facts);
+    // Facts that match the record are decided by memory on every read and a
+    // record without a digest is refused by memory: neither needs a proof.
+    final byFacts =
+        facts.length == record.bytes && facts.mtimeUs == record.modifiedUs;
+    if (match.definite && !byFacts && record.sampleDigest.isNotEmpty) {
+      _localOwnershipProofs[key] = _LocalOwnershipProof(
+        record: record,
+        length: facts.length,
+        mtimeUs: facts.mtimeUs,
+        owned: match.matches,
+      );
+    }
+    return match.matches;
+  }
+
+  /// Fingerprints, off the read path, the recorded paths whose record can
+  /// only be matched to the file by content, remembering each outcome.
+  ///
+  /// The catalogue load and every reconciliation pass call this, so such rows
+  /// are decided before the list is shown instead of depending on one read's
+  /// verification budget. Only a row that is exact for [inventory] and still
+  /// undecided in memory costs a fingerprint; a proven row costs a few map
+  /// lookups. Unrecorded files are left to the legacy adoption. Yields every
+  /// [_localFactsScanYieldEntries] fingerprints and stops when [stopped]
+  /// reports the pass abandoned.
+  Future<void> _proveRecordedOwnership(
+    Iterable<String> paths,
+    _LocalFileFacts? Function(String key) factsFor,
+    Map<int, OfflineFileEntry> inventory, {
+    required bool Function() stopped,
+  }) async {
+    if (_currentDeviceId == null) return;
+    var fingerprints = 0;
+    for (final path in paths) {
+      final lookup = _localFactsPathOf(path);
+      final facts = factsFor(lookup.key);
+      if (facts == null) continue;
+      final id = lookup.id;
+      final file = id == null ? null : inventory[id];
+      if (file == null ||
+          !_factsMatchLocalFile(facts, file, lookup.base) ||
+          _exportProvenance.recordForKey(lookup.key) == null ||
+          _ownershipInMemory(lookup.key, facts) !=
+              _LocalFactsOwnership.needsDisk) {
+        continue;
+      }
+      if (stopped()) return;
+      _checkLocalOwnershipRemembering(lookup.key, lookup.key, facts);
+      if (++fingerprints %
+              RecorderController._localFactsScanYieldEntries ==
+          0) {
+        await Future<void>.delayed(Duration.zero);
+        if (stopped()) return;
+      }
+    }
+  }
+
+  /// Inventory entries by file id, first one winning, for the manifest side
+  /// of an exactness check.
+  Map<int, OfflineFileEntry> _localFactsInventory() {
+    final inventory = <int, OfflineFileEntry>{};
+    for (final file in files) {
+      inventory.putIfAbsent(file.fileId, () => file);
+    }
+    return inventory;
   }
 
   /// Ownership: whether [path] is evidence of a local copy of the current
@@ -243,8 +499,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
         _localDurations[preserved] = duration;
         restoredDurations[preserved] = duration;
       }
-      final facts = _localFileFacts.remove(oldPath);
-      if (facts != null) _localFileFacts[preserved] = facts;
+      _localFactsPreciseMove(oldPath, preserved);
       final epoch = _wavArtifactEpochs.remove(oldPath);
       if (epoch != null) _wavArtifactEpochs[preserved] = epoch;
       for (final session in _recordingSessions.values) {
@@ -297,6 +552,16 @@ extension _RecorderControllerExportIdentity on RecorderController {
     ];
     if (!next.contains(targetPath)) next.add(targetPath);
     _replaceExportedPaths(next);
+    final previousCatalogueKeys = <String>{
+      for (final path in preCatalogue) _localFactsKey(path),
+    };
+    if (previousCatalogueKeys.contains(_localFactsKey(targetPath))) {
+      _localFactsPreciseRecordFile(targetPath);
+    }
+    _localFactsPreciseRefreshDirs(<String>{
+      p.dirname(_localFactsKey(targetPath)),
+      for (final pair in movedPairs) p.dirname(_localFactsKey(pair.oldPath)),
+    });
     for (final entry in restoredDurations.entries) {
       _localDurations[entry.key] = entry.value;
     }
@@ -326,8 +591,9 @@ extension _RecorderControllerExportIdentity on RecorderController {
   }) {
     final role = _exportRoleForPath(path);
     if (role == null || role == ExportFileRole.raw) return;
-    final facts = _localFileFactsFor(path, fresh: true);
+    final facts = _localFileFactsFor(path);
     if (facts == null || facts.length <= 0) return;
+    _localFactsPreciseAdopt(path, facts);
     if (expectedBytes != null && facts.length != expectedBytes) return;
     final fingerprint = LocalFileFingerprint.capture(
       path,
@@ -462,6 +728,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
         sampleDigest: fingerprint.sampleDigest,
       );
       _liveRecordEpochs[path] = _realtime.freshOpenEpochForFile(id);
+      _localFactsPreciseAdopt(path, _factsFromFingerprint(path, fingerprint));
       return;
     }
     if (existing.origin != ExportOrigin.live || id == null) return;
@@ -474,28 +741,66 @@ extension _RecorderControllerExportIdentity on RecorderController {
       changedUs: fingerprint.changedUs,
       sampleDigest: fingerprint.sampleDigest,
     );
+    _localFactsPreciseAdopt(path, _factsFromFingerprint(path, fingerprint));
+  }
+
+  /// Facts for one unrecorded catalogue path during legacy adoption.
+  ///
+  /// A supplied scan map is authoritative (a key it lists with a null fact
+  /// means the scan found no usable file). Otherwise cached facts are used;
+  /// paths with neither are skipped without any per-path fresh stat.
+  _LocalFileFacts? _legacyAdoptionFactsFor(
+    String path,
+    Map<String, _LocalFileFacts?>? scannedFacts,
+  ) {
+    final key = _localFactsKey(path);
+    if (scannedFacts != null && scannedFacts.containsKey(key)) {
+      return scannedFacts[key];
+    }
+    return _localFileFacts[key];
   }
 
   /// Attributes unrecorded catalogue paths of the initial scan to the single
   /// known device. Yields every 32 paths so a large legacy library never
   /// blocks the UI isolate on the first upgraded launch.
-  Future<void> _adoptLegacyCatalogPaths(Iterable<String> catalogPaths) async {
-    final currentDevice = _currentDeviceId;
-    if (currentDevice == null) return;
-    if (!_exportIndexSettledForAdoption()) return;
-    final known = _knownExportDeviceIds();
-    if (known.length != 1 || !known.contains(currentDevice)) return;
+  ///
+  /// The known-device set is recomputed at entry and at every 32-path slice
+  /// boundary, so a device change stops adoption at the next slice instead of
+  /// attributing the rest of the batch to the wrong recorder.
+  Future<void> _adoptLegacyCatalogPaths(
+    Iterable<String> catalogPaths, {
+    Map<String, _LocalFileFacts?>? scannedFacts,
+    bool Function()? abort,
+  }) async {
+    bool stopped() => _disposed || (abort?.call() ?? false);
     var processed = 0;
+    var sliceKnown = const <String>{};
+    bool enterSlice() {
+      if (stopped()) return false;
+      final device = _currentDeviceId;
+      if (device == null) return false;
+      if (!_exportIndexSettledForAdoption()) return false;
+      final known = _knownExportDeviceIds();
+      if (known.length != 1 || !known.contains(device)) return false;
+      sliceKnown = known;
+      return true;
+    }
+
+    if (!enterSlice()) return;
     for (final path in catalogPaths) {
-      processed++;
+      if (stopped()) return;
       if (ExportCatalog.isSupportedExportPath(path) &&
           _exportProvenance.recordFor(path) == null) {
-        final facts = _localFileFactsFor(path, fresh: true);
-        if (facts != null) _tryAdoptLegacyExport(path, facts);
+        final facts = _legacyAdoptionFactsFor(path, scannedFacts);
+        if (facts != null) {
+          if (stopped()) return;
+          _tryAdoptLegacyExport(path, facts, knownDeviceIds: sliceKnown);
+        }
       }
+      processed++;
       if (processed % 32 == 0) {
         await Future<void>.delayed(Duration.zero);
-        if (_disposed) return;
+        if (!enterSlice()) return;
       }
     }
   }

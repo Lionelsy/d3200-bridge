@@ -276,6 +276,14 @@ class ExportProvenanceIndex {
   final Map<String, ExportProvenanceRecord> _records =
       <String, ExportProvenanceRecord>{};
 
+  // Lookups derived from [_records]. Every mutation of the table goes through
+  // the private helpers below so these can never drift from it.
+  final Map<int, Map<String, ExportProvenanceRecord>> _byFileId =
+      <int, Map<String, ExportProvenanceRecord>>{};
+  final Map<String, int> _deviceIdCounts = <String, int>{};
+  int _maxIdentity = 0;
+  bool _maxIdentityDirty = false;
+
   bool _loaded = false;
   bool _loadFailed = false;
   bool _loadedFromBackup = false;
@@ -294,44 +302,251 @@ class ExportProvenanceIndex {
 
   int get nextIdentity => _nextIdentity;
 
+  /// Number of record visits performed by full-table scans.
+  ///
+  /// Diagnostic for callers that must not grow quadratically: a query or
+  /// allocation that reads the derived lookups costs zero visits.
+  @visibleForTesting
+  int get debugTableScanVisitCountForTesting => _debugTableScanVisits;
+  int _debugTableScanVisits = 0;
+
+  /// Validates the derived lookup structures against the record table.
+  ///
+  /// Throws a [StateError] when the per-file index, the device-id counts or
+  /// the cached maximum identity disagree with a full recomputation.
+  @visibleForTesting
+  void debugValidateDerivedState() {
+    final cachedMax = _maxIdentityValue();
+    final expectedByFileId = <int, Map<String, ExportProvenanceRecord>>{};
+    final expectedDeviceCounts = <String, int>{};
+    var expectedMax = 0;
+    var visited = 0;
+    for (final record in _fullTableScan()) {
+      visited++;
+      if (!identical(_records[record.path], record)) {
+        throw StateError('provenance record path is not its table key');
+      }
+      expectedByFileId
+          .putIfAbsent(
+            record.fileId,
+            () => <String, ExportProvenanceRecord>{},
+          )[record.path] = record;
+      final deviceId = record.deviceId;
+      if (deviceId != null) {
+        expectedDeviceCounts[deviceId] =
+            (expectedDeviceCounts[deviceId] ?? 0) + 1;
+      }
+      if (record.identity > expectedMax) expectedMax = record.identity;
+    }
+    if (visited != _records.length) {
+      throw StateError('provenance table scan missed records');
+    }
+    if (cachedMax != expectedMax || _maxIdentity != expectedMax) {
+      throw StateError(
+        'derived maximum identity $_maxIdentity does not match the recorded '
+        'maximum $expectedMax',
+      );
+    }
+    if (_byFileId.length != expectedByFileId.length) {
+      throw StateError('per-file index has unexpected file ids');
+    }
+    for (final entry in expectedByFileId.entries) {
+      final actual = _byFileId[entry.key];
+      if (actual == null || actual.length != entry.value.length) {
+        throw StateError('per-file index mismatch for file ${entry.key}');
+      }
+      for (final item in entry.value.entries) {
+        if (!identical(actual[item.key], item.value)) {
+          throw StateError('per-file index mismatch at ${item.key}');
+        }
+      }
+    }
+    if (_deviceIdCounts.length != expectedDeviceCounts.length) {
+      throw StateError('device index has unexpected device ids');
+    }
+    for (final entry in expectedDeviceCounts.entries) {
+      if (_deviceIdCounts[entry.key] != entry.value) {
+        throw StateError('device index count mismatch for ${entry.key}');
+      }
+    }
+    for (final count in _deviceIdCounts.values) {
+      if (count <= 0) {
+        throw StateError('device index holds a non-positive count');
+      }
+    }
+    if (_nextIdentity < 1 || _nextIdentity <= _maxIdentity) {
+      throw StateError(
+        'next identity $_nextIdentity must exceed the recorded maximum '
+        '$_maxIdentity',
+      );
+    }
+  }
+
   static String _norm(String path) => p.normalize(p.absolute(path));
 
   ExportProvenanceRecord? recordFor(String path) => _records[_norm(path)];
 
+  /// O(1) lookup for callers that already hold a normalised path key.
+  ExportProvenanceRecord? recordForKey(String normalizedKey) =>
+      _records[normalizedKey];
+
+  /// Visits every record in the table once, counting each visit for
+  /// [debugTableScanVisitCountForTesting].
+  Iterable<ExportProvenanceRecord> _fullTableScan() sync* {
+    for (final record in _records.values) {
+      _debugTableScanVisits++;
+      yield record;
+    }
+  }
+
   List<ExportProvenanceRecord> recordsForFileId(int fileId) {
-    return _records.values
-        .where((record) => record.fileId == fileId)
-        .toList(growable: false);
+    final bucket = _byFileId[fileId];
+    if (bucket == null) return const <ExportProvenanceRecord>[];
+    return bucket.values.toList(growable: false);
   }
 
   Set<String> get knownDeviceIds => <String>{
-        for (final record in _records.values)
-          if (record.deviceId != null) record.deviceId!,
+        for (final entry in _deviceIdCounts.entries)
+          if (entry.value > 0) entry.key,
       };
 
   /// Mints the next recording identity. Legacy `0` is never issued and an
   /// identity is never reused, even after a counter was damaged.
   int allocateIdentity() {
-    var maxRecord = 0;
-    for (final record in _records.values) {
-      if (record.identity > maxRecord) maxRecord = record.identity;
-    }
-    var next = _nextIdentity;
-    if (maxRecord + 1 > next) next = maxRecord + 1;
-    if (next < 1) next = 1;
-    _nextIdentity = next + 1;
+    final next = _mintIdentity();
     _revision++;
     _scheduleWrite();
     return next;
   }
 
   void _put(ExportProvenanceRecord record) {
-    _records[record.path] = record;
+    _addRecord(record.path, record);
+    _revision++;
+    _scheduleWrite();
+  }
+
+  /// Stores [record] at [key] and keeps the derived lookups in step.
+  ///
+  /// Does not touch [_revision] or schedule a write; public mutators own that.
+  void _addRecord(String key, ExportProvenanceRecord record) {
+    final previous = _records[key];
+    if (previous != null) {
+      final previousBucket = _byFileId[previous.fileId];
+      if (previousBucket != null) {
+        previousBucket.remove(key);
+        if (previousBucket.isEmpty) _byFileId.remove(previous.fileId);
+      }
+      final previousDevice = previous.deviceId;
+      if (previousDevice != null) {
+        final count = _deviceIdCounts[previousDevice] ?? 0;
+        if (count <= 1) {
+          _deviceIdCounts.remove(previousDevice);
+        } else {
+          _deviceIdCounts[previousDevice] = count - 1;
+        }
+      }
+    }
+    _records[key] = record;
+    _byFileId
+        .putIfAbsent(
+          record.fileId,
+          () => <String, ExportProvenanceRecord>{},
+        )[key] = record;
+    final deviceId = record.deviceId;
+    if (deviceId != null) {
+      _deviceIdCounts[deviceId] = (_deviceIdCounts[deviceId] ?? 0) + 1;
+    }
+    if (!_maxIdentityDirty) {
+      if (record.identity > _maxIdentity) {
+        _maxIdentity = record.identity;
+      } else if (previous != null &&
+          previous.identity == _maxIdentity &&
+          record.identity < _maxIdentity) {
+        _maxIdentityDirty = true;
+      }
+    }
     if (record.identity + 1 > _nextIdentity) {
       _nextIdentity = record.identity + 1;
     }
-    _revision++;
-    _scheduleWrite();
+  }
+
+  /// Removes the record at [key] and updates the derived lookups.
+  ///
+  /// Does not touch [_revision] or schedule a write. A removed record that
+  /// held the cached maximum marks it dirty for one lazy recomputation.
+  ExportProvenanceRecord? _removeRecord(String key) {
+    final removed = _records.remove(key);
+    if (removed == null) return null;
+    final bucket = _byFileId[removed.fileId];
+    if (bucket != null) {
+      bucket.remove(key);
+      if (bucket.isEmpty) _byFileId.remove(removed.fileId);
+    }
+    final deviceId = removed.deviceId;
+    if (deviceId != null) {
+      final count = _deviceIdCounts[deviceId] ?? 0;
+      if (count <= 1) {
+        _deviceIdCounts.remove(deviceId);
+      } else {
+        _deviceIdCounts[deviceId] = count - 1;
+      }
+    }
+    if (removed.identity == _maxIdentity) _maxIdentityDirty = true;
+    return removed;
+  }
+
+  /// Rebuilds every derived lookup from [_records] with one table pass.
+  void _rebuildDerived() {
+    _byFileId.clear();
+    _deviceIdCounts.clear();
+    _maxIdentity = 0;
+    _maxIdentityDirty = false;
+    for (final record in _fullTableScan()) {
+      _byFileId
+          .putIfAbsent(
+            record.fileId,
+            () => <String, ExportProvenanceRecord>{},
+          )[record.path] = record;
+      final deviceId = record.deviceId;
+      if (deviceId != null) {
+        _deviceIdCounts[deviceId] = (_deviceIdCounts[deviceId] ?? 0) + 1;
+      }
+      if (record.identity > _maxIdentity) _maxIdentity = record.identity;
+    }
+  }
+
+  /// Clears the table and the derived lookups.
+  ///
+  /// The identity counter and the lazy-maximum flag are left untouched, and
+  /// nothing is marked for writing.
+  void _clearAllRecords() {
+    _records.clear();
+    _byFileId.clear();
+    _deviceIdCounts.clear();
+    _maxIdentity = 0;
+  }
+
+  /// Returns the largest recorded identity, recomputing it once if dirty.
+  int _maxIdentityValue() {
+    if (_maxIdentityDirty) {
+      var max = 0;
+      for (final record in _fullTableScan()) {
+        if (record.identity > max) max = record.identity;
+      }
+      _maxIdentity = max;
+      _maxIdentityDirty = false;
+    }
+    return _maxIdentity;
+  }
+
+  /// Allocates the next identity without touching [_revision] or writing.
+  int _mintIdentity() {
+    final maxRecorded = _maxIdentityValue();
+    var next = _nextIdentity;
+    if (maxRecorded + 1 > next) next = maxRecorded + 1;
+    if (next < 1) next = 1;
+    _nextIdentity = next + 1;
+    return next;
   }
 
   /// Records an unrecorded file as a legacy (`identity 0`) export of the
@@ -478,7 +693,7 @@ class ExportProvenanceIndex {
     if (fileId < 0) {
       throw ArgumentError.value(fileId, 'fileId', 'must not be negative');
     }
-    final identity = allocateIdentity();
+    final identity = _mintIdentity();
     final record = ExportProvenanceRecord(
       path: _norm(path),
       fileId: fileId,
@@ -614,15 +829,15 @@ class ExportProvenanceIndex {
   void renamePath(String from, String to) {
     final sourceKey = _norm(from);
     final targetKey = _norm(to);
-    final existing = _records.remove(sourceKey);
+    final existing = _removeRecord(sourceKey);
     if (existing == null) return;
-    _records[targetKey] = existing._copyWith(path: targetKey);
+    _addRecord(targetKey, existing._copyWith(path: targetKey));
     _revision++;
     _scheduleWrite();
   }
 
   void forget(String path) {
-    final removed = _records.remove(_norm(path));
+    final removed = _removeRecord(_norm(path));
     if (removed == null) return;
     _revision++;
     _scheduleWrite();
@@ -630,16 +845,16 @@ class ExportProvenanceIndex {
 
   /// Forgets records of [fileId] whose path no longer exists on disk.
   int forgetMissingForFileId(int fileId) {
+    final keys = List<String>.of(
+      _byFileId[fileId]?.keys ?? const <String>[],
+    );
     var removed = 0;
-    for (final key in _records.keys.toList()) {
-      final record = _records[key]!;
-      if (record.fileId != fileId) continue;
+    for (final key in keys) {
       if (FileSystemEntity.typeSync(key, followLinks: false) !=
           FileSystemEntityType.notFound) {
         continue;
       }
-      _records.remove(key);
-      removed++;
+      if (_removeRecord(key) != null) removed++;
     }
     if (removed > 0) {
       _revision++;
@@ -654,8 +869,7 @@ class ExportProvenanceIndex {
     var removed = 0;
     for (final key in _records.keys.toList()) {
       if (keep.contains(key)) continue;
-      _records.remove(key);
-      removed++;
+      if (_removeRecord(key) != null) removed++;
     }
     if (removed > 0) {
       _revision++;
@@ -677,7 +891,7 @@ class ExportProvenanceIndex {
     } catch (error) {
       _loadFailed = true;
       _loaded = true;
-      _records.clear();
+      _clearAllRecords();
       logAppError(
         'export provenance index load failed',
         'stage=load class=${error.runtimeType}',
@@ -692,7 +906,7 @@ class ExportProvenanceIndex {
     } catch (error) {
       _loadFailed = true;
       _loaded = true;
-      _records.clear();
+      _clearAllRecords();
       logAppError(
         'export provenance index load failed',
         'stage=resolve class=${error.runtimeType}',
@@ -717,7 +931,7 @@ class ExportProvenanceIndex {
       return;
     }
     _loadFailed = true;
-    _records.clear();
+    _clearAllRecords();
     // Self-heal: move readable, definitely invalid candidates aside so the
     // next launch starts clean. Foreign-version and unreadable candidates are
     // left exactly where they are.
@@ -797,18 +1011,14 @@ class ExportProvenanceIndex {
 
   void _applyDocument(_LoadedDocument document) {
     final preLoad = Map<String, ExportProvenanceRecord>.of(_records);
-    _records
-      ..clear()
-      ..addAll(document.records);
+    _clearAllRecords();
+    _records.addAll(document.records);
     for (final entry in preLoad.entries) {
       _records.putIfAbsent(entry.key, () => entry.value);
     }
-    var maxRecord = 0;
-    for (final record in _records.values) {
-      if (record.identity > maxRecord) maxRecord = record.identity;
-    }
+    _rebuildDerived();
     var next = document.nextIdentity;
-    if (next < maxRecord + 1) next = maxRecord + 1;
+    if (next < _maxIdentity + 1) next = _maxIdentity + 1;
     if (next < 1) next = 1;
     if (_nextIdentity > next) next = _nextIdentity;
     _nextIdentity = next;

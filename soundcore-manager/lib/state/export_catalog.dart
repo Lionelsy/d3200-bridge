@@ -10,7 +10,11 @@ class ExportCatalog {
   );
 
   static bool isSupportedExportPath(String path) =>
-      _supportedName.hasMatch(path.split('/').last);
+      isSupportedExportName(path.split('/').last);
+
+  /// [isSupportedExportPath] for a file name that is already split out of its
+  /// directory path.
+  static bool isSupportedExportName(String name) => _supportedName.hasMatch(name);
 
   /// Whether [path] is the still-encrypted Wi-Fi fallback.
   ///

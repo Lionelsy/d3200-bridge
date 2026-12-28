@@ -516,6 +516,43 @@ class _LocalFileFacts {
   final DateTime wavHeaderReadAt;
 }
 
+/// Three-state answer for one device row's local copy.
+///
+/// [exact] means the local bytes are a complete copy of the current manifest,
+/// [missing] that they are not, and [unknown] that this synchronous read could
+/// not decide yet (a reconciliation pass resolves it later).
+enum LocalCopyStatus { exact, missing, unknown }
+
+/// Read-only snapshot of the local-copy status of every row in the inventory.
+///
+/// Statuses are first-wins per file id in inventory order; [missingFiles] and
+/// the counters describe entries, never candidate paths. Building a view
+/// schedules no work and performs no I/O of its own.
+class LocalCopyView {
+  /// Builds a view from parts the caller already deduplicated (first-wins per
+  /// file id in inventory order) and made unmodifiable.
+  LocalCopyView._parts(
+    this._statuses,
+    this.missingFiles,
+    this._unknownCount,
+  );
+
+  final Map<int, LocalCopyStatus> _statuses;
+
+  /// Inventory entries whose status is [LocalCopyStatus.missing].
+  final List<OfflineFileEntry> missingFiles;
+  final int _unknownCount;
+
+  LocalCopyStatus statusFor(int fileId) =>
+      _statuses[fileId] ?? LocalCopyStatus.missing;
+
+  int get missingCount => missingFiles.length;
+
+  int get unknownCount => _unknownCount;
+
+  bool get hasUnknown => _unknownCount > 0;
+}
+
 class _LocalDirEntry {
   const _LocalDirEntry({
     required this.isFile,
@@ -528,18 +565,60 @@ class _LocalDirEntry {
   final int mtimeUs;
 }
 
+/// Classification of a cached directory snapshot.
+///
+/// [listed] means the directory was listed (or its stamp is known and entries
+/// may be absent); [missing] means the directory is confirmed absent or not a
+/// directory; [error] means the stat or listing failed, so the snapshot makes
+/// no presence claims and its entries are ignored.
+enum _LocalDirStatus { listed, missing, error }
+
 class _LocalDirSnapshot {
   const _LocalDirSnapshot({
+    required this.status,
     required this.modifiedUs,
     required this.changedUs,
     required this.entries,
     required this.lastDirStatGeneration,
+    required this.entriesFull,
   });
 
+  final _LocalDirStatus status;
   final int modifiedUs;
   final int changedUs;
+
+  /// Directory entries keyed by base name.
+  ///
+  /// One mutable map is owned per directory and shared across `copyWith`
+  /// snapshots of that directory: precise hooks and verification staging
+  /// update it in place, so one update is O(1) instead of copying the whole
+  /// map. Never share an entries map between two directories.
   final Map<String, _LocalDirEntry> entries;
   final int lastDirStatGeneration;
+
+  /// Whether [entries] is a complete listing of the directory's regular-file
+  /// children.
+  ///
+  /// When true, an absent entry means "not a regular file here"; when false
+  /// (stamp-only: a read for an absent snapshot, a precise update or a race),
+  /// an absent entry is not evidence of absence.
+  final bool entriesFull;
+
+  _LocalDirSnapshot copyWith({
+    _LocalDirStatus? status,
+    int? modifiedUs,
+    int? changedUs,
+    Map<String, _LocalDirEntry>? entries,
+    int? lastDirStatGeneration,
+    bool? entriesFull,
+  }) => _LocalDirSnapshot(
+    status: status ?? this.status,
+    modifiedUs: modifiedUs ?? this.modifiedUs,
+    changedUs: changedUs ?? this.changedUs,
+    entries: entries ?? this.entries,
+    lastDirStatGeneration: lastDirStatGeneration ?? this.lastDirStatGeneration,
+    entriesFull: entriesFull ?? this.entriesFull,
+  );
 }
 
 /// A device file the App may delete once every guard has been re-checked.

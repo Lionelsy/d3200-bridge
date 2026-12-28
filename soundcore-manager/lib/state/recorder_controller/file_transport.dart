@@ -504,6 +504,7 @@ extension _RecorderControllerFileTransport on RecorderController {
     if (!connected || !_ble.isConnected) return null;
     if (!bypassBusyGuard) {
       if (isExporting ||
+          _wifiPrepareToken != null ||
           needsWifiJoin ||
           downloadingFileId != null ||
           _bleBatchDownloadRunning ||
@@ -697,6 +698,7 @@ extension _RecorderControllerFileTransport on RecorderController {
             result == _FileListResult.writeFailed;
         if (result == _FileListResult.complete) {
           files = _sortFilesNewestFirst(run.pages.values);
+          _scheduleLocalFactsReconcile();
           // Only a complete, non-suspect, non-empty inventory may retire a
           // cancellation suppression; an empty page is not evidence that the
           // device dropped the id.
@@ -818,6 +820,7 @@ extension _RecorderControllerFileTransport on RecorderController {
     _fileListLastActivityElapsed = _deleteClock.elapsed;
     if (run.publish) {
       files = _sortFilesNewestFirst(run.pages.values);
+      _scheduleLocalFactsReconcile();
     }
 
     if (list.fileCount == 10) {
@@ -1532,6 +1535,7 @@ extension _RecorderControllerFileTransport on RecorderController {
         stateTouched = true;
         final list = OfflineFileList.parse(p.payload);
         files = _sortFilesNewestFirst(list.files);
+        _scheduleLocalFactsReconcile();
         _setStatus(M.recordingCount(files.length));
         _kickRealtimeFromFileList(list);
         _scheduleAutoTransferMissing();

@@ -533,14 +533,15 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
     final c = context.watch<RecorderController>();
     final l = context.l10n;
     final refreshSuppressed = _refreshSuppressed(c);
-    // One exactness scan per build. The same list answers the download-all
-    // button (count + lock reason), the selection save count and each row's
-    //「已下载」marker; asking the getter again for each of those would repeat
-    // the per-candidate stat. This is a build-local value — never a cache
-    // across builds, and never delete/export evidence.
-    final unexported = c.unexportedFiles;
-    final downloadableCount = unexported.length;
-    final anyDownloadLocked = unexported.any(
+    // One bounded local-copy read per build: the same view answers the
+    // download-all button (count + lock reason), the selection save count and
+    // each row's state. The controller resolves candidates from memory, caps
+    // the unresolved ones, and requests a background reconciliation outside
+    // this frame when a row stays unknown. This is a build-local value —
+    // never a cache across builds, and never delete/export evidence.
+    final view = c.localCopyView();
+    final downloadableCount = view.missingCount;
+    final anyDownloadLocked = view.missingFiles.any(
       (file) =>
           c.recordingView(RecordingReference(fileId: file.fileId)).audioLocked,
     );
@@ -549,21 +550,6 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
       query: widget.query,
       sort: widget.sort,
     );
-    // Rows read their marker from this map instead of calling the by-id
-    // `hasLocalExportCopy` (which re-scans `files` and probes the disk again
-    // for every visible row). `unexported` is judged entry by entry, so the
-    // membership set is identity-based; first-wins in `files` order matches
-    // what `hasLocalExportCopy` answers if a pathological duplicate id
-    // appears more than once.
-    final unexportedEntries = Set<OfflineFileEntry>.identity()
-      ..addAll(unexported);
-    final hasLocalByFileId = <int, bool>{};
-    for (final file in c.files) {
-      hasLocalByFileId.putIfAbsent(
-        file.fileId,
-        () => !unexportedEntries.contains(file),
-      );
-    }
     // Every selection-derived scan is gated on selection mode (same rule as
     // the local tab): the normal list must not pay recordingView/lookups for
     // rows the user is not acting on.
@@ -587,9 +573,10 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
               .toList()
         : const <int>[];
     // Same set and order as the old `selectedUnexportedFiles` (both are a
-    // filter of `files`), without a second disk scan.
+    // filter of `files`), without a second disk scan. Unknown rows are not
+    // counted as downloadable; the reconciliation resolves them.
     final selectedDownloadableCount = selecting
-        ? unexported
+        ? view.missingFiles
               .where((file) => c.selectedFileIds.contains(file.fileId))
               .length
         : 0;
@@ -951,9 +938,11 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                             final selected = c.selectedFileIds.contains(
                               f.fileId,
                             );
-                            // Build-local, first-wins per id; see hasLocalByFileId.
-                            final hasLocal =
-                                hasLocalByFileId[f.fileId] ?? false;
+                            // First-wins per id in `files` order is already
+                            // baked into the view; see hasLocal semantics.
+                            final status = view.statusFor(f.fileId);
+                            final hasLocal = status == LocalCopyStatus.exact;
+                            final missing = status == LocalCopyStatus.missing;
                             final downloading =
                                 c.activeBleDownloadFileId == f.fileId;
                             final deletingFile = c.isDeletingDeviceFile(
@@ -968,6 +957,10 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                                   ),
                                 )
                                 .audioLocked;
+                            // A row whose local copy is still undecided gets
+                            // neither a download nor a transcribe affordance
+                            // until reconciliation; an exact copy can still be
+                            // transcribed from its local file.
                             final canTranscribeDeviceRow =
                                 !locked &&
                                 !deletingFile &&
@@ -975,7 +968,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                                 !widget.busy &&
                                 c.localTranscription.value == null &&
                                 !c.batchTranscriptionActive &&
-                                (hasLocal || c.canDownloadOverBle);
+                                (hasLocal || (missing && c.canDownloadOverBle));
                             return _DeviceFileTile(
                               file: f,
                               localPath: localPath,
@@ -1025,7 +1018,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                               onExport:
                                   !c.canDownloadOverBle ||
                                       downloading ||
-                                      hasLocal ||
+                                      !missing ||
                                       locked
                                   ? null
                                   : () => c.downloadFileOverBle(f),

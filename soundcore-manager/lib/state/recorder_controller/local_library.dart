@@ -16,6 +16,102 @@ final RegExp _ownedOggTempSuffix = RegExp(r'\.ogg\.tmp(?:\.\d+)?$');
 final RegExp _ownedOpusPartTempSuffix = RegExp(r'\.opus\.part\.\d+$');
 final RegExp _ownedWavPartTempSuffix = RegExp(r'\.wav\.part\.\d+$');
 
+/// Refusal of the explicit-delete directory mode check: the directory can be
+/// listed, but it has no write or search permission.
+///
+/// Stays a [FileSystemException] for callers that only inspect
+/// [message]/[path]; the type lets the delete precheck report a mode-check
+/// refusal separately from a directory listing failure.
+class _ExportDirectoryNotWritableException extends FileSystemException {
+  const _ExportDirectoryNotWritableException(super.message, super.path);
+}
+
+/// One parent directory's listing, indexed for an explicit-delete batch.
+///
+/// Built once per directory from [_listExportDirectoryForDelete]'s entries so
+/// every selected path in that directory resolves its same-recording
+/// candidates from memory instead of listing the directory again. Recorded
+/// stem identities and identity groupings are computed lazily and cached per
+/// [dirPath], so a batch with many selected paths sharing a directory pays each
+/// provenance lookup at most once.
+class _ExportDirDeleteIndex {
+  _ExportDirDeleteIndex({
+    required this.dirPath,
+    required this.byFileId,
+    required this.byIdStem,
+    required int Function(String stem) stemIdentity,
+  }) : _stemIdentityLookup = stemIdentity;
+
+  final String dirPath;
+
+  /// Supported first-level files of each file id, in listing order.
+  final Map<int, List<String>> byFileId;
+
+  /// Owned first-level files grouped by parsed file id and stem, in listing
+  /// order.
+  final Map<int, Map<String, List<String>>> byIdStem;
+
+  final int Function(String stem) _stemIdentityLookup;
+  final Map<String, int> _stemIdentities = <String, int>{};
+  final Map<int, Set<String>> _sameIdSupported = <int, Set<String>>{};
+  final Map<int, Map<int, Set<String>>> _stemsByIdentity =
+      <int, Map<int, Set<String>>>{};
+
+  /// Listed supported files of [id] as a set, computed once per id.
+  Set<String> sameIdSupportedFor(int id) => _sameIdSupported.putIfAbsent(
+    id,
+    () => <String>{...?byFileId[id]},
+  );
+
+  /// Recorded identity that owns [stem] in [dirPath], computed once.
+  int stemIdentityOf(String stem) =>
+      _stemIdentities.putIfAbsent(stem, () => _stemIdentityLookup(stem));
+
+  /// Owned stems of [id] grouped by their recorded identity, computed once per
+  /// id.
+  Map<int, Set<String>> stemsByIdentityFor(int id) =>
+      _stemsByIdentity.putIfAbsent(id, () {
+        final byIdentity = <int, Set<String>>{};
+        final stems = byIdStem[id];
+        if (stems != null) {
+          for (final stem in stems.keys) {
+            byIdentity
+                .putIfAbsent(stemIdentityOf(stem), () => <String>{})
+                .add(stem);
+          }
+        }
+        return byIdentity;
+      });
+}
+
+/// Memoised `(key, dir, base, id)` view of one raw export path.
+///
+/// [key] is the normalized absolute path used by every facts/snapshot map,
+/// [dir] the normalized parent directory, [base] the file name, and [id] the
+/// leading numeric file id parsed lazily on first use.
+class _LocalFactsPathLookup {
+  _LocalFactsPathLookup({
+    required this.key,
+    required this.dir,
+    required this.base,
+  });
+
+  final String key;
+  final String dir;
+  final String base;
+  int? _parsedId;
+  bool _idResolved = false;
+
+  /// Leading numeric file id of [base], parsed once on first use.
+  int? get id {
+    if (!_idResolved) {
+      _parsedId = ExportCatalog.fileIdFromPath(key);
+      _idResolved = true;
+    }
+    return _parsedId;
+  }
+}
+
 extension _RecorderControllerLocalLibrary on RecorderController {
   Future<void> _loadPersistedTranscripts() async {
     _transcriptsLoadPending = true;
@@ -209,12 +305,51 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   void _beginLocalFactsRead() {
     _localFactsReadGeneration++;
     _localFactsRecheckedCandidates.clear();
+    _localFactsReadVerdicts.clear();
+    _localFactsReadStagedEntries.clear();
+    _localFactsReadVerifyUsed = 0;
+    _localFactsReadUnknown = false;
+  }
+
+  /// Applies the directory-entry updates staged by verifications in this read
+  /// entry in place: one map entry per update, no map copy.
+  void _finishLocalFactsRead() {
+    if (_localFactsReadStagedEntries.isEmpty) return;
+    for (final change in _localFactsReadStagedEntries.entries) {
+      final snapshot = _localDirSnapshots[change.key];
+      if (snapshot == null) continue;
+      for (final entry in change.value.entries) {
+        final value = entry.value;
+        if (value == null) {
+          snapshot.entries.remove(entry.key);
+        } else {
+          snapshot.entries[entry.key] = value;
+        }
+      }
+    }
+    _localFactsReadStagedEntries.clear();
   }
 
   void _invalidateAllLocalFacts() {
     _localDirSnapshots.clear();
     _localFileFacts.clear();
+    _localOwnershipProofs.clear();
     _localFactsRecheckedCandidates.clear();
+    _localFactsReadVerdicts.clear();
+    _localFactsReadStatusByKey.clear();
+    _localFactsReadStagedEntries.clear();
+    _localFactsPathIndex.clear();
+    _localFactsReconcileEpoch++;
+    _localFactsReconcileRunId++;
+    _localFactsReconcileScheduled = false;
+    _localFactsReconcileRunning = false;
+    _localFactsReconcileQueued = false;
+    final done = _localFactsReconcileDone;
+    _localFactsReconcileDone = null;
+    if (done != null && !done.isCompleted) done.complete();
+    final queuedDone = _localFactsReconcileQueuedDone;
+    _localFactsReconcileQueuedDone = null;
+    if (queuedDone != null && !queuedDone.isCompleted) queuedDone.complete();
   }
 
   int _syncStorageSize(String path) {
@@ -325,12 +460,16 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     };
     // The old audio/sidecars were moved to quarantine or deleted by the fresh
     // open; records of paths that no longer exist must not outlive them.
+    final goneDirs = <String>{};
     for (final path in oldPaths) {
       if (FileSystemEntity.typeSync(path, followLinks: false) ==
           FileSystemEntityType.notFound) {
         _exportProvenance.forget(path);
+        _localFactsPreciseRemove(path);
+        goneDirs.add(p.dirname(_localFactsKey(path)));
       }
     }
+    if (goneDirs.isNotEmpty) _localFactsPreciseRefreshDirs(goneDirs);
     bool isOldSidecar(String path) =>
         oldPaths.contains(path) && p.basename(path) != '$fileId.opus';
     if (_transcriptsLoadPending) {
@@ -416,72 +555,84 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         );
       }
       await file.rename(target);
+      _localFactsPreciseRemove(path);
+      _localFactsPreciseRefreshDirs(<String>{p.dirname(_localFactsKey(path))});
     } catch (error) {
       debugPrint('[Exports] stale export quarantine failed: $error');
     }
   }
 
-  /// Disk facts for one local export path.
+  /// Resolves the memoised lookup for a raw path.
+  ///
+  /// [key] is the normalized absolute path used by every facts/snapshot map,
+  /// [dir] the normalized parent directory and [base] the file name.
+  _LocalFactsPathLookup _localFactsPathOf(String path) {
+    final cached = _localFactsPathIndex[path];
+    if (cached != null) return cached;
+    final key = p.normalize(p.absolute(path));
+    final value = _LocalFactsPathLookup(
+      key: key,
+      dir: p.dirname(key),
+      base: p.basename(key),
+    );
+    if (_localFactsPathIndex.length >= 8192) _localFactsPathIndex.clear();
+    _localFactsPathIndex[path] = value;
+    return value;
+  }
+
+  String _localFactsKey(String path) => _localFactsPathOf(path).key;
+
+  /// Fresh synchronous disk facts for one local export path.
   ///
   /// Only facts are cached — never a completeness verdict. Every answer is
   /// recomputed from these facts plus the *current* device manifest, so a list
   /// refresh cannot be hidden by a stale boolean.
   ///
-  /// [mtimeMs] is part of the cache key: an append (the realtime mirror writes
-  /// one 160 B frame at a time), a truncation, a rewrite or a `.part` rename
-  /// changes it and forces a re-stat. [wavDurationMs] is the only fact whose
-  /// content is not fully described by length+mtime, so it expires after
-  /// [_localWavHeaderTtl]; delete-confirmation paths additionally re-read it
-  /// through [hasLocalExportCopyFresh].
-  _LocalFileFacts? _localFileFactsFor(String path, {bool fresh = false}) {
+  /// This is the action-entry read (delete confirmation, transfer target,
+  /// ownership checks); the display path never calls it and answers from the
+  /// index through [_readLocalCopy] instead. A missing, non-regular or empty
+  /// file clears the cached facts and the snapshot entry and returns null; an
+  /// unexpected error returns null and leaves both untouched.
+  ///
+  /// [mtimeMs] is part of the cache key: an append, a truncation, a rewrite or
+  /// a `.part` rename changes it. [wavDurationMs] is the one fact whose content
+  /// is not fully described by length+mtime, so the background reconciliation
+  /// re-reads it once it is older than [_localWavHeaderTtl]; this read and the
+  /// delete-confirmation paths ([hasLocalExportCopyFresh]) always read it.
+  _LocalFileFacts? _localFileFactsFor(String path) {
     _localFileFactsProbeCount++;
-    final normalized = p.normalize(p.absolute(path));
-    final base = p.basename(normalized);
-    if (fresh) {
-      _localFileStatCount++;
-      try {
-        final stat = File(path).statSync();
-        if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
-          _localFileFacts.remove(path);
-          return null;
-        }
-        final facts = _buildLocalFileFacts(
-          path,
-          stat.size,
-          stat.modified.microsecondsSinceEpoch,
-        );
-        _localFileFacts[path] = facts;
-        return facts;
-      } catch (_) {
-        _localFileFacts.remove(path);
+    final lookup = _localFactsPathOf(path);
+    final key = lookup.key;
+    final dir = lookup.dir;
+    final base = lookup.base;
+    _localFileStatCount++;
+    try {
+      final stat = File(path).statSync();
+      if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
+        _localFileFacts.remove(key);
+        _removeLocalDirEntryNow(dir, base);
         return null;
       }
-    }
-    final dir = p.dirname(normalized);
-    final snapshot = _ensureLocalDirSnapshot(dir);
-    final entry = snapshot.entries[base];
-    if (entry == null || !entry.isFile || entry.length <= 0) {
-      _localFileFacts.remove(path);
+      if (FileSystemEntity.typeSync(path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        _localFileFacts.remove(key);
+        _removeLocalDirEntryNow(dir, base);
+        return null;
+      }
+      final facts = _buildLocalFileFacts(
+        path,
+        stat.size,
+        stat.modified.microsecondsSinceEpoch,
+      );
+      _localFileFacts[key] = facts;
+      return facts;
+    } catch (_) {
+      // A defensive failure leaves cached facts and the entry untouched.
       return null;
     }
-    final cached = _localFileFacts[path];
-    if (cached != null &&
-        cached.length == entry.length &&
-        cached.mtimeUs == entry.mtimeUs) {
-      if (base.endsWith('.wav')) {
-        if (_now().difference(cached.wavHeaderReadAt) <
-            RecorderController._localWavHeaderTtl) {
-          return cached;
-        }
-      } else {
-        return cached;
-      }
-    }
-    final facts = _buildLocalFileFacts(path, entry.length, entry.mtimeUs);
-    _localFileFacts[path] = facts;
-    return facts;
   }
 
+  /// Builds facts from already-stat'ed [length]/[mtimeUs].
   _LocalFileFacts _buildLocalFileFacts(String path, int length, int mtimeUs) {
     final name = p.basename(path);
     return _LocalFileFacts(
@@ -495,16 +646,57 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     );
   }
 
-  _LocalDirSnapshot _ensureLocalDirSnapshot(String normalizedDir) {
+  /// Resolves the directory snapshot for one read entry.
+  ///
+  /// An absent snapshot costs one directory stat and installs a stamp-only
+  /// snapshot (no listing, no child stats). An existing snapshot is re-stamped
+  /// at most once per read entry: an equal stamp reuses its entries, a
+  /// different stamp (or a previous missing/error status) triggers the one
+  /// synchronous re-list that keeps external directory changes visible in the
+  /// same frame.
+  _LocalDirSnapshot _localDirSnapshotForRead(String normalizedDir) {
     final generation = _localFactsReadGeneration;
     final existing = _localDirSnapshots[normalizedDir];
-    if (existing != null &&
-        existing.lastDirStatGeneration == generation) {
-      return existing;
+    if (existing == null) {
+      var modifiedUs = -1;
+      var changedUs = -1;
+      var status = _LocalDirStatus.missing;
+      try {
+        _localDirStatCount++;
+        final stat = Directory(normalizedDir).statSync();
+        if (stat.type == FileSystemEntityType.directory) {
+          status = _LocalDirStatus.listed;
+          modifiedUs = stat.modified.microsecondsSinceEpoch;
+          changedUs = stat.changed.microsecondsSinceEpoch;
+        }
+      } catch (_) {
+        status = _LocalDirStatus.error;
+      }
+      final snapshot = status == _LocalDirStatus.listed
+          ? _LocalDirSnapshot(
+              status: status,
+              modifiedUs: modifiedUs,
+              changedUs: changedUs,
+              entries: <String, _LocalDirEntry>{},
+              lastDirStatGeneration: generation,
+              entriesFull: false,
+            )
+          : _LocalDirSnapshot(
+              status: status,
+              modifiedUs: -1,
+              changedUs: -1,
+              entries: <String, _LocalDirEntry>{},
+              lastDirStatGeneration: generation,
+              entriesFull: status == _LocalDirStatus.missing,
+            );
+      _localDirSnapshots[normalizedDir] = snapshot;
+      return snapshot;
     }
+    if (existing.lastDirStatGeneration == generation) return existing;
     var modifiedUs = -1;
     var changedUs = -1;
     var isDirectory = false;
+    var statFailed = false;
     try {
       _localDirStatCount++;
       final stat = Directory(normalizedDir).statSync();
@@ -514,165 +706,402 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         changedUs = stat.changed.microsecondsSinceEpoch;
       }
     } catch (_) {
-      // Missing or unreadable directory: an empty snapshot fails closed
-      // without falling back to one stat per candidate path.
+      statFailed = true;
     }
     if (!isDirectory) {
-      final missing = _LocalDirSnapshot(
-        modifiedUs: -1,
-        changedUs: -1,
-        entries: const {},
-        lastDirStatGeneration: generation,
-      );
-      _localDirSnapshots[normalizedDir] = missing;
-      return missing;
+      final replacement = statFailed
+          ? existing.copyWith(
+              status: _LocalDirStatus.error,
+              modifiedUs: -1,
+              changedUs: -1,
+              lastDirStatGeneration: generation,
+              entriesFull: false,
+            )
+          : _LocalDirSnapshot(
+              status: _LocalDirStatus.missing,
+              modifiedUs: -1,
+              changedUs: -1,
+              entries: <String, _LocalDirEntry>{},
+              lastDirStatGeneration: generation,
+              entriesFull: true,
+            );
+      _localDirSnapshots[normalizedDir] = replacement;
+      return replacement;
     }
-    if (existing != null &&
+    if (existing.status == _LocalDirStatus.listed &&
         existing.modifiedUs == modifiedUs &&
         existing.changedUs == changedUs) {
       final reused = _LocalDirSnapshot(
+        status: _LocalDirStatus.listed,
         modifiedUs: modifiedUs,
         changedUs: changedUs,
         entries: existing.entries,
         lastDirStatGeneration: generation,
+        entriesFull: existing.entriesFull,
       );
       _localDirSnapshots[normalizedDir] = reused;
       return reused;
     }
+    // Stamp changed, or the previous status was missing/error: one synchronous
+    // re-list of the directory's regular files keeps external changes visible
+    // in the same frame.
     final entries = <String, _LocalDirEntry>{};
     try {
+      _exportDirectoryListCount++;
       for (final child in Directory(
         normalizedDir,
       ).listSync(followLinks: false)) {
+        if (child is! File) continue;
         final base = p.basename(child.path);
         try {
           _localFileStatCount++;
           final stat = child.statSync();
+          if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
+            continue;
+          }
           entries[base] = _LocalDirEntry(
-            isFile: stat.type == FileSystemEntityType.file,
+            isFile: true,
             length: stat.size,
             mtimeUs: stat.modified.microsecondsSinceEpoch,
           );
         } catch (_) {
-          // A broken link or unreadable entry is not a valid local copy.
+          // A vanished or unreadable child is not a valid local copy.
         }
       }
-    } catch (_) {}
-    final snapshot = _LocalDirSnapshot(
-      modifiedUs: modifiedUs,
-      changedUs: changedUs,
-      entries: entries,
-      lastDirStatGeneration: generation,
-    );
-    _localDirSnapshots[normalizedDir] = snapshot;
-    return snapshot;
-  }
-
-  _LocalFileFacts? _verifyLocalFileFactsNow(String path) {
-    final normalized = p.normalize(p.absolute(path));
-    final dir = p.dirname(normalized);
-    final base = p.basename(normalized);
-    _localFileStatCount++;
-    try {
-      final stat = File(path).statSync();
-      final mtimeUs = stat.modified.microsecondsSinceEpoch;
-      if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
-        _localFileFacts.remove(path);
-        _updateLocalDirEntry(
-          dir,
-          base,
-          _LocalDirEntry(
-            isFile: stat.type == FileSystemEntityType.file,
-            length: stat.size,
-            mtimeUs: mtimeUs,
-          ),
-        );
-        return null;
-      }
-      final facts = _buildLocalFileFacts(path, stat.size, mtimeUs);
-      _localFileFacts[path] = facts;
-      _updateLocalDirEntry(
-        dir,
-        base,
-        _LocalDirEntry(isFile: true, length: stat.size, mtimeUs: mtimeUs),
+      final listed = _LocalDirSnapshot(
+        status: _LocalDirStatus.listed,
+        modifiedUs: modifiedUs,
+        changedUs: changedUs,
+        entries: entries,
+        lastDirStatGeneration: generation,
+        entriesFull: true,
       );
-      return facts;
+      _localDirSnapshots[normalizedDir] = listed;
+      return listed;
+    } on PathNotFoundException {
+      final missing = _LocalDirSnapshot(
+        status: _LocalDirStatus.missing,
+        modifiedUs: -1,
+        changedUs: -1,
+        entries: <String, _LocalDirEntry>{},
+        lastDirStatGeneration: generation,
+        entriesFull: true,
+      );
+      _localDirSnapshots[normalizedDir] = missing;
+      return missing;
     } catch (_) {
-      _localFileFacts.remove(path);
-      _updateLocalDirEntry(dir, base, null);
-      return null;
+      final error = existing.copyWith(
+        status: _LocalDirStatus.error,
+        modifiedUs: -1,
+        changedUs: -1,
+        lastDirStatGeneration: generation,
+        entriesFull: false,
+      );
+      _localDirSnapshots[normalizedDir] = error;
+      return error;
     }
   }
 
-  void _updateLocalDirEntry(
+  /// Stages one directory-entry update made by verification in this read
+  /// entry; [_finishLocalFactsRead] applies it in place when the read entry ends.
+  void _stageLocalDirEntry(
     String normalizedDir,
     String base,
     _LocalDirEntry? entry,
   ) {
+    final staged = _localFactsReadStagedEntries[normalizedDir];
+    if (staged == null) {
+      _localFactsReadStagedEntries[normalizedDir] = <String, _LocalDirEntry?>{
+        base: entry,
+      };
+    } else {
+      staged[base] = entry;
+    }
+  }
+
+  /// Immediately removes [base] from [normalizedDir]'s snapshot entry map.
+  ///
+  /// Used by fresh reads (which run outside a read entry); a missing snapshot
+  /// or an absent entry is a no-op.
+  void _removeLocalDirEntryNow(String normalizedDir, String base) {
     final snapshot = _localDirSnapshots[normalizedDir];
     if (snapshot == null) return;
-    final entries = Map<String, _LocalDirEntry>.of(snapshot.entries);
-    if (entry == null) {
-      entries.remove(base);
+    snapshot.entries.remove(base);
+  }
+
+  bool _factsMatchLocalFile(
+    _LocalFileFacts facts,
+    OfflineFileEntry file,
+    String base,
+  ) => _matchesExactLocalCopy(
+    name: base,
+    length: facts.length,
+    wavDurationMs: facts.wavDurationMs,
+    file: file,
+  );
+
+  /// One candidate evaluation of the bounded synchronous read path.
+  ///
+  /// Returns [LocalCopyStatus.exact] only from a memory-positive answer or a
+  /// verification whose facts match and are owned by the current device.
+  /// Memoises the verdict per candidate key for this read entry and records
+  /// the last status shown for the key.
+  LocalCopyStatus _readLocalCopy(OfflineFileEntry file, String path) {
+    _localFileFactsProbeCount++;
+    final lookup = _localFactsPathOf(path);
+    final key = lookup.key;
+    final dir = lookup.dir;
+    final base = lookup.base;
+    final memo = _localFactsReadVerdicts[key];
+    if (memo != null) return memo;
+
+    final snapshot = _localDirSnapshotForRead(dir);
+    LocalCopyStatus status;
+    if (snapshot.status == _LocalDirStatus.missing) {
+      _localFileFacts.remove(key);
+      status = LocalCopyStatus.missing;
+    } else if (snapshot.status == _LocalDirStatus.error) {
+      status = LocalCopyStatus.unknown;
     } else {
-      entries[base] = entry;
-    }
-    _localDirSnapshots[normalizedDir] = _LocalDirSnapshot(
-      modifiedUs: snapshot.modifiedUs,
-      changedUs: snapshot.changedUs,
-      entries: entries,
-      lastDirStatGeneration: snapshot.lastDirStatGeneration,
-    );
-  }
-
-  void _installLocalDirectorySnapshot(
-    String dirPath,
-    Iterable<String> paths,
-  ) {
-    final normalizedDir = p.normalize(p.absolute(dirPath));
-    var modifiedUs = -1;
-    var changedUs = -1;
-    try {
-      _localDirStatCount++;
-      final stat = Directory(normalizedDir).statSync();
-      if (stat.type == FileSystemEntityType.directory) {
-        modifiedUs = stat.modified.microsecondsSinceEpoch;
-        changedUs = stat.changed.microsecondsSinceEpoch;
-      }
-    } catch (_) {}
-    final entries = <String, _LocalDirEntry>{};
-    for (final path in paths) {
-      final normalized = p.normalize(p.absolute(path));
-      if (!p.equals(p.dirname(normalized), normalizedDir)) continue;
-      try {
-        _localFileStatCount++;
-        final stat = File(path).statSync();
-        entries[p.basename(normalized)] = _LocalDirEntry(
-          isFile: stat.type == FileSystemEntityType.file,
-          length: stat.size,
-          mtimeUs: stat.modified.microsecondsSinceEpoch,
+      final entry = snapshot.entries[base];
+      if (entry != null && (!entry.isFile || entry.length <= 0)) {
+        _localFileFacts.remove(key);
+        status = LocalCopyStatus.missing;
+      } else if (entry == null && snapshot.entriesFull) {
+        _localFileFacts.remove(key);
+        status = LocalCopyStatus.missing;
+      } else if (entry == null) {
+        // Stamp-only snapshot: absence is not evidence of absence.
+        status = _keepsUnknownVerdict(key)
+            ? LocalCopyStatus.unknown
+            : _verifyLocalCopyCandidate(file, path, key, dir, base, null);
+      } else {
+        status = _readLocalCopyFromEntry(
+          file,
+          path,
+          key,
+          dir,
+          base,
+          entry,
+          stampOnly: !snapshot.entriesFull,
         );
-      } catch (_) {}
+      }
     }
-    _localDirSnapshots[normalizedDir] = _LocalDirSnapshot(
-      modifiedUs: modifiedUs,
-      changedUs: changedUs,
-      entries: entries,
-      lastDirStatGeneration: _localFactsReadGeneration,
-    );
+    if (status == LocalCopyStatus.unknown) _localFactsReadUnknown = true;
+    _localFactsReadStatusByKey[key] = status;
+    _localFactsReadVerdicts[key] = status;
+    return status;
   }
 
-  void _installMissingLocalDirectorySnapshot(String dirPath) {
-    final normalizedDir = p.normalize(p.absolute(dirPath));
-    _localDirSnapshots[normalizedDir] = _LocalDirSnapshot(
-      modifiedUs: -1,
-      changedUs: -1,
-      entries: const {},
-      lastDirStatGeneration: _localFactsReadGeneration,
-    );
+  /// Whether a candidate that an earlier read entry left [unknown] must keep
+  /// that verdict in this entry.
+  ///
+  /// A candidate refused by the per-entry verification budget records
+  /// [unknown] without having read the disk. Re-verifying it on the next
+  /// frame would let rapid rebuilds (for example the tab-switch animation)
+  /// grind through the unresolved tail a slice at a time before the
+  /// reconciliation notifies, so an unchanged stamp-only snapshot keeps it
+  /// unknown until new evidence arrives (a re-listed snapshot, a published
+  /// scan, or a precise update supplying or removing facts).
+  bool _keepsUnknownVerdict(String key) =>
+      _localFactsReadStatusByKey[key] == LocalCopyStatus.unknown;
+
+  /// Resolves a candidate whose snapshot entry exists, from reusable cached
+  /// facts or a bounded verification.
+  LocalCopyStatus _readLocalCopyFromEntry(
+    OfflineFileEntry file,
+    String path,
+    String key,
+    String dir,
+    String base,
+    _LocalDirEntry entry, {
+    required bool stampOnly,
+  }) {
+    final cached = _localFileFacts[key];
+    _LocalFileFacts? facts;
+    if (cached != null &&
+        cached.length == entry.length &&
+        cached.mtimeUs == entry.mtimeUs) {
+      // The matching entry vouches for the whole file, header included: a
+      // cached WAV header past its age is still answered from memory (no
+      // stat, no open) and only the background reconciliation re-reads it.
+      // Turning the row unknown here would blink every WAV-backed row each
+      // time its header aged out.
+      facts = cached;
+    }
+    if (facts != null) {
+      if (!_factsMatchLocalFile(facts, file, base)) {
+        return _verifyLocalCopyCandidate(file, path, key, dir, base, facts);
+      }
+      final ownership = _ownershipInMemory(key, facts);
+      switch (ownership) {
+        case _LocalFactsOwnership.owned:
+          return LocalCopyStatus.exact;
+        case _LocalFactsOwnership.notOwned:
+          return LocalCopyStatus.missing;
+        case _LocalFactsOwnership.needsDisk:
+          if (stampOnly && _keepsUnknownVerdict(key)) {
+            return LocalCopyStatus.unknown;
+          }
+          return _verifyLocalCopyOwnership(file, path, key, facts);
+      }
+    }
+    if (stampOnly && _keepsUnknownVerdict(key)) return LocalCopyStatus.unknown;
+    return _verifyLocalCopyCandidate(file, path, key, dir, base, null);
+  }
+
+  /// Step 6 for a candidate that needs a bounded disk verification.
+  ///
+  /// [facts] is non-null only when reusable cached facts already failed
+  /// exactness; past the budget such a candidate stays [missing] from those
+  /// cached facts, while one without facts is [unknown].
+  LocalCopyStatus _verifyLocalCopyCandidate(
+    OfflineFileEntry file,
+    String path,
+    String key,
+    String dir,
+    String base,
+    _LocalFileFacts? facts,
+  ) {
+    if (_localFactsRecheckedCandidates.contains(key) ||
+        _localFactsReadVerifyUsed >= RecorderController._localFactsVerifyBudget) {
+      if (facts != null && !_factsMatchLocalFile(facts, file, base)) {
+        return LocalCopyStatus.missing;
+      }
+      return LocalCopyStatus.unknown;
+    }
+    _localFactsReadVerifyUsed++;
+    _localFactsRecheckedCandidates.add(key);
+    return _verifyLocalFactsOnDisk(file, path, key, dir, base);
+  }
+
+  /// Ownership-only verification for matching facts whose record needs a
+  /// content fingerprint: no stat, only the ownership check.
+  LocalCopyStatus _verifyLocalCopyOwnership(
+    OfflineFileEntry file,
+    String path,
+    String key,
+    _LocalFileFacts facts,
+  ) {
+    if (_localFactsRecheckedCandidates.contains(key) ||
+        _localFactsReadVerifyUsed >= RecorderController._localFactsVerifyBudget) {
+      return LocalCopyStatus.unknown;
+    }
+    _localFactsReadVerifyUsed++;
+    _localFactsRecheckedCandidates.add(key);
+    try {
+      return _checkLocalOwnershipRemembering(path, key, facts)
+          ? LocalCopyStatus.exact
+          : LocalCopyStatus.missing;
+    } catch (_) {
+      return LocalCopyStatus.unknown;
+    }
+  }
+
+  /// One bounded synchronous disk verification (a counted stat plus, when the
+  /// file is a regular non-empty file, rebuilt facts; a symlink or vanished
+  /// file clears the facts and snapshot entry and is missing).
+  LocalCopyStatus _verifyLocalFactsOnDisk(
+    OfflineFileEntry file,
+    String path,
+    String key,
+    String dir,
+    String base,
+  ) {
+    try {
+      _localFileStatCount++;
+      final stat = File(path).statSync();
+      if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
+        _localFileFacts.remove(key);
+        _stageLocalDirEntry(dir, base, null);
+        return LocalCopyStatus.missing;
+      }
+      if (FileSystemEntity.typeSync(path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        _localFileFacts.remove(key);
+        _stageLocalDirEntry(dir, base, null);
+        return LocalCopyStatus.missing;
+      }
+      final mtimeUs = stat.modified.microsecondsSinceEpoch;
+      final facts = _buildLocalFileFacts(path, stat.size, mtimeUs);
+      _localFileFacts[key] = facts;
+      _stageLocalDirEntry(
+        dir,
+        base,
+        _LocalDirEntry(isFile: true, length: stat.size, mtimeUs: mtimeUs),
+      );
+      // Keep an in-flight scan from overwriting newer verified facts with an
+      // older listing.
+      _bumpLocalFactsPreciseSeq(key: key, dir: dir);
+      if (!_factsMatchLocalFile(facts, file, base)) {
+        return LocalCopyStatus.missing;
+      }
+      return _checkLocalOwnershipRemembering(path, key, facts)
+          ? LocalCopyStatus.exact
+          : LocalCopyStatus.missing;
+    } catch (_) {
+      return LocalCopyStatus.unknown;
+    }
+  }
+
+  /// [hasLocalExportCopy] over the bounded read path: an exact candidate ends
+  /// the row, an unknown candidate counts as not exact.
+  bool _readLocalCopyExact(OfflineFileEntry file) {
+    final fileId = file.fileId;
+    final catalogPath = localPathsByFileId[fileId];
+    if (catalogPath == null) return false;
+    if (_isCanonicalLocalCopyPath(catalogPath, fileId)) {
+      return _readLocalCopy(file, catalogPath) == LocalCopyStatus.exact;
+    }
+    for (final path in _localCopyCandidates(fileId)) {
+      if (_readLocalCopy(file, path) == LocalCopyStatus.exact) return true;
+    }
+    return false;
+  }
+
+  /// One row's aggregated local-copy status: exact wins over unknown, unknown
+  /// wins over missing, and a row without candidates is missing.
+  LocalCopyStatus _readLocalCopyStatus(OfflineFileEntry file) {
+    final fileId = file.fileId;
+    final catalogPath = localPathsByFileId[fileId];
+    if (catalogPath == null) return LocalCopyStatus.missing;
+    if (_isCanonicalLocalCopyPath(catalogPath, fileId)) {
+      return _readLocalCopy(file, catalogPath);
+    }
+    var unknown = false;
+    for (final path in _localCopyCandidates(fileId)) {
+      final status = _readLocalCopy(file, path);
+      if (status == LocalCopyStatus.exact) return LocalCopyStatus.exact;
+      if (status == LocalCopyStatus.unknown) unknown = true;
+    }
+    return unknown ? LocalCopyStatus.unknown : LocalCopyStatus.missing;
+  }
+
+  /// Whether [path] is the canonical `<fileId>.opus` file directly inside an
+  /// absolute directory. Such a path is its own canonical sibling, so the
+  /// candidate list is exactly `[path]`: no file-id split/parse and no sibling
+  /// join are needed on the device-tab hot path.
+  bool _isCanonicalLocalCopyPath(String path, int fileId) {
+    if (!path.endsWith('.opus')) return false;
+    final slash = path.lastIndexOf('/');
+    if (slash <= 0) return false;
+    final start = slash + 1;
+    final digitsEnd = path.length - 5;
+    if (digitsEnd <= start) return false;
+    // Longer than any 64-bit integer: the generic candidate list handles it.
+    if (digitsEnd - start > 18) return false;
+    if (digitsEnd - start > 1 && path.codeUnitAt(start) == 0x30) return false;
+    var value = 0;
+    for (var i = start; i < digitsEnd; i++) {
+      final unit = path.codeUnitAt(i);
+      if (unit < 0x30 || unit > 0x39) return false;
+      value = value * 10 + (unit - 0x30);
+    }
+    return value == fileId;
   }
 
   int? _readWavDurationMsSync(String path, int length) {
+    _localWavHeaderSyncReadCount++;
     RandomAccessFile? input;
     try {
       input = File(path).openSync();
@@ -705,7 +1134,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     bool force = false,
   }) async {
     final id = fileId ?? ExportCatalog.fileIdFromPath(path) ?? -1;
-    final facts = _localFileFactsFor(path, fresh: true);
+    final facts = _localFileFactsFor(path);
     if (facts == null) return OpusSampleVerdict.ioError;
     if (!force) {
       final remembered = _opusSampleMemory.failureFor(
@@ -853,7 +1282,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     final name = p.basename(path);
     if (file.payloadBytes <= 0) return false;
     if (name.endsWith('.opus.bin')) return false;
-    final facts = _localFileFactsFor(path, fresh: true);
+    final facts = _localFileFactsFor(path);
     if (facts == null) return false;
     if (!_matchesExactLocalCopy(
       name: name,
@@ -884,6 +1313,9 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     localLibraryLoaded = false;
     localLibraryLoadFailed = false;
     if (notify) notifyListeners();
+    int? scanStartSeq;
+    String? reservedScanDir;
+    int? reservedScanId;
     try {
       // Ownership, pruning and legacy adoption are only meaningful once the
       // index and the persisted device have settled; a scan started earlier
@@ -891,6 +1323,13 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       await _exportProvenanceLoaded;
       await _persistedDeviceLoaded;
       final dir = await _localExportDirectory();
+      final normalizedDir = p.normalize(p.absolute(dir.path));
+      final startSeq = _localFactsPreciseSeq;
+      final epoch = _localFactsReconcileEpoch;
+      final scanId = ++_localFactsScanCounter;
+      _localFactsLatestScanId[normalizedDir] = scanId;
+      reservedScanDir = normalizedDir;
+      reservedScanId = scanId;
       if (!await dir.exists()) {
         // Nothing under the export directory can still exist; keeping the old
         // registry would make the delete dialog promise a local copy that is
@@ -900,21 +1339,82 @@ extension _RecorderControllerLocalLibrary on RecorderController {
           if (notify) notifyListeners();
           return true;
         }
+        if ((_localFactsDirPreciseSeq[normalizedDir] ?? 0) > startSeq) {
+          // A precise create/adopt raced the existence check: keep the
+          // current catalogue and let the next read request a reconcile.
+          _localFactsLastReconcileAttemptAt = _now();
+          localLibraryLoaded = true;
+          if (notify) notifyListeners();
+          return true;
+        }
         _exportProvenance.pruneMissing(const {});
-        _replaceExportedPaths(const []);
-        _installMissingLocalDirectorySnapshot(dir.path);
+        _replaceExportedPaths(const [], factsFromScan: true);
+        final published = _publishLocalFactsScan(
+          _LocalDirScanResult(
+            outcome: _LocalScanOutcome.missing,
+            dir: normalizedDir,
+          ),
+          startSeq,
+          scanId,
+          epoch,
+          dirPreciseOverride: false,
+        );
+        final now = _now();
+        _localFactsLastReconcileAttemptAt = now;
+        if (published.published) _localFactsLastReconcileAt = now;
         _wavCleanupLabels.clear();
         localLibraryLoaded = true;
         if (notify) notifyListeners();
         return true;
       }
-      final paths = <String>[];
-      await for (final entity in dir.list(followLinks: false)) {
-        if (entity is! File) continue;
-        final name = p.basename(entity.path);
-        if (ExportCatalog.isSupportedExportPath(name)) {
-          paths.add(entity.path);
+      scanStartSeq = startSeq;
+      _localFactsActiveScanStarts.add(startSeq);
+      final scan = await _scanLocalExportDirectory(
+        normalizedDir,
+        abort: () => _disposed,
+      );
+      if (scan.outcome == _LocalScanOutcome.missing) {
+        if (_wavCleanupRunning) {
+          localLibraryLoaded = true;
+          if (notify) notifyListeners();
+          return true;
         }
+        if ((_localFactsDirPreciseSeq[normalizedDir] ?? 0) > startSeq) {
+          _localFactsLastReconcileAttemptAt = _now();
+          localLibraryLoaded = true;
+          if (notify) notifyListeners();
+          return true;
+        }
+        _exportProvenance.pruneMissing(const {});
+        _replaceExportedPaths(const [], factsFromScan: true);
+        final published = _publishLocalFactsScan(
+          _LocalDirScanResult(
+            outcome: _LocalScanOutcome.missing,
+            dir: normalizedDir,
+          ),
+          startSeq,
+          scanId,
+          epoch,
+          dirPreciseOverride: false,
+        );
+        final now = _now();
+        _localFactsLastReconcileAttemptAt = now;
+        if (published.published) _localFactsLastReconcileAt = now;
+        _wavCleanupLabels.clear();
+        localLibraryLoaded = true;
+        if (notify) notifyListeners();
+        return true;
+      }
+      if (scan.outcome == _LocalScanOutcome.listError) {
+        throw FileSystemException(
+          'cannot list local export directory',
+          dir.path,
+        );
+      }
+      if (scan.outcome == _LocalScanOutcome.aborted) {
+        localLibraryLoaded = true;
+        if (notify && !_disposed) notifyListeners();
+        return true;
       }
       final scanHook = localExportScanHook;
       if (scanHook != null) await scanHook();
@@ -923,6 +1423,17 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         if (notify) notifyListeners();
         return true;
       }
+      final changed = scan.outcome != _LocalScanOutcome.listed;
+      _LocalScanFacts? scanFacts;
+      if (!changed) {
+        scanFacts = await _buildScanFacts(scan);
+        if (_wavCleanupRunning) {
+          localLibraryLoaded = true;
+          if (notify) notifyListeners();
+          return true;
+        }
+      }
+      final paths = scan.entryPaths;
       // A scan is the catalog's source of truth, not a union: a recording
       // deleted outside the app must stop showing as "已下载". Entries the scan
       // did not see are kept only while their file still exists (a live stream
@@ -930,29 +1441,83 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       // being read).
       final scanned = paths.toSet();
       final kept = <String>[];
-      for (final path in exportedPaths) {
-        if (scanned.contains(path)) continue;
-        try {
-          if (await File(path).exists()) kept.add(path);
-        } catch (_) {}
+      final unseen = <String>[
+        for (final path in exportedPaths)
+          if (!scanned.contains(path)) path,
+      ];
+      for (
+        var start = 0;
+        start < unseen.length;
+        start += RecorderController._localFactsScanYieldEntries
+      ) {
+        final end = start + RecorderController._localFactsScanYieldEntries <
+                unseen.length
+            ? start + RecorderController._localFactsScanYieldEntries
+            : unseen.length;
+        final chunk = unseen.sublist(start, end);
+        final exists = await Future.wait(
+          chunk.map(_exportPathStillExists),
+        );
+        for (var i = 0; i < chunk.length; i++) {
+          if (exists[i]) kept.add(chunk[i]);
+        }
+        await Future<void>.delayed(Duration.zero);
       }
       if (_wavCleanupRunning) {
         localLibraryLoaded = true;
         if (notify) notifyListeners();
         return true;
       }
-      final catalogPaths = [...kept, ...paths];
+      final catalogPaths = <String>[];
+      for (final path in <String>[...kept, ...paths]) {
+        final key = _localFactsKey(path);
+        if ((_localFactsPreciseSeqByPath[key] ?? 0) > startSeq &&
+            !_localFileFacts.containsKey(key)) {
+          // A precise removal during the scan is never resurrected.
+          continue;
+        }
+        catalogPaths.add(path);
+      }
       // Keep provenance for every path that is still part of the catalogue
       // (scanned or kept), including paths registered while the listing ran.
       _exportProvenance.pruneMissing(catalogPaths.toSet());
-      await _adoptLegacyCatalogPaths(catalogPaths);
-      if (_wavCleanupRunning) {
-        localLibraryLoaded = true;
-        if (notify) notifyListeners();
-        return true;
+      if (!changed) {
+        await _adoptLegacyCatalogPaths(
+          catalogPaths,
+          scannedFacts: scanFacts!.factsByPath,
+        );
+        if (_wavCleanupRunning) {
+          localLibraryLoaded = true;
+          if (notify) notifyListeners();
+          return true;
+        }
+        // Files whose record differs from disk only in mtime are proven by
+        // content here, in yielding slices, so the list is decided when it
+        // first appears instead of spending one read's verification budget.
+        final scannedFactsByKey = scanFacts.factsByPath;
+        await _proveRecordedOwnership(
+          catalogPaths,
+          (key) => scannedFactsByKey[key],
+          _localFactsInventory(),
+          stopped: () => _disposed,
+        );
+        if (_wavCleanupRunning) {
+          localLibraryLoaded = true;
+          if (notify) notifyListeners();
+          return true;
+        }
       }
-      _replaceExportedPaths(catalogPaths);
-      _installLocalDirectorySnapshot(dir.path, catalogPaths);
+      final publishResult = _publishLocalFactsScan(
+        scan,
+        startSeq,
+        scanId,
+        epoch,
+        scanFacts: scanFacts,
+      );
+      _replaceExportedPaths(catalogPaths, factsFromScan: true);
+      final now = _now();
+      _localFactsLastReconcileAttemptAt = now;
+      if (publishResult.published) _localFactsLastReconcileAt = now;
       final wavIds = paths
           .where((path) => path.endsWith('.wav'))
           .map(ExportCatalog.fileIdFromPath)
@@ -989,6 +1554,31 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       localLibraryLoadFailed = true;
       if (notify) notifyListeners();
       return false;
+    } finally {
+      final registered = scanStartSeq;
+      if (registered != null) _unregisterLocalFactsScanStart(registered);
+      // A load that returns or throws without publishing its scan does not
+      // own the directory: release the reservation so an earlier in-flight
+      // scan may still publish instead of being skipped as superseded.
+      final reservedDir = reservedScanDir;
+      final reservedId = reservedScanId;
+      if (reservedDir != null &&
+          reservedId != null &&
+          _localFactsLatestScanId[reservedDir] == reservedId &&
+          (_localFactsPublishedScanId[reservedDir] ?? 0) != reservedId) {
+        _localFactsLatestScanId.remove(reservedDir);
+      }
+    }
+  }
+
+  /// Whether a catalogue path the latest scan did not see still exists on
+  /// disk; an I/O error counts as gone (the scan is the catalogue's source of
+  /// truth).
+  Future<bool> _exportPathStillExists(String path) async {
+    try {
+      return await File(path).exists();
+    } catch (_) {
+      return false;
     }
   }
 
@@ -1007,6 +1597,14 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       (opusPathsById[id] ??= <String>[]).add(path);
     }
     if (opusPathsById.isEmpty) return const {};
+    final markerDirectory = Directory(
+      p.join(exportsDirectory.path, WavCleanupMarkerStore.directoryName),
+    );
+    try {
+      if (!await markerDirectory.exists()) return const {};
+    } catch (_) {
+      // Fall through to the per-id reads, which fail closed on I/O errors.
+    }
     final store = WavCleanupMarkerStore(exportsDirectory);
     final verified = <int, String>{};
     for (final entry in opusPathsById.entries) {
@@ -1128,41 +1726,85 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     }
   }
 
-  /// Proves [dirPath] is a directory the delete batch can unlink from.
+  /// Lists [dirPath] once for an explicit-delete batch and proves the batch can
+  /// unlink from it.
   ///
   /// `Directory.list` needs read permission only: a directory with mode
   /// `0600`, `0400` or `0640` still yields its entry names, while nothing
   /// inside can be stat'ed, opened or unlinked, and `File.delete()` reports
   /// `PathNotFoundException` for a file that is still there. Draining the
-  /// listing therefore exercises search access and keeps the two exceptions
-  /// the caller distinguishes unchanged: a missing directory still throws
-  /// [PathNotFoundException] (stale row), mode `0300` (write+search, no
-  /// readdir) throws [PathAccessException] (access refusal).
+  /// listing therefore exercises search access: a missing directory still
+  /// throws [PathNotFoundException] (stale row), and mode `0300` (write+search,
+  /// no readdir) throws [PathAccessException] (listing refusal). The listing
+  /// also supplies the batch's directory index, so the caller never lists the
+  /// same directory again. Only first-level [File] entries are returned:
+  /// symlinks and subdirectories never enter the delete set.
   ///
   /// The stat then requires a real directory with at least one write bit
   /// (`0x92`) and one search/execute bit (`0x49`); `0600`/`0400`/`0640` (no
-  /// search) and `0500` (no write) fail here with a [FileSystemException]
-  /// before any unlink. Deliberately no probe entry is created, so a directory
-  /// whose ACL allows `add_subdirectory` but denies `delete_child` cannot
-  /// leave a `.delete-probe*` behind.
-  Future<void> _assertExportDirectoryDeletable(String dirPath) async {
-    // Missing -> PathNotFoundException; mode 0300 -> PathAccessException.
-    await Directory(dirPath).list(followLinks: false).drain<void>();
+  /// search) and `0500` (no write) fail here with a
+  /// [_ExportDirectoryNotWritableException] before any unlink. Deliberately no
+  /// probe entry is created, so a directory whose ACL allows
+  /// `add_subdirectory` but denies `delete_child` cannot leave a
+  /// `.delete-probe*` behind.
+  Future<List<String>> _listExportDirectoryForDelete(String dirPath) async {
+    _exportDirectoryListCount++;
+    final entryPaths = <String>[];
+    await for (final entity in Directory(dirPath).list(followLinks: false)) {
+      if (entity is File) entryPaths.add(entity.path);
+    }
     final stat = await FileStat.stat(dirPath);
     final mode = stat.mode;
     final anyWrite = (mode & 0x92) != 0;
     final anyExec = (mode & 0x49) != 0;
     if (stat.type != FileSystemEntityType.directory || !anyWrite || !anyExec) {
-      throw FileSystemException(
+      throw _ExportDirectoryNotWritableException(
         'local export directory is not writable/searchable '
         '(mode=0o${mode.toRadixString(8)})',
         dirPath,
       );
     }
+    return entryPaths;
+  }
+
+  /// Groups one listed directory's entries by file id and stem for the
+  /// explicit-delete precheck.
+  ///
+  /// A directory selected many times is still listed once: this index holds
+  /// every supported first-level file per parsed id and every App-owned
+  /// first-level file per id and stem, lazily caching recorded identities.
+  _ExportDirDeleteIndex _buildExportDirDeleteIndex(
+    String dirPath,
+    List<String> entryPaths,
+  ) {
+    final byFileId = <int, List<String>>{};
+    final byIdStem = <int, Map<String, List<String>>>{};
+    for (final entityPath in entryPaths) {
+      final id = ExportCatalog.fileIdFromPath(entityPath);
+      if (id == null) continue;
+      if (ExportCatalog.isSupportedExportPath(entityPath)) {
+        byFileId.putIfAbsent(id, () => <String>[]).add(entityPath);
+      }
+      final name = p.basename(entityPath);
+      if (!LocalExportDerivatives.isOwnedName(name, id)) continue;
+      final stem = _exportStemForName(name, id);
+      if (stem == null) continue;
+      byIdStem
+          .putIfAbsent(id, () => <String, List<String>>{})
+          .putIfAbsent(stem, () => <String>[])
+          .add(entityPath);
+    }
+    return _ExportDirDeleteIndex(
+      dirPath: dirPath,
+      byFileId: byFileId,
+      byIdStem: byIdStem,
+      stemIdentity: (stem) => _exportStemIdentity(dirPath, stem),
+    );
   }
 
   /// All first-level App-written names belonging to [path]/[id] that are the
-  /// same recording as the selected path.
+  /// same recording as the selected path, resolved from [index] with memory
+  /// lookups only.
   ///
   /// The scan is deliberately non-recursive: `.quarantine/` and
   /// `.wav-cleanup/` are subdirectories, so their contents can never be
@@ -1181,45 +1823,45 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   /// identity), so a surviving sibling can become the id's row again after
   /// its preferred entry was deleted.
   ///
-  /// A directory that cannot be listed throws instead of returning a partial
-  /// set: `deleteLocalExports` must refuse the whole batch before it revokes a
-  /// claim or deletes anything. It never widens the delete set beyond
-  /// [LocalExportDerivatives].
-  Future<({Set<String> candidates, Set<String> sameIdSupported})>
-  _logicalPathsForExplicitDelete(String path, int? id) async {
-    final dirPath = p.dirname(path);
+  /// `isSupportedExportPath` accepts any run of digits, but an oversized run
+  /// makes `fileIdFromPath` return null. There is no id whose derivatives
+  /// could be matched, so only [path] is returned. The caller lists and checks
+  /// every selected directory before resolving, so an unreadable or missing
+  /// directory still refuses the whole batch before anything is revoked or
+  /// deleted. It never widens the delete set beyond [LocalExportDerivatives].
+  ({Set<String> candidates, Set<String> sameIdSupported})
+  _resolveLogicalPathsForExplicitDelete(
+    String path,
+    int? id,
+    String dirPath,
+    _ExportDirDeleteIndex index,
+  ) {
     final candidates = <String>{path};
     if (id == null) {
-      // `isSupportedExportPath` accepts any run of digits, but an oversized
-      // run makes `fileIdFromPath` return null. There is no id whose
-      // derivatives could be matched, so the listing is a readability probe
-      // only: an unreadable/missing directory still refuses the whole batch,
-      // while a readable one deletes just the selected path.
-      await Directory(dirPath).list(followLinks: false).drain<void>();
       return (candidates: candidates, sameIdSupported: const <String>{});
     }
     final selectedStem = _exportStemForName(p.basename(path), id);
     final selectedIdentity = _exportIdentityOfPath(path);
+    final stems = index.byIdStem[id];
+    if (stems != null) {
+      final selectedStemEntries = selectedStem == null
+          ? null
+          : stems[selectedStem];
+      if (selectedStemEntries != null) candidates.addAll(selectedStemEntries);
+      final sameIdentityStems =
+          index.stemsByIdentityFor(id)[selectedIdentity] ?? const <String>{};
+      for (final stem in sameIdentityStems) {
+        final entries = stems[stem];
+        if (entries != null) candidates.addAll(entries);
+      }
+    }
     bool belongsToSelection(String candidate) {
       if (candidate == path) return true;
       final stem = _exportStemForName(p.basename(candidate), id);
       if (stem == null || stem == selectedStem) return true;
-      return selectedIdentity == _exportStemIdentity(dirPath, stem);
+      return selectedIdentity == index.stemIdentityOf(stem);
     }
 
-    final sameIdSupported = <String>{};
-    await for (final entity in Directory(dirPath).list(followLinks: false)) {
-      if (entity is! File) continue;
-      final entityPath = entity.path;
-      if (ExportCatalog.isSupportedExportPath(entityPath) &&
-          ExportCatalog.fileIdFromPath(entityPath) == id) {
-        sameIdSupported.add(entityPath);
-      }
-      if (!LocalExportDerivatives.isOwnedName(p.basename(entityPath), id)) {
-        continue;
-      }
-      if (belongsToSelection(entityPath)) candidates.add(entityPath);
-    }
     for (final name in LocalExportDerivatives.explicitDeleteNames(
       p.basename(path),
       id,
@@ -1227,7 +1869,10 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       final candidate = p.join(dirPath, name);
       if (belongsToSelection(candidate)) candidates.add(candidate);
     }
-    return (candidates: candidates, sameIdSupported: sameIdSupported);
+    return (
+      candidates: candidates,
+      sameIdSupported: index.sameIdSupportedFor(id),
+    );
   }
 
   /// Stem of an App-written artifact name (`<stem>.opus`, `<stem>.wav`, its
@@ -1282,12 +1927,19 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     for (final stem in stems) {
       final ogg = p.join(dirPath, '$stem.ogg');
       await _deleteQuietly(File(ogg));
-      if (!File(ogg).existsSync()) _exportProvenance.forget(ogg);
+      if (!File(ogg).existsSync()) {
+        _exportProvenance.forget(ogg);
+        _localFactsPreciseRemove(ogg);
+      }
       final oggTmp = p.join(dirPath, '$stem.ogg.tmp');
       await _deleteQuietly(File(oggTmp));
-      if (!File(oggTmp).existsSync()) _exportProvenance.forget(oggTmp);
+      if (!File(oggTmp).existsSync()) {
+        _exportProvenance.forget(oggTmp);
+        _localFactsPreciseRemove(oggTmp);
+      }
     }
     try {
+      _exportDirectoryListCount++;
       await for (final entity in Directory(dirPath).list(followLinks: false)) {
         if (entity is! File) continue;
         final name = p.basename(entity.path);
@@ -1297,6 +1949,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
           await _deleteQuietly(entity);
           if (!File(entity.path).existsSync()) {
             _exportProvenance.forget(entity.path);
+            _localFactsPreciseRemove(entity.path);
           }
         }
       }
@@ -1388,12 +2041,44 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   /// [localPathsByFileId] must stay the exact `{fileId: path}` projection of
   /// [exportedPaths]: [recordingView] treats a map miss as "no local copy" and
   /// does not scan the list. Keep this clear-then-register pair intact.
-  void _replaceExportedPaths(Iterable<String> paths) {
+  ///
+  /// With [factsFromScan] the scan that just published the catalogue already
+  /// owns the directory stamp and facts for the added paths, so no per-path
+  /// event-path stat or directory refresh is issued here; a second stamp read
+  /// could capture a later stamp against earlier entries. Fact-file updates
+  /// are still applied to [localFileFacts] directly.
+  void _replaceExportedPaths(
+    Iterable<String> paths, {
+    bool factsFromScan = false,
+  }) {
+    final previous = exportedPaths.toSet();
+    final next = paths.toList();
+    final nextSet = next.toSet();
+    final added = nextSet.difference(previous);
+    final removed = previous
+        .difference(nextSet)
+        .where((path) => !_preservedExportPaths.contains(path))
+        .toList();
     exportedPaths = [];
     localPathsByFileId.clear();
     _registeredLivePath = null;
-    _registerExportedPaths(paths);
+    _registerExportedPaths(next, recordAdded: false);
     _debugAssertLocalPathIndex();
+    for (final path in removed) {
+      _localFactsPreciseRemove(path);
+    }
+    if (!factsFromScan) {
+      for (final path in added) {
+        _localFactsPreciseRecordFile(path);
+      }
+      final affectedDirs = <String>{
+        for (final path in added) _localFactsPathOf(path).dir,
+        for (final path in removed) _localFactsPathOf(path).dir,
+      };
+      if (affectedDirs.isNotEmpty) {
+        _localFactsPreciseRefreshDirs(affectedDirs);
+      }
+    }
   }
 
   /// Registers newly exported paths; called when a new export path is first
@@ -1404,7 +2089,15 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   /// When a fresh path arrives, [exportedPaths] and [localPathsByFileId] are
   /// fully rebuilt together so the map is always the `{fileId: path}`
   /// projection of the catalog. Do not update either side alone.
-  void _registerExportedPaths(Iterable<String> paths) {
+  ///
+  /// A genuinely fresh path records its disk facts precisely (unless
+  /// [recordAdded] is false, used by [_replaceExportedPaths] which hooks its
+  /// own added/removed set) and refreshes the directory stamp once, so the
+  /// next read reuses the snapshot instead of re-listing.
+  void _registerExportedPaths(
+    Iterable<String> paths, {
+    bool recordAdded = true,
+  }) {
     // Rebuilding the ordered catalog when the path is already listed is pure
     // overhead, so only the first sighting of a path pays for the sort/map
     // rebuild. The realtime caller already filters to first sightings; this
@@ -1436,11 +2129,22 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     // Dropped from the catalogue means deleted, renamed or quarantined; drop
     // its cached facts too. A path that is still listed keeps its entry and is
     // re-validated by length+mtime on every use.
+    final liveKeys = <String>{for (final path in live) _localFactsKey(path)};
+    final preservedKeys = <String>{
+      for (final path in _preservedExportPaths) _localFactsKey(path),
+    };
     _localFileFacts.removeWhere(
-      (path, _) =>
-          !live.contains(path) && !_preservedExportPaths.contains(path),
+      (key, _) => !liveKeys.contains(key) && !preservedKeys.contains(key),
     );
-    _invalidateAllLocalFacts();
+    if (recordAdded && fresh.isNotEmpty) {
+      for (final path in fresh) {
+        _localFactsPreciseRecordFile(path);
+      }
+      final dirs = <String>{
+        for (final path in fresh) _localFactsPathOf(path).dir,
+      };
+      if (dirs.isNotEmpty) _localFactsPreciseRefreshDirs(dirs);
+    }
     // Keep the cached local size fresh without blocking the caller.
     _scheduleLocalStorageRefresh();
   }
@@ -1632,6 +2336,11 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         sourceVersion: capturedVersion,
         sourceBytes: capturedBytes,
       );
+      // The WAV exists even when the caller registers it itself.
+      _localFactsPreciseRecordFile(producedPath);
+      _localFactsPreciseRefreshDirs(<String>{
+        p.dirname(_localFactsKey(producedPath)),
+      });
       // Re-rank the catalogue: a current WAV ties its `.opus` and wins the
       // tie, while a stale or absent WAV leaves the `.opus` preferred.
       _replaceExportedPaths(
@@ -1846,27 +2555,15 @@ extension _RecorderControllerLocalLibrary on RecorderController {
 
   /// [hasLocalExportCopy] for an entry the caller already has.
   ///
-  /// Kept separate so [unexportedFiles] can scan the inventory once instead of
-  /// looking every id up again.
+  /// Kept separate so the display getters can scan the inventory once instead
+  /// of looking every id up again. A fresh check reads the file directly; the
+  /// display path goes through the bounded read entry instead.
   bool _hasExactLocalCopyEntry(OfflineFileEntry file, {bool fresh = false}) {
+    if (!fresh) return _readLocalCopyExact(file);
     for (final path in _localCopyCandidates(file.fileId)) {
-      var facts = _localFileFactsFor(path, fresh: fresh);
+      final facts = _localFileFactsFor(path);
       if (facts == null) continue;
-      bool matches(_LocalFileFacts candidate) => _matchesExactLocalCopy(
-        name: p.basename(path),
-        length: candidate.length,
-        wavDurationMs: candidate.wavDurationMs,
-        file: file,
-      );
-      if (matches(facts) && _exportOwnedByCurrentDevice(path, facts)) {
-        return true;
-      }
-      if (fresh) continue;
-      final normalized = p.normalize(p.absolute(path));
-      if (!_localFactsRecheckedCandidates.add(normalized)) continue;
-      facts = _verifyLocalFileFactsNow(path);
-      if (facts != null &&
-          matches(facts) &&
+      if (_factsMatchLocalFile(facts, file, p.basename(path)) &&
           _exportOwnedByCurrentDevice(path, facts)) {
         return true;
       }
@@ -1881,6 +2578,11 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   /// the inventory no longer lists has no manifest to judge against, so it has
   /// no candidates (conservative).
   List<String> _localCopyCandidates(int fileId) {
+    final catalogPath = localPathsByFileId[fileId];
+    if (catalogPath == null) return const <String>[];
+    if (_isCanonicalLocalCopyPath(catalogPath, fileId)) {
+      return <String>[catalogPath];
+    }
     final paths = <String>[];
     void add(String? path) {
       if (path == null || path.isEmpty) return;
@@ -1889,11 +2591,8 @@ extension _RecorderControllerLocalLibrary on RecorderController {
       paths.add(path);
     }
 
-    final catalogPath = localPathsByFileId[fileId];
     add(catalogPath);
-    if (catalogPath != null) {
-      add(p.join(p.dirname(catalogPath), '$fileId.opus'));
-    }
+    add(p.join(p.dirname(catalogPath), '$fileId.opus'));
     return paths;
   }
 

@@ -85,6 +85,7 @@ part 'recorder_controller/device_delete_permit.dart';
 part 'recorder_controller/file_transport.dart';
 part 'recorder_controller/export_identity.dart';
 part 'recorder_controller/local_library.dart';
+part 'recorder_controller/local_facts_scan.dart';
 part 'recorder_controller/local_wav_cleanup.dart';
 part 'recorder_controller/playback_asr.dart';
 part 'recorder_controller/wifi_export.dart';
@@ -268,6 +269,11 @@ class RecorderController extends ChangeNotifier {
     /// test can register a path created during the scan. Production leaves
     /// this null.
     @visibleForTesting this.localExportScanHook,
+
+    /// Test seam: awaited by the local-facts reconciliation pass after its
+    /// directory scan and before facts are published. Production leaves this
+    /// null.
+    @visibleForTesting this.localFactsScanHook,
 
     /// Test seam: replaces the export provenance index. Production owns one
     /// persisted under `Support/AnkerRecorder/export_provenance.json`.
@@ -3158,6 +3164,10 @@ class RecorderController extends ChangeNotifier {
   @visibleForTesting
   final Future<void> Function()? localExportScanHook;
 
+  /// Test seam: see the constructor parameter. Production leaves this null.
+  @visibleForTesting
+  final Future<void> Function()? localFactsScanHook;
+
   /// Local clock used for the App-take start timestamp and for the local
   /// storage refresh throttle (via `_now`).
   ///
@@ -3752,34 +3762,94 @@ class RecorderController extends ChangeNotifier {
   /// in-memory only: a restart keeps the device file.
   final Map<int, _OfflineDeleteClaim> _offlineDeleteClaims = {};
 
-  /// Disk facts per local export path; the completeness verdict is always
-  /// recomputed from these (never cached). Pruned whenever the catalogue is
-  /// rebuilt so a deleted/renamed/quarantined path cannot keep an entry.
+  /// Disk facts per local export path key (normalized absolute path); the
+  /// completeness verdict is always recomputed from these (never cached).
+  /// Pruned whenever the catalogue is rebuilt so a deleted/renamed/quarantined
+  /// path cannot keep an entry.
   final Map<String, _LocalFileFacts> _localFileFacts = {};
 
-  /// Per-directory metadata snapshots shared by every local-facts read entry.
+  /// Remembered content fingerprints per path key (see
+  /// [_checkLocalOwnershipRemembering]): which record's bytes a file of a
+  /// given length and mtime was last proven to be, or not to be.
+  final Map<String, _LocalOwnershipProof> _localOwnershipProofs = {};
+
+  /// Per-directory metadata snapshots shared by every local-facts read entry,
+  /// keyed by normalized directory path.
   final Map<String, _LocalDirSnapshot> _localDirSnapshots = {};
   int _localFactsReadGeneration = 0;
   final Set<String> _localFactsRecheckedCandidates = {};
+  final Map<String, LocalCopyStatus> _localFactsReadVerdicts = {};
+  final Map<String, LocalCopyStatus> _localFactsReadStatusByKey = {};
+  final Map<String, Map<String, _LocalDirEntry?>> _localFactsReadStagedEntries =
+      {};
+  int _localFactsReadVerifyUsed = 0;
+  bool _localFactsReadUnknown = false;
 
-  /// How many candidate paths actually reached [_localFileFactsFor].
+  /// Memoised raw path to its `(key, dir, base, id)` lookup.
+  final Map<String, _LocalFactsPathLookup> _localFactsPathIndex = {};
+
+  /// Verification budget per synchronous read entry.
+  static const int _localFactsVerifyBudget = 256;
+
+  /// Time-to-live of a successful reconciliation (and of a failed attempt
+  /// while shown rows are unknown).
+  static const Duration _localFactsReconcileTtl = Duration(seconds: 5);
+
+  /// Entries processed between cooperative yields in the async scan and in
+  /// the action-entry fresh pass.
+  static const int _localFactsScanYieldEntries = 32;
+  static const int _localFactsActionYieldEntries = 8;
+
+  /// Shown keys processed between cooperative yields in the reconciliation
+  /// pass's publish/notify tail.
+  static const int _localFactsTailYieldEntries = 256;
+
+  bool _localFactsReconcileRunning = false;
+  bool _localFactsReconcileQueued = false;
+  bool _localFactsReconcileScheduled = false;
+  int _localFactsReconcileEpoch = 0;
+  int _localFactsReconcileRunId = 0;
+  Completer<void>? _localFactsReconcileDone;
+  Completer<void>? _localFactsReconcileQueuedDone;
+
+  /// Monotonic sequence bumped by every precise facts update and by every
+  /// verification that stores rebuilt facts. A scan publish keeps updates
+  /// whose sequence is newer than the scan start.
+  int _localFactsPreciseSeq = 0;
+  final Map<String, int> _localFactsPreciseSeqByPath = {};
+  final Map<String, int> _localFactsDirPreciseSeq = {};
+  final List<int> _localFactsActiveScanStarts = [];
+
+  /// Monotonic scan ids so an older listing can never overwrite a newer scan's
+  /// publish for the same directory.
+  int _localFactsScanCounter = 0;
+  final Map<String, int> _localFactsLatestScanId = {};
+  final Map<String, int> _localFactsPublishedScanId = {};
+
+  DateTime? _localFactsLastReconcileAt;
+  DateTime? _localFactsLastReconcileAttemptAt;
+  final Set<String> _localFactsReconcileErrorDirs = {};
+  int _localFactsReconcileCount = 0;
+  int _localFactsPreciseUpdateCount = 0;
+  int _localWavHeaderSyncReadCount = 0;
+
+  /// How many candidate paths actually reached a facts probe.
   ///
   /// Diagnostic for the device tab: one build must probe each candidate path
   /// once (and must not re-scan the inventory per row). Counted at the entry,
-  /// before the stat, so a length+mtime cache hit still counts as a probe of
-  /// that path.
+  /// before the verdict-map lookup, so a memoised replay still counts as a
+  /// probe of that path.
   @visibleForTesting
   int get localFileFactsProbeCountForTesting => _localFileFactsProbeCount;
   int _localFileFactsProbeCount = 0;
 
-  /// Number of per-file stat syscalls performed by the local-facts snapshot
-  /// path (cold snapshot builds and at most one verification stat per inexact
-  /// candidate per read entry).
+  /// Number of per-file stat syscalls performed by the local-facts read path
+  /// (cold snapshot builds, verifications and the sync re-list child stats).
   @visibleForTesting
   int get localFileStatCountForTesting => _localFileStatCount;
   int _localFileStatCount = 0;
 
-  /// Number of directory stat calls performed by the local-facts snapshot.
+  /// Number of directory stat calls performed by the local-facts read path.
   @visibleForTesting
   int get localDirStatCountForTesting => _localDirStatCount;
   int _localDirStatCount = 0;
@@ -3788,11 +3858,55 @@ class RecorderController extends ChangeNotifier {
   @visibleForTesting
   void invalidateLocalFileFactsForTesting() => _invalidateAllLocalFacts();
 
-  /// A cached WAV header duration older than this is re-read.
+  /// Test seam: abandons any in-flight local-facts reconciliation and runs one
+  /// fresh full pass (await only outside FakeAsync in widget tests).
+  @visibleForTesting
+  Future<void> reconcileLocalFileFactsForTesting() =>
+      _reconcileLocalFileFactsSeam();
+
+  /// Number of completed local-facts reconciliation passes.
+  @visibleForTesting
+  int get localFactsReconcileCountForTesting => _localFactsReconcileCount;
+
+  /// Number of precise local-facts update hook invocations.
+  @visibleForTesting
+  int get localFactsPreciseUpdateCountForTesting =>
+      _localFactsPreciseUpdateCount;
+
+  /// Number of synchronous WAV-header reads.
+  @visibleForTesting
+  int get localWavHeaderSyncReadCountForTesting =>
+      _localWavHeaderSyncReadCount;
+
+  /// Number of ownership checks made by the bounded read path and by the
+  /// background passes. Each check may fingerprint the file once; a row whose
+  /// check is remembered costs none.
+  @visibleForTesting
+  int get localOwnershipCheckCountForTesting => _localOwnershipCheckCount;
+  int _localOwnershipCheckCount = 0;
+
+  /// Number of export-directory listings started by the controller.
+  ///
+  /// Counted at the directory-listing sites that belong to the local export
+  /// index and the explicit delete precheck; background WAV-cleanup scans are
+  /// deliberately not included.
+  @visibleForTesting
+  int get exportDirectoryListCountForTesting => _exportDirectoryListCount;
+  int _exportDirectoryListCount = 0;
+
+  /// True while a local-facts reconciliation pass is scheduled or running.
+  bool get localFileFactsPending =>
+      _localFactsReconcileScheduled ||
+      _localFactsReconcileRunning ||
+      _localFactsReconcileQueued;
+
+  /// Age at which a cached WAV header duration is re-read.
   ///
   /// length+mtime cannot detect a same-size, same-timestamp rewrite, so the
-  /// parsed header gets its own short lifetime. Delete confirmations bypass
-  /// the cache entirely ([hasLocalExportCopyFresh]).
+  /// parsed header gets its own short lifetime. A display read keeps
+  /// answering from the cached header; the background reconciliation is what
+  /// re-reads an aged header (never a synchronous open in a build). Delete
+  /// confirmations bypass the cache entirely ([hasLocalExportCopyFresh]).
   static const Duration _localWavHeaderTtl = Duration(seconds: 2);
 
   bool _deviceDeleteFlushRunning = false;
@@ -4718,6 +4832,7 @@ class RecorderController extends ChangeNotifier {
       }
 
       final markers = await _wavMarkerStore();
+      final preciseWavDirs = <String>{};
       for (final candidate in valid) {
         final checked = await _verifyWavCandidateForDelete(candidate);
         if (checked.candidate == null) {
@@ -4814,7 +4929,10 @@ class RecorderController extends ChangeNotifier {
         transcriptSegmentsByPath.remove(confirmed.wavPath);
         speakerAliasesByPath.remove(confirmed.wavPath);
         _localDurations.remove(confirmed.wavPath);
-        _localFileFacts.remove(confirmed.wavPath);
+        _localFactsPreciseRemove(confirmed.wavPath);
+        preciseWavDirs.add(
+          p.dirname(p.normalize(p.absolute(confirmed.wavPath))),
+        );
         final wavKey = _recordingKey(
           fileId: confirmed.fileId,
           path: confirmed.wavPath,
@@ -4837,6 +4955,9 @@ class RecorderController extends ChangeNotifier {
         }
       }
 
+      if (preciseWavDirs.isNotEmpty) {
+        _localFactsPreciseRefreshDirs(preciseWavDirs);
+      }
       // The marker already makes the first post-restart scan skip conversion;
       // this second (non-strict) write drops the now-deleted WAV path keys.
       try {
@@ -4907,6 +5028,7 @@ class RecorderController extends ChangeNotifier {
     var deleted = 0;
     var freedBytes = 0;
     final failed = <String>[];
+    final preciseDirs = <String>{};
     String? stopReason;
     for (final candidate in candidates) {
       // ── synchronous critical section: gate → statSync → deleteSync ──
@@ -4957,10 +5079,13 @@ class RecorderController extends ChangeNotifier {
       // Attempt temps never carry a provenance record, but a stale record of
       // a vanished partial name must not outlive the file either.
       _exportProvenance.forget(candidate.path);
+      _localFactsPreciseRemove(candidate.path);
+      preciseDirs.add(p.dirname(p.normalize(p.absolute(candidate.path))));
       deleted++;
       freedBytes += candidate.bytes;
     }
 
+    if (preciseDirs.isNotEmpty) _localFactsPreciseRefreshDirs(preciseDirs);
     if (deleted > 0) {
       _forceWavScanOnNextRefresh = true;
       await refreshLocalStorageUsage();
@@ -5948,14 +6073,69 @@ class RecorderController extends ChangeNotifier {
   /// unparsable WAV stub and a raw `.opus.bin` all count as missing), so the
   /// Wi-Fi export target list and the single-row download action agree with the
   /// "已下载" marker and the delete confirmation.
+  /// A row whose local state could not be decided within this read's
+  /// verification budget counts as missing.
   List<OfflineFileEntry> get unexportedFiles {
     _beginLocalFactsRead();
-    return files.where((f) => !_hasExactLocalCopyEntry(f)).toList();
+    try {
+      return files.where((f) => !_readLocalCopyExact(f)).toList();
+    } finally {
+      _finishLocalFactsRead();
+      _maybeRequestLocalFactsReconcile(legacy: true);
+    }
   }
 
   List<OfflineFileEntry> get selectedUnexportedFiles {
     _beginLocalFactsRead();
-    return selectedFiles.where((f) => !_hasExactLocalCopyEntry(f)).toList();
+    try {
+      return selectedFiles.where((f) => !_readLocalCopyExact(f)).toList();
+    } finally {
+      _finishLocalFactsRead();
+      _maybeRequestLocalFactsReconcile(legacy: true);
+    }
+  }
+
+  /// Local-copy status of every row in [files] for one synchronous read.
+  ///
+  /// The first candidate that is an exact copy decides the row; otherwise any
+  /// undecided candidate leaves the row unknown, and the rest are missing by
+  /// definition. One verification budget is shared by the whole view. An
+  /// expired success time-to-live requests one background reconciliation that
+  /// is never awaited here.
+  LocalCopyView localCopyView() {
+    _beginLocalFactsRead();
+    try {
+      final statuses = <int, LocalCopyStatus>{};
+      final missing = <OfflineFileEntry>[];
+      var unknown = 0;
+      for (final file in files) {
+        final fileId = file.fileId;
+        if (statuses.containsKey(fileId)) continue;
+        final status = _readLocalCopyStatus(file);
+        statuses[fileId] = status;
+        if (status == LocalCopyStatus.missing) missing.add(file);
+        if (status == LocalCopyStatus.unknown) unknown++;
+      }
+      return LocalCopyView._parts(
+        Map<int, LocalCopyStatus>.unmodifiable(statuses),
+        List<OfflineFileEntry>.unmodifiable(missing),
+        unknown,
+      );
+    } finally {
+      _finishLocalFactsRead();
+      _maybeRequestLocalFactsReconcile(legacy: false);
+    }
+  }
+
+  /// Local-copy status of one inventory [file] in its own read entry.
+  LocalCopyStatus localCopyStatusFor(OfflineFileEntry file) {
+    _beginLocalFactsRead();
+    try {
+      return _readLocalCopyStatus(file);
+    } finally {
+      _finishLocalFactsRead();
+      _maybeRequestLocalFactsReconcile(legacy: false);
+    }
   }
 
   Future<void> startScan() async {
@@ -7173,6 +7353,9 @@ class RecorderController extends ChangeNotifier {
         // The batch reserves the link before `phase` turns busy; a list
         // request must not interleave with its serial pulls.
         _bleBatchDownloadRunning ||
+        // Wi-Fi export preparation owns the inventory while it re-verifies
+        // targets; a new list run could rewrite `files` mid-selection.
+        _wifiPrepareToken != null ||
         phase == AppPhase.busy ||
         phase == AppPhase.connecting) {
       return;
@@ -7955,31 +8138,49 @@ class RecorderController extends ChangeNotifier {
     // listed but not searched (mode `0600`/`0400`/`0640`) still exposes entry
     // names, yet every unlink inside it reports the file missing and
     // `File.exists()` answers false; the old loop then skipped the delete and
-    // still counted a success. Require list+write+search access for every
-    // selected directory first. If any check fails, the batch cannot remove
-    // the selected files: nothing is listed for deletion, no claim is revoked
-    // and no transcript/catalog entry changes. Once the checks pass, resolve
-    // the complete same-id sibling set for every selected path; an unlistable
-    // directory is likewise a whole-batch refusal.
+    // still counted a success. Every selected parent directory is therefore
+    // drained and mode-checked once for the whole batch, and that listing is
+    // indexed by file id and stem so each selected path resolves its complete
+    // same-recording candidate set without listing the directory again. If
+    // any check fails, the batch cannot remove the selected files: nothing is
+    // unlinked, no claim is revoked and no transcript/catalog entry changes.
+    // An unlistable or missing directory is likewise a whole-batch refusal.
     final inaccessibleExportDirReason = M.localDirInaccessible;
     final logicalPathsByPath = <String, Set<String>>{};
     // On-disk supported same-id paths seen by the listing, per id: a sibling
     // that survives its deleted preferred row becomes the id's row again.
     final sameIdSupportedById = <int, Set<String>>{};
-    var probingDirectories = true;
     try {
+      // Group the selection by parent directory in first-seen order: one
+      // listing and one mode check per distinct directory for the whole
+      // batch, keeping the selected order inside each group.
+      final selectedByDir = <String, List<String>>{};
       for (final path in selected) {
-        await _assertExportDirectoryDeletable(p.dirname(path));
+        selectedByDir.putIfAbsent(p.dirname(path), () => <String>[]).add(path);
       }
-      probingDirectories = false;
-      for (final path in selected) {
-        final id = ExportCatalog.fileIdFromPath(path);
-        final resolved = await _logicalPathsForExplicitDelete(path, id);
-        logicalPathsByPath[path] = resolved.candidates;
-        if (id != null) {
-          sameIdSupportedById
-              .putIfAbsent(id, () => <String>{})
-              .addAll(resolved.sameIdSupported);
+      for (final group in selectedByDir.entries) {
+        final dirPath = group.key;
+        final dirSelected = group.value;
+        final entryPaths = await _listExportDirectoryForDelete(dirPath);
+        final deleteIndex = _buildExportDirDeleteIndex(dirPath, entryPaths);
+        final mergedSameIdIds = <int>{};
+        for (final path in dirSelected) {
+          final id = ExportCatalog.fileIdFromPath(path);
+          final resolved = _resolveLogicalPathsForExplicitDelete(
+            path,
+            id,
+            dirPath,
+            deleteIndex,
+          );
+          logicalPathsByPath[path] = resolved.candidates;
+          // Every selected path of the same id resolves the same listing set;
+          // merge it once per id so many selected paths in one directory stay
+          // linear in the listing size.
+          if (id != null && mergedSameIdIds.add(id)) {
+            sameIdSupportedById
+                .putIfAbsent(id, () => <String>{})
+                .addAll(resolved.sameIdSupported);
+          }
         }
       }
     } on PathNotFoundException catch (error) {
@@ -8001,8 +8202,13 @@ class RecorderController extends ChangeNotifier {
         ],
       );
     } on FileSystemException catch (error) {
+      // The refusal names the failing check: a mode-check refusal keeps the
+      // historical write/search wording, while a listing failure (mode
+      // 0300/0100, a non-directory path, any other list error) is reported as
+      // "cannot be listed".
+      final notWritable = error is _ExportDirectoryNotWritableException;
       stderr.writeln(
-        probingDirectories
+        notWritable
             ? '[MicMode] explicit delete refused: local export directory is '
                   'not writable/searchable (write/search permission): '
                   '${error.message}; no file or claim was changed'
@@ -8038,6 +8244,8 @@ class RecorderController extends ChangeNotifier {
       final selectedIdentities = <String, int>{
         for (final path in selected) path: _exportIdentityOfPath(path),
       };
+      final preciseDirs = <String>{};
+      final actuallyDeleted = <String>{};
 
       for (final path in selected) {
         final id = ExportCatalog.fileIdFromPath(path);
@@ -8067,8 +8275,10 @@ class RecorderController extends ChangeNotifier {
             // and a `PathAccessException` means the answer is unknown. Both
             // failures reach the per-path catch below and keep the file, its
             // catalogue row, transcript and device-delete intent.
+            var deletedNow = false;
             try {
               await File(candidate).delete();
+              deletedNow = true;
             } on PathNotFoundException {
               RandomAccessFile? handle;
               try {
@@ -8085,6 +8295,7 @@ class RecorderController extends ChangeNotifier {
                 );
               }
             }
+            if (deletedNow) actuallyDeleted.add(candidate);
             cleanedCandidates.add(candidate);
           }
           // Only a path whose every logical candidate was removed (or already
@@ -8097,7 +8308,15 @@ class RecorderController extends ChangeNotifier {
             transcriptSegmentsByPath.remove(candidate);
             speakerAliasesByPath.remove(candidate);
             _localDurations.remove(candidate);
-            _localFileFacts.remove(candidate);
+            final lookup = _localFactsPathOf(candidate);
+            final snapshot = _localDirSnapshots[lookup.dir];
+            final known =
+                _localFileFacts.containsKey(lookup.key) ||
+                (snapshot != null && snapshot.entries.containsKey(lookup.base));
+            if (actuallyDeleted.contains(candidate) || known) {
+              _localFactsPreciseRemove(candidate);
+              preciseDirs.add(lookup.dir);
+            }
             _wavArtifactEpochs.remove(candidate);
             _transcriptMetadata.remove('path:$candidate');
             _recordingTranslations.remove('path:$candidate');
@@ -8134,6 +8353,9 @@ class RecorderController extends ChangeNotifier {
           );
         }
       }
+      // One event-path stamp refresh per affected directory covers the whole
+      // batch, so the next read reuses the snapshot without re-listing.
+      if (preciseDirs.isNotEmpty) _localFactsPreciseRefreshDirs(preciseDirs);
       // Per-id deferred transcript decision: id-keyed state survives only when
       // a surviving same-id path of a different recording still needs it.
       // Any failed selected path of the id keeps the id-keyed state untouched
@@ -8439,9 +8661,6 @@ class RecorderController extends ChangeNotifier {
     }
     final cachedDuration = _localDurations.remove(path);
     if (cachedDuration != null) _localDurations[targetPath] = cachedDuration;
-    // The old name no longer exists; the renamed file is re-stat'ed on first
-    // use (its length/mtime are unchanged, but the cache key is the path).
-    _localFileFacts.remove(path);
     final renamedPaths = exportedPaths
         .map((item) => item == path ? targetPath : item)
         .toList();
@@ -9361,6 +9580,11 @@ class RecorderController extends ChangeNotifier {
   /// re-derive its target list from those afterwards or it sees nothing.
   List<OfflineFileEntry> _pendingExportTargets = [];
 
+  /// Read-only test probe for the target list chosen at Wi-Fi export entry.
+  @visibleForTesting
+  List<OfflineFileEntry> get pendingWifiExportTargetsForTesting =>
+      List.unmodifiable(_pendingExportTargets);
+
   bool _hasPendingWifiExport = false;
   bool _wifiHotspotAttention = false;
   WifiHotspotRecoveryNotice? _wifiHotspotRecoveryNotice;
@@ -9580,32 +9804,97 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
       return null;
     }
-    final targets =
-        (selectedFileIds.isNotEmpty ? selectedUnexportedFiles : unexportedFiles)
-            .where(
-              (file) => !_isRecordingAudioLocked(
-                file.fileId,
-                localPathFor(file.fileId),
-              ),
-            )
-            .toList();
-    if (targets.isEmpty) {
-      _setError(
-        selectedFileIds.isNotEmpty ? M.selectedExported : M.allExported,
-      );
-      notifyListeners();
-      return null;
-    }
-    _pendingExportTargets = List.of(targets);
-
-    errorMessage = null;
+    final initialSelection = selectedFileIds.toSet();
+    final allAtEntry = initialSelection.isEmpty;
+    final considered = allAtEntry
+        ? List<OfflineFileEntry>.of(files)
+        : <OfflineFileEntry>[
+            for (final file in files)
+              if (initialSelection.contains(file.fileId)) file,
+          ];
     final prepareToken = ++_wifiPrepareSeq;
     _wifiPrepareToken = prepareToken;
     bool current() =>
         !_disposed &&
         run == _wifiExportRun &&
         _wifiPrepareToken == prepareToken;
+    final verdicts = <int, bool>{};
     try {
+      // Fresh re-verification pass 1: a cached display-positive answer never
+      // removes a repair target. A selection of at most one yield window runs
+      // without suspending, so the prepare window turns busy synchronously.
+      final pass1 = _wifiFreshVerifyPass(
+        List<OfflineFileEntry>.of(considered),
+        verdicts,
+        current,
+      );
+      if (pass1 != null) {
+        await pass1;
+        if (!current()) return null;
+      }
+      if (!current()) return null;
+      var refusal = _wifiPrepareRefusalMessage();
+      if (refusal != null) {
+        _pendingExportTargets = [];
+        _setError(refusal);
+        phase = connected ? AppPhase.ready : AppPhase.idle;
+        statusMessage = null;
+        notifyListeners();
+        return null;
+      }
+      final finalSelection = selectedFileIds.toSet();
+      if (!allAtEntry && !setEquals(finalSelection, initialSelection)) {
+        final secondPass = <OfflineFileEntry>[
+          for (final file in List<OfflineFileEntry>.of(files))
+            if (finalSelection.contains(file.fileId) &&
+                !verdicts.containsKey(file.fileId))
+              file,
+        ];
+        final pass2 = _wifiFreshVerifyPass(secondPass, verdicts, current);
+        if (pass2 != null) {
+          await pass2;
+          if (!current()) return null;
+        }
+        if (!current()) return null;
+        refusal = _wifiPrepareRefusalMessage();
+        if (refusal != null) {
+          _pendingExportTargets = [];
+          _setError(refusal);
+          phase = connected ? AppPhase.ready : AppPhase.idle;
+          statusMessage = null;
+          notifyListeners();
+          return null;
+        }
+      }
+      final finalFiles = List<OfflineFileEntry>.of(files);
+      final universe = allAtEntry
+          ? <int>{for (final file in considered) file.fileId}
+          : finalSelection;
+      if (!allAtEntry && finalSelection.isEmpty) {
+        _pendingExportTargets = [];
+        _setError(M.noFilesSelected);
+        notifyListeners();
+        return null;
+      }
+      final targets = <OfflineFileEntry>[
+        for (final file in finalFiles)
+          if (universe.contains(file.fileId) &&
+              verdicts[file.fileId] != true &&
+              !_isRecordingAudioLocked(
+                file.fileId,
+                localPathFor(file.fileId),
+              ))
+            file,
+      ];
+      if (targets.isEmpty) {
+        _pendingExportTargets = [];
+        _setError(allAtEntry ? M.allExported : M.selectedExported);
+        notifyListeners();
+        return null;
+      }
+      _pendingExportTargets = List.of(targets);
+
+      errorMessage = null;
       phase = AppPhase.busy;
       _setStatus(M.preparingDownload);
       notifyListeners();
@@ -9614,29 +9903,10 @@ class RecorderController extends ChangeNotifier {
         await _yieldAutoTransfer();
         if (!current()) return null;
       }
-      if (_liveProcessing ||
-          recording ||
-          recordingPaused ||
-          deviceTakeMayBeOpen ||
-          downloadingFileId != null ||
-          _bleBatchDownloadRunning ||
-          _downloadAndTranscribeRunning ||
-          _wavCleanupRunning ||
-          deletingDeviceFileIds.isNotEmpty ||
-          _deviceDeleteConfirmationActive ||
-          !_ble.isConnected) {
+      final postRefusal = _wifiPrepareRefusalMessage();
+      if (postRefusal != null) {
         _pendingExportTargets = [];
-        _setError(
-          (_liveProcessing || recording || recordingPaused)
-              ? M.saveBeforeExport
-              : deviceTakeMayBeOpen
-              ? M.blockedTakeUnknown
-              : _wavCleanupRunning
-              ? M.wavCleanupRunning
-              : !_ble.isConnected
-              ? M.connectBleFirst
-              : M.blockedTransferBusy,
-        );
+        _setError(postRefusal);
         phase = connected ? AppPhase.ready : AppPhase.idle;
         statusMessage = null;
         notifyListeners();
@@ -9727,6 +9997,148 @@ class RecorderController extends ChangeNotifier {
       }
     } finally {
       if (_wifiPrepareToken == prepareToken) _wifiPrepareToken = null;
+    }
+  }
+
+  /// The refusal message the Wi-Fi prepare window must report right now, or
+  /// null when it may continue (same conditions and precedence as the entry
+  /// gates, including a link that dropped during the fresh pass).
+  UserMessage? _wifiPrepareRefusalMessage() {
+    final refuse =
+        _liveProcessing ||
+        recording ||
+        recordingPaused ||
+        deviceTakeMayBeOpen ||
+        downloadingFileId != null ||
+        _bleBatchDownloadRunning ||
+        _downloadAndTranscribeRunning ||
+        _wavCleanupRunning ||
+        deletingDeviceFileIds.isNotEmpty ||
+        _deviceDeleteConfirmationActive ||
+        !connected ||
+        !_ble.isConnected;
+    if (!refuse) return null;
+    return (_liveProcessing || recording || recordingPaused)
+        ? M.saveBeforeExport
+        : deviceTakeMayBeOpen
+        ? M.blockedTakeUnknown
+        : _wavCleanupRunning
+        ? M.wavCleanupRunning
+        : (!connected || !_ble.isConnected)
+        ? M.connectBleFirst
+        : M.blockedTransferBusy;
+  }
+
+  /// Fresh re-verification pass of the Wi-Fi prepare window over [passFiles].
+  ///
+  /// Each entry's candidates are read fresh from disk in order (recording
+  /// every visited candidate's facts) and stop at the first exact copy; the
+  /// facts feed the index back through precise adopt/remove and one batched
+  /// directory refresh per turn (every 8 entries).
+  ///
+  /// Returns null when the pass completed synchronously (at most one yield
+  /// window of entries): a small selection never suspends before the caller
+  /// marks the prepare window busy. A larger pass processes the first window
+  /// synchronously and returns the future that yields and finishes the rest.
+  Future<void>? _wifiFreshVerifyPass(
+    List<OfflineFileEntry> passFiles,
+    Map<int, bool> verdicts,
+    bool Function() current,
+  ) {
+    final touchedDirs = <String>{};
+    void flushDirs() {
+      if (touchedDirs.isEmpty) return;
+      _localFactsPreciseRefreshDirs(touchedDirs);
+      touchedDirs.clear();
+    }
+
+    for (var i = 0; i < passFiles.length; i++) {
+      if (!current()) return null;
+      _wifiFreshVerifyEntry(passFiles[i], verdicts, touchedDirs);
+      if ((i + 1) % RecorderController._localFactsActionYieldEntries == 0 &&
+          i + 1 < passFiles.length) {
+        flushDirs();
+        return _continueWifiFreshVerifyPass(
+          passFiles,
+          i + 1,
+          verdicts,
+          current,
+          touchedDirs,
+        );
+      }
+    }
+    if (!current()) return null;
+    flushDirs();
+    return null;
+  }
+
+  Future<void> _continueWifiFreshVerifyPass(
+    List<OfflineFileEntry> passFiles,
+    int start,
+    Map<int, bool> verdicts,
+    bool Function() current,
+    Set<String> touchedDirs,
+  ) async {
+    void flushDirs() {
+      if (touchedDirs.isEmpty) return;
+      _localFactsPreciseRefreshDirs(touchedDirs);
+      touchedDirs.clear();
+    }
+
+    await Future<void>.delayed(Duration.zero);
+    if (!current()) return;
+    for (var i = start; i < passFiles.length; i++) {
+      if (!current()) return;
+      _wifiFreshVerifyEntry(passFiles[i], verdicts, touchedDirs);
+      if ((i + 1) % RecorderController._localFactsActionYieldEntries == 0 &&
+          i + 1 < passFiles.length) {
+        flushDirs();
+        await Future<void>.delayed(Duration.zero);
+        if (!current()) return;
+      }
+    }
+    if (!current()) return;
+    flushDirs();
+  }
+
+  /// Freshly re-verifies one inventory entry and feeds the visited candidate
+  /// facts back into the index.
+  void _wifiFreshVerifyEntry(
+    OfflineFileEntry file,
+    Map<int, bool> verdicts,
+    Set<String> touchedDirs,
+  ) {
+    final visited = <({String path, _LocalFileFacts? facts})>[];
+    var exact = false;
+    for (final path in _localCopyCandidates(file.fileId)) {
+      final facts = _localFileFactsFor(path);
+      visited.add((path: path, facts: facts));
+      if (facts == null) continue;
+      if (!_matchesExactLocalCopy(
+        name: p.basename(_localFactsKey(path)),
+        length: facts.length,
+        wavDurationMs: facts.wavDurationMs,
+        file: file,
+      )) {
+        continue;
+      }
+      if (_exportOwnedByCurrentDevice(path, facts)) {
+        exact = true;
+        break;
+      }
+    }
+    verdicts[file.fileId] = exact;
+    for (final item in visited) {
+      if (item.facts != null) {
+        _localFactsPreciseAdopt(
+          item.path,
+          item.facts!,
+          refreshDirStamp: false,
+        );
+      } else {
+        _localFactsPreciseRemove(item.path);
+      }
+      touchedDirs.add(_localFactsPathOf(item.path).dir);
     }
   }
 
@@ -9968,7 +10380,16 @@ class RecorderController extends ChangeNotifier {
   /// `.opus`. Disk facts are cached, the answer itself is always recomputed.
   bool hasLocalExportCopy(int fileId) {
     _beginLocalFactsRead();
-    return _hasExactLocalCopy(fileId, fresh: false);
+    try {
+      for (final file in files) {
+        if (file.fileId != fileId) continue;
+        return _readLocalCopyExact(file);
+      }
+      return false;
+    } finally {
+      _finishLocalFactsRead();
+      _maybeRequestLocalFactsReconcile(legacy: true);
+    }
   }
 
   /// [hasLocalExportCopy], bypassing the cached disk facts.
@@ -10310,6 +10731,23 @@ class RecorderController extends ChangeNotifier {
     _silentDeviceInfoAwaiting = false;
     _wifiResumePlan = null;
     _pendingExportTargets = [];
+    // Abandon any scheduled or in-flight local-facts reconciliation so its
+    // late resumptions drop without publishing, adopting or notifying.
+    _localFactsReconcileEpoch++;
+    _localFactsReconcileRunId++;
+    _localFactsReconcileScheduled = false;
+    _localFactsReconcileRunning = false;
+    _localFactsReconcileQueued = false;
+    final localFactsDone = _localFactsReconcileDone;
+    _localFactsReconcileDone = null;
+    if (localFactsDone != null && !localFactsDone.isCompleted) {
+      localFactsDone.complete();
+    }
+    final localFactsQueuedDone = _localFactsReconcileQueuedDone;
+    _localFactsReconcileQueuedDone = null;
+    if (localFactsQueuedDone != null && !localFactsQueuedDone.isCompleted) {
+      localFactsQueuedDone.complete();
+    }
     _wifiResumeTransferRunning = false;
     _wifiResumeTransferRun = null;
     _wifiContinuePendingRun = null;
