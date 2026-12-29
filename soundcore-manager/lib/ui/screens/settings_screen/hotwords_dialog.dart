@@ -541,13 +541,13 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
         Text(
           l.hotwordsBudgetLabel(budget.usedBytes, budget.maxBytes),
           key: const ValueKey('hotwords-budget-label'),
-          style: TextStyle(
-            fontSize: 12,
-            height: 1.3,
+          style: AppType.secondary.copyWith(
             color: warning
                 ? context.appColors.warning
                 : context.appColors.textSecondary,
-            fontWeight: warning ? FontWeight.w600 : FontWeight.w400,
+            fontWeight: warning
+                ? AppType.button.fontWeight
+                : AppType.secondary.fontWeight,
           ),
         ),
         if (budget.droppedCount > 0) ...[
@@ -555,22 +555,14 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
           Text(
             l.hotwordsOverLimitNotice(budget.droppedCount),
             key: const ValueKey('hotwords-over-limit-notice'),
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.3,
-              color: context.appColors.warning,
-            ),
+            style: AppType.secondary.copyWith(color: context.appColors.warning),
           ),
         ],
         const SizedBox(height: AppSpacing.xs),
         Text(
           l.hotwordsModelNote,
           key: const ValueKey('hotwords-model-note'),
-          style: TextStyle(
-            color: context.appColors.textMuted,
-            fontSize: 11,
-            height: 1.3,
-          ),
+          style: AppType.secondary.copyWith(color: context.appColors.textMuted),
         ),
       ],
     );
@@ -727,7 +719,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
                       l.hotwordsCorruptBanner,
                       style: AppType.secondary.copyWith(
                         color: context.appColors.warning,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: AppType.button.fontWeight,
                       ),
                     ),
                     const SizedBox(height: AppSpacing.xs),
@@ -797,10 +789,8 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
               Text(
                 _message!,
                 key: const ValueKey('hotwords-message'),
-                style: TextStyle(
+                style: AppType.secondary.copyWith(
                   color: context.appColors.textSecondary,
-                  fontSize: 12,
-                  height: 1.3,
                 ),
               ),
             ],
@@ -811,7 +801,7 @@ class _HotwordsDialogState extends State<HotwordsDialog> {
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 hintText: l.hotwordsSearchHint,
-                prefixIcon: const Icon(Icons.search, size: 18),
+                prefixIcon: const Icon(Icons.search_rounded, size: 18),
                 isDense: true,
               ),
             ),

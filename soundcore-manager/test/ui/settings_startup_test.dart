@@ -475,15 +475,16 @@ void main() {
     expect(find.text('语音'), findsOneWidget);
     expect(find.text('存储与诊断'), findsOneWidget);
 
-    // SectionLabel：macOS System Settings 分组标题（12 pt semibold textSecondary）。
+    // SectionLabel：macOS System Settings 分组标题（13 pt semibold textPrimary）。
     final generalSection = find.descendant(
       of: find.byKey(const ValueKey('settings-content-general')),
       matching: find.text('通用'),
     );
     final sectionStyle = tester.widget<Text>(generalSection).style!;
-    expect(sectionStyle.fontSize, 12);
+    expect(sectionStyle.fontSize, 13);
+    expect(sectionStyle.height, 18 / 13);
     expect(sectionStyle.fontWeight, FontWeight.w600);
-    expect(sectionStyle.color, AppColors.textSecondary);
+    expect(sectionStyle.color, AppColors.textPrimary);
 
     // ── 通用：外观主题、语言、启动与窗口、提醒 ──────────────────────
     for (final label in const ['启动与窗口', '提醒']) {
@@ -549,12 +550,13 @@ void main() {
     );
     final rowTitle = tester.widget<Text>(find.text('自动传输')).style!;
     expect(rowTitle.fontSize, 13);
-    expect(rowTitle.fontWeight, FontWeight.w600);
+    expect(rowTitle.fontWeight, FontWeight.w500);
     expect(rowTitle.height, closeTo(18 / 13, 0.001));
     expect(rowTitle.color, AppColors.textPrimary);
     final rowSubtitle = tester.widget<Text>(find.text('自动下载设备上的历史录音')).style!;
     expect(rowSubtitle.fontSize, 12);
-    expect(rowSubtitle.height, 1.3);
+    expect(rowSubtitle.height, 17 / 12);
+    expect(rowSubtitle.fontWeight, FontWeight.w400);
     expect(rowSubtitle.color, AppColors.textSecondary);
     // 只读诊断行：音频链路的固定契约值。
     expect(find.text('48 kHz / PCM16 / 单声道'), findsOneWidget);
@@ -1060,7 +1062,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('分组节奏：标签→首行 16、组间 16、启动组分隔线 32', (tester) async {
+  testWidgets('分组节奏：标签→首行 20、组间 20、启动组分隔线 32', (tester) async {
     await _pumpSettings(
       tester,
       size: const Size(720, 5200),
@@ -1108,8 +1110,8 @@ void main() {
             tester.getBottomLeft(find.byKey(ValueKey(groupKey))).dy;
         expect(
           gap,
-          closeTo(AppSpacing.lg, 0.01),
-          reason: '上一组底线到「$nextLabel」标签必须 16pt',
+          closeTo(20, 0.01),
+          reason: '上一组底线到「$nextLabel」标签必须 20pt',
         );
         expect(
           gap,
@@ -1121,9 +1123,9 @@ void main() {
 
     // 通用：通用、启动与窗口、提醒。
     checkLabelPairs('general', [
-      ('通用', '外观主题', 16),
-      ('启动与窗口', '登录时自动启动', 16),
-      ('提醒', '启用提醒', 16),
+      ('通用', '外观主题', 20),
+      ('启动与窗口', '登录时自动启动', 20),
+      ('提醒', '启用提醒', 20),
     ]);
     checkGroupPairs('general', [
       ('settings-general-group', '启动与窗口'),
@@ -1166,7 +1168,7 @@ void main() {
     // 音频与设备：录音声场、音频链路、传输。
     await _goCategory(tester, SettingsCategory.audioDevice);
     await _settleSettingsControls(tester);
-    checkLabelPairs('audioDevice', [('音频链路', '虚拟麦克风', 16), ('传输', '自动传输', 16)]);
+    checkLabelPairs('audioDevice', [('音频链路', '虚拟麦克风', 20), ('传输', '自动传输', 20)]);
     checkGroupPairs('audioDevice', [
       ('settings-audio-profile-group', '音频链路'),
       ('settings-audio-pipeline-group', '传输'),
@@ -1186,16 +1188,16 @@ void main() {
     );
     checkLabelPairs('speech', [
       // AdaptiveSegmented adds a 2 pt recessed track pad around SegmentedButton.
-      ('语音转文字', '语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。', 16 + AppSpacing.xxs),
+      ('语音转文字', '语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。', 20 + AppSpacing.xxs),
     ], asrFirst: true);
 
     // 存储与诊断：录音保留、本地存储、诊断。
     await _goCategory(tester, SettingsCategory.storageDiagnostics);
     await _settleSettingsControls(tester);
     checkLabelPairs('storageDiagnostics', [
-      ('录音保留', '用完删除设备录音', 16),
-      ('本地存储', '本地录音文件', 16),
-      ('诊断', '桥接日志', 16),
+      ('录音保留', '用完删除设备录音', 20),
+      ('本地存储', '本地录音文件', 20),
+      ('诊断', '桥接日志', 20),
     ]);
     checkGroupPairs('storageDiagnostics', [
       ('settings-device-retention-group', '本地存储'),
@@ -1441,7 +1443,7 @@ void main() {
     expect(find.descendant(of: row, matching: find.text('异常')), findsOneWidget);
     final failure = find.text('未找到虚拟声卡 soundcore Work，请检查驱动');
     expect(failure, findsOneWidget);
-    expect(tester.widget<Text>(failure).style?.color, AppColors.danger);
+    expect(tester.widget<Text>(failure).style?.color, AppThemeColors.light.dangerText);
     expect(
       tester.widget<Text>(failure).maxLines,
       isNull,
@@ -1565,8 +1567,8 @@ void main() {
         tester.getBottomLeft(find.text('启动与窗口')).dy;
     expect(
       startupLabelGap,
-      closeTo(AppSpacing.lg, 1),
-      reason: '2.0× 下 section 标题到首行仍为 16pt（文本行盒取整允许 1pt）',
+      closeTo(20, 1),
+      reason: '2.0× 下 section 标题到首行仍为 20pt（文本行盒取整允许 1pt）',
     );
     expect(startupLabelGap, lessThanOrEqualTo(24));
     final startupDividers = find.descendant(

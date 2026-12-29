@@ -32,6 +32,8 @@ class SectionGroup extends StatelessWidget {
     final colors = context.appColors;
     return Material(
       color: colors.surface,
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.panelBorder,
         side: BorderSide(color: borderColor ?? colors.border),

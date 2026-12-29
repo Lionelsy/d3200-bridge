@@ -1453,6 +1453,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get detailEnd => '结束';
 
   @override
+  String get detailInputLevel => '输入电平';
+
+  @override
+  String get detailInputFormat => '48 kHz · 单声道';
+
+  @override
+  String detailSecondsAgo(int seconds) {
+    return '$seconds 秒前';
+  }
+
+  @override
+  String get detailNow => '现在';
+
+  @override
   String get detailCancelling => '正在取消…';
 
   @override

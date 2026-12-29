@@ -59,9 +59,9 @@ void main() {
   const navKeys = [navHome, navDevice, navSettings];
   final navLabels = {navHome: '首页', navDevice: '设备', navSettings: '设置'};
   final navIcons = {
-    navHome: Icons.home_rounded,
-    navDevice: Icons.devices_rounded,
-    navSettings: Icons.settings_rounded,
+    navHome: Icons.home_outlined,
+    navDevice: Icons.devices_outlined,
+    navSettings: Icons.settings_outlined,
   };
 
   const modes = <(String, Size, AppNavigationMode)>[
@@ -99,7 +99,7 @@ void main() {
     await pumpShell(tester, const Size(390, 844));
 
     expect(find.byKey(const ValueKey('bottom-navigation-bar')), findsOneWidget);
-    // 8 pt container + 8 pt item padding + 20 icon + 4 + 14 label + 4 + 2
+    // 8 pt container + 8 pt item padding + 18 icon + 4 + 16 label + 4 + 2
     // indicator = 60. The bottomNavHeight token stays the minimum height.
     expect(
       tester
@@ -282,24 +282,24 @@ void main() {
       closeTo(tester.getTopRight(find.byKey(navHome)).dx, 0.5),
     );
 
-    // Icon 20 / label 11 sit on a 4 pt rhythm; the selected label is the 600
-    // cut and the unselected one is 500.
+    // Icon 18 / label 12 sit on a 4 pt rhythm; the selected label is the 500
+    // cut and the unselected one is 400.
     final homeIcon = find.descendant(
       of: find.byKey(navHome),
       matching: find.byType(Icon),
     );
-    expect(tester.widget<Icon>(homeIcon).size, 20);
+    expect(tester.widget<Icon>(homeIcon).size, 18);
     final homeLabelFinder = find.descendant(
       of: find.byKey(navHome),
       matching: find.text('首页'),
     );
     final homeLabel = tester.widget<Text>(homeLabelFinder);
     expect(homeLabel.style?.fontSize, AppType.meta.fontSize);
-    expect(homeLabel.style?.fontWeight, FontWeight.w600);
+    expect(homeLabel.style?.fontWeight, FontWeight.w500);
     final deviceLabel = tester.widget<Text>(
       find.descendant(of: find.byKey(navDevice), matching: find.text('设备')),
     );
-    expect(deviceLabel.style?.fontWeight, FontWeight.w500);
+    expect(deviceLabel.style?.fontWeight, FontWeight.w400);
     final homeIconRect = tester.getRect(homeIcon);
     final homeLabelRect = tester.getRect(homeLabelFinder);
     expect(
@@ -387,14 +387,14 @@ void main() {
       of: find.byKey(navHome),
       matching: find.byType(Icon),
     );
-    expect(tester.widget<Icon>(icon).size, 20);
+    expect(tester.widget<Icon>(icon).size, 18);
     final labelFinder = find.descendant(
       of: find.byKey(navHome),
       matching: find.text('首页'),
     );
     final label = tester.widget<Text>(labelFinder);
     expect(label.style?.fontSize, AppType.meta.fontSize);
-    // 20 pt icon + 4 + 14 pt label = 38, centred in the 56 pt target (9 pt).
+    // 18 pt icon + 4 + 16 pt label = 38, centred in the 56 pt target (9 pt).
     expect(
       tester.getTopLeft(icon).dy,
       closeTo(home.top + 9, 0.5),
@@ -455,6 +455,8 @@ void main() {
       find.descendant(of: find.byKey(navHome), matching: find.text('首页')),
     );
     expect(label.style?.fontSize, AppType.rowTitle.fontSize);
+    expect(label.style?.fontWeight, FontWeight.w500);
+    expect(label.style?.color, AppColors.accentHover);
 
     // Header brand sits below macOS traffic-light clearance; the bottom
     // grouped device footer pill is inset by 8 pt and opens the Device tab.

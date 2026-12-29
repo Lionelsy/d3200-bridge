@@ -25,6 +25,7 @@ void main() {
     double width = 358,
     double height = 220,
     double scale = 1,
+    bool dark = false,
   }) async {
     tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1;
@@ -34,7 +35,7 @@ void main() {
       ChangeNotifierProvider<RecorderController>.value(
         value: controller,
         child: MaterialApp(
-          theme: AppTheme.light,
+          theme: dark ? AppTheme.dark : AppTheme.light,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(scale)),
@@ -93,12 +94,17 @@ void main() {
     final sliderCenter = tester.getCenter(slider).dy;
     expect(tester.getCenter(find.text('00:00')).dy, closeTo(sliderCenter, 4));
     expect(tester.getCenter(find.text('00:05')).dy, closeTo(sliderCenter, 4));
-    // Both times use the 11 pt meta token.
+    // Both times are tabular 12 pt. The position carries the accent.
     for (final label in const ['00:00', '00:05']) {
+      final elapsed = label == '00:00';
       final style = tester.widget<Text>(find.text(label)).style!;
       expect(style.fontSize, AppType.meta.fontSize);
-      expect(style.fontWeight, AppType.meta.fontWeight);
-      expect(style.color, AppColors.textMuted);
+      expect(style.fontFeatures, contains(const FontFeature.tabularFigures()));
+      expect(style.fontWeight, elapsed ? FontWeight.w500 : FontWeight.w400);
+      expect(
+        style.color,
+        elapsed ? AppThemeColors.light.accent : AppThemeColors.light.textSecondary,
+      );
     }
 
     final widget = tester.widget<Slider>(slider);
@@ -111,6 +117,10 @@ void main() {
     );
     final theme = SliderTheme.of(tester.element(slider));
     expect(theme.trackHeight, 3);
+    expect(theme.activeTrackColor, AppThemeColors.light.wavePlayed);
+    expect(theme.inactiveTrackColor, AppThemeColors.light.waveIdle);
+    expect(theme.thumbColor, AppThemeColors.light.accentHover);
+    expect(theme.thumbSize!.resolve({}), const Size(3, 16));
     expect(theme.overlayShape, isA<RoundSliderOverlayShape>());
     expect((theme.overlayShape! as RoundSliderOverlayShape).overlayRadius, 10);
     // 20 pt seek row + 8 pt gap + 40 pt control row = 68 pt two-row stack.
@@ -141,6 +151,11 @@ void main() {
     await pumpPlayer(tester, c);
 
     expect(tester.getSize(find.byTooltip('播放录音（空格）')), const Size(40, 40));
+    final disc = find.byKey(const ValueKey('player-play-disc'));
+    expect(tester.getSize(disc), const Size.square(36));
+    final decoration = tester.widget<Ink>(disc).decoration! as BoxDecoration;
+    expect(decoration.shape, BoxShape.circle);
+    expect(decoration.color, AppThemeColors.light.accent);
     final playIcon = tester.widget<Icon>(find.byIcon(Icons.play_arrow_rounded));
     expect(playIcon.size, 24);
     for (final tooltip in const ['后退 5 秒（←）', '前进 5 秒（→）']) {
@@ -342,11 +357,14 @@ void main() {
 
     expect(tester.getSize(find.byTooltip('播放速度')).height, 32);
     expect(find.text('1×'), findsOneWidget);
-    // The rate label uses the 13 pt row-title token.
+    // The rate is a secondary control on the raised sand surface.
     final rateStyle = tester.widget<Text>(find.text('1×')).style!;
-    expect(rateStyle.fontSize, AppType.rowTitle.fontSize);
-    expect(rateStyle.fontWeight, AppType.rowTitle.fontWeight);
-    expect(rateStyle.color, AppColors.textPrimary);
+    expect(rateStyle.fontSize, AppType.button.fontSize);
+    expect(rateStyle.fontWeight, AppType.button.fontWeight);
+    expect(rateStyle.color, AppThemeColors.light.accentHover);
+    final chip = find.ancestor(of: find.text('1×'), matching: find.byType(Container)).first;
+    final decoration = tester.widget<Container>(chip).decoration! as BoxDecoration;
+    expect(decoration.color, AppThemeColors.light.surfaceRaised);
 
     await tester.tap(find.byTooltip('播放速度'));
     await tester.pumpAndSettle();
@@ -384,6 +402,43 @@ void main() {
     expect(find.textContaining('1783917051'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'dark transport keeps multi-hour times and a usable seek range at 2x',
+    (tester) async {
+      final c = _PlayerController();
+      addTearDown(c.dispose);
+      // 320 pt window with 20 pt detail insets on each side.
+      await pumpPlayer(tester, c, width: 280, scale: 2, dark: true);
+      c
+        ..playingPath = path
+        ..isPlaying = true
+        ..position = const Duration(minutes: 121)
+        ..duration = const Duration(minutes: 180)
+        ..notifyListeners();
+      await tester.pump();
+      const colors = AppThemeColors.dark;
+      expect(tester.takeException(), isNull);
+      final elapsed = tester.widget<Text>(find.text('121:00'));
+      final total = tester.widget<Text>(find.text('180:00'));
+      expect(elapsed.style!.color, colors.accent);
+      expect(total.style!.color, colors.textSecondary);
+      final slider = find.byType(Slider);
+      expect(tester.getSize(slider).width, greaterThanOrEqualTo(64));
+      final theme = SliderTheme.of(tester.element(slider));
+      expect(theme.thumbColor, colors.accentHover);
+      expect(theme.activeTrackColor, colors.wavePlayed);
+      expect(theme.inactiveTrackColor, colors.waveIdle);
+      final icon = tester.widget<Icon>(find.byIcon(Icons.pause_rounded));
+      expect(icon.color, colors.onAccent);
+      final rate = tester.widget<Text>(find.text('1×'));
+      expect(rate.style!.color, colors.accentHover);
+      await tester.tapAt(tester.getCenter(slider));
+      await tester.pump();
+      expect(c.seeks.last, const Duration(minutes: 90));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'slider exposes a named progress value and the formatted time range',

@@ -1,5 +1,31 @@
 part of '../files_screen.dart';
 
+/// Decorative audio glyph. The containing row owns the accessible label.
+class _AudioTileIcon extends StatelessWidget {
+  const _AudioTileIcon({required this.selected, this.loaded = false});
+
+  final bool selected;
+  final bool loaded;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Container(
+      width: AppLayout.audioIconSize,
+      height: AppLayout.audioIconSize,
+      decoration: BoxDecoration(
+        color: selected ? colors.segmentThumb : colors.surface,
+        borderRadius: AppRadius.controlBorder,
+      ),
+      child: Icon(
+        Icons.graphic_eq_rounded,
+        size: 18,
+        color: selected || loaded ? colors.accent : colors.textSecondary,
+      ),
+    );
+  }
+}
+
 class _LocalExportCard extends StatelessWidget {
   const _LocalExportCard({
     required this.path,
@@ -406,7 +432,7 @@ class _LocalExportCard extends StatelessWidget {
                         vertical: AppSpacing.sm,
                       ),
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           if (selecting)
                             // 24 pt footprint instead of the Material default 48 pt
@@ -430,19 +456,8 @@ class _LocalExportCard extends StatelessWidget {
                             )
                           else
                             Padding(
-                              padding: const EdgeInsets.only(
-                                top: AppSpacing.xxs,
-                                right: AppSpacing.md,
-                              ),
-                              child: Icon(
-                                loaded
-                                    ? Icons.graphic_eq_rounded
-                                    : Icons.audio_file_outlined,
-                                color: loaded
-                                    ? context.appColors.accent
-                                    : context.appColors.iconMuted,
-                                size: 20,
-                              ),
+                              padding: const EdgeInsets.only(right: AppSpacing.md),
+                              child: _AudioTileIcon(selected: decorated, loaded: loaded),
                             ),
                           Expanded(
                             child: ExcludeSemantics(
@@ -515,12 +530,12 @@ class _LocalExportCard extends StatelessWidget {
                                         // The date is a fixed-width trailing column at
                                         // normal sizes, so the status absorbs the
                                         // remaining width and only the date stays flush
-                                        // with the row end. At 2.0× its intrinsic width
+                                        // with the row end. At larger scales its width
                                         // can exceed the row: share the space instead of
                                         // overflowing.
                                         if (MediaQuery.textScalerOf(context)
                                                 .scale(1) >=
-                                            2.0)
+                                            1.3)
                                           Expanded(child: dateColumn)
                                         else
                                           dateColumn,
@@ -528,16 +543,15 @@ class _LocalExportCard extends StatelessWidget {
                                     ],
                                   ),
                                   if (text.isNotEmpty && !selecting) ...[
-                                    const SizedBox(height: AppSpacing.xs),
+                                    const SizedBox(height: AppSpacing.xxs),
                                     Text(
                                       text,
                                       key: ValueKey('recording-preview-$path'),
-                                      // 72 pt rows keep one preview line: title 18 +
-                                      // meta 14 + preview 17 + 16 pt padding = 65, so
-                                      // the row stays scannable without hiding it.
+                                      // 18 + 16 + 18, two 2 pt gaps and 16 pt padding.
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: AppType.body.copyWith(
+                                        height: AppType.rowTitle.height,
                                         color: context.appColors.textSecondary,
                                       ),
                                     ),
@@ -1054,21 +1068,7 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                             ),
                             const SizedBox(width: AppSpacing.sm),
                           ],
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              borderRadius: AppRadius.controlBorder,
-                              color: context.appColors.accentSoft,
-                            ),
-                            child: Icon(
-                              widget.hasLocal
-                                  ? Icons.audiotrack_rounded
-                                  : Icons.audiotrack_outlined,
-                              size: 20,
-                              color: context.appColors.accent,
-                            ),
-                          ),
+                          _AudioTileIcon(selected: decorated),
                           const SizedBox(width: AppSpacing.md),
                           Expanded(
                             // The row Semantics node carries title/status;

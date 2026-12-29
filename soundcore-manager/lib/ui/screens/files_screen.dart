@@ -24,6 +24,7 @@ import '../recording_navigation.dart';
 import '../recording_presentation.dart';
 import '../../theme/app_tokens.dart';
 import '../../wifi/wifi_export_service.dart';
+import '../widgets/adaptive_segmented.dart';
 import '../widgets/batch_rename_dialog.dart';
 import '../widgets/scan_sheet.dart';
 import '../widgets/transcribe_confirm_dialog.dart';
@@ -103,7 +104,7 @@ class FilesBody extends StatefulWidget {
 
 class _FilesBodyState extends State<FilesBody>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs;
+  late final _LibraryTabController _tabs;
 
   // Search/sort state lives above the TabBarView so switching tabs keeps it.
   final TextEditingController _localSearch = TextEditingController();
@@ -129,8 +130,14 @@ class _FilesBodyState extends State<FilesBody>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = _LibraryTabController(vsync: this);
     _tabs.addListener(_handleTabChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tabs.reduceMotion = MediaQuery.disableAnimationsOf(context);
   }
 
   void _handleTabChanged() {
@@ -199,10 +206,7 @@ class _FilesBodyState extends State<FilesBody>
           // TabBar, the in-list search/sort strip and two full local rows
           // first; the header gets whatever is left, never more than 45 %.
           final textScaler = MediaQuery.textScalerOf(context);
-          final largeText = textScaler.scale(13) > 18;
-          final tabBarReserve = largeText
-              ? textScaler.scale(18) + 12
-              : AppLayout.tabBarHeight;
+          final tabBarReserve = _LibraryTabs.heightFor(textScaler);
           final rowReserve =
               AppLayout.localRowHeight +
               (textScaler.scale(13) - 13).clamp(0.0, double.infinity);

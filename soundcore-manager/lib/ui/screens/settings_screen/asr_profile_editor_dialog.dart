@@ -615,130 +615,62 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
     });
   }
 
-  Widget _fieldPair(Widget first, Widget second, {required bool stacked}) {
-    if (stacked) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          first,
-          const SizedBox(height: AppSpacing.sm),
-          second,
-        ],
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-        final stack = constraints.maxWidth < (2 * 240 + AppSpacing.sm) * scale;
-        if (stack) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              first,
-              const SizedBox(height: AppSpacing.sm),
-              second,
-            ],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(child: first),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(child: second),
-          ],
-        );
-      },
-    );
-  }
-
   Widget _buildOptionDropdown({
     required String optionKey,
     required String label,
     required String value,
     required List<(String, String)> options,
   }) {
-    return InputDecorator(
-      decoration: InputDecoration(
-        isDense: true,
-        labelText: label,
-        border: const OutlineInputBorder(borderRadius: AppRadius.controlBorder),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
-        ),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          key: ValueKey('settings-asr-option-$optionKey'),
-          value: options.any((item) => item.$1 == value) ? value : null,
-          isExpanded: true,
-          isDense: true,
-          items: [
-            for (final option in options)
-              DropdownMenuItem<String>(
-                value: option.$1,
-                child: Text(option.$2, overflow: TextOverflow.ellipsis),
-              ),
-          ],
-          onChanged: _busy
-              ? null
-              : (next) {
-                  if (next == null) return;
-                  setState(() {
-                    _setOptionValue(optionKey, next);
-                    _bumpEditVersion();
-                  });
-                },
-        ),
-      ),
+    return _SettingsDropdown<String>(
+      controlKey: ValueKey('settings-asr-option-$optionKey'),
+      label: label,
+      value: options.any((item) => item.$1 == value) ? value : null,
+      items: [
+        for (final option in options)
+          _settingsOption(context, option.$1, option.$2),
+      ],
+      onChanged: _busy
+          ? null
+          : (next) {
+              if (next == null) return;
+              setState(() {
+                _setOptionValue(optionKey, next);
+                _bumpEditVersion();
+              });
+            },
     );
   }
 
   Widget _buildVendorSelector(AppLocalizations l) {
-    return InputDecorator(
-      decoration: InputDecoration(
-        isDense: true,
-        labelText: l.settingsAsrProviderLabel,
-        border: const OutlineInputBorder(borderRadius: AppRadius.controlBorder),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
-        ),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          key: const ValueKey('settings-asr-vendor'),
-          value: transcriptionProviderCatalog.any(
+    return _SettingsDropdown<String>(
+      controlKey: const ValueKey('settings-asr-vendor'),
+      label: l.settingsAsrProviderLabel,
+      value:
+          transcriptionProviderCatalog.any(
             (entry) => entry.id == _selectedPresetId,
           )
-              ? _selectedPresetId
-              : null,
-          isExpanded: true,
-          isDense: true,
-          items: [
-            for (final entry in transcriptionProviderCatalog)
-              DropdownMenuItem<String>(
-                value: entry.id,
-                child: Text(
-                  _catalogEntryLabel(entry, l),
-                  key: ValueKey('settings-asr-preset-${entry.id}'),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
-          onChanged: _busy
-              ? null
-              : (next) {
-                  if (next == null || next == _selectedPresetId) return;
-                  final entry = findAsrProviderPreset(next);
-                  if (entry == null) return;
-                  setState(() {
-                    _applyCatalogEntry(entry, l);
-                    _bumpEditVersion();
-                  });
-                },
-        ),
-      ),
+          ? _selectedPresetId
+          : null,
+      items: [
+        for (final entry in transcriptionProviderCatalog)
+          _settingsOption(
+            context,
+            entry.id,
+            _catalogEntryLabel(entry, l),
+            key: ValueKey('settings-asr-preset-${entry.id}'),
+          ),
+      ],
+      onChanged: _busy
+          ? null
+          : (next) {
+              if (next == null || next == _selectedPresetId) return;
+              final entry = findAsrProviderPreset(next);
+              if (entry == null) return;
+              setState(() {
+                _applyCatalogEntry(entry, l);
+                _bumpEditVersion();
+              });
+            },
     );
   }
 
@@ -778,7 +710,9 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                       setState(() => _apiKeyVisible = next);
                     },
               icon: Icon(
-                _apiKeyVisible ? Icons.visibility_off : Icons.visibility,
+                _apiKeyVisible
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
               ),
               iconSize: 18,
               padding: EdgeInsets.zero,
@@ -913,10 +847,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
         children: [
           Text(
             l.settingsAsrPrivacyShort(host),
-            style: TextStyle(
+            style: AppType.secondary.copyWith(
               color: context.appColors.textMuted,
-              fontSize: 11,
-              height: 1.3,
             ),
           ),
           if (url != null)
@@ -930,10 +862,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
               ),
               child: Text(
                 l.settingsAsrPrivacyPolicyLink,
-                style: TextStyle(
+                style: AppType.secondary.copyWith(
                   color: context.appColors.accent,
-                  fontSize: 11,
-                  height: 1.3,
                   decoration: TextDecoration.underline,
                 ),
               ),
@@ -948,7 +878,6 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
     final showProtocol =
         _provider == AsrProviderIds.openAi ||
         _provider == AsrProviderIds.inference;
-    final stackedFields = MediaQuery.textScalerOf(context).scale(1) >= 1.3;
     return ExpansionTile(
       key: const ValueKey('settings-asr-advanced-toggle'),
       tilePadding: EdgeInsets.zero,
@@ -957,11 +886,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
       maintainState: true,
       title: Text(
         l.settingsAsrAdvancedSettings,
-        style: TextStyle(
+        style: AppType.rowTitle.copyWith(
           color: context.appColors.textSecondary,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          height: 1.3,
         ),
       ),
       children: [
@@ -981,42 +907,40 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
               onChanged: (_) => setState(() => _bumpEditVersion()),
             ),
             const SizedBox(height: AppSpacing.sm),
-            _fieldPair(
-              _AsrField(
-                key: const ValueKey('settings-asr-chunk-seconds'),
-                controller: _chunkSeconds,
-                label: l.asrSettingsChunkLabel,
-                hint: l.asrSettingsDefaultHint(
-                  AsrSettings.defaultChunkSeconds,
-                ),
-                enabled: !_saving,
-                keyboardType: TextInputType.number,
-                errorText: _chunkError,
-                onChanged: (_) {
-                  setState(() {
-                    if (_chunkError != null) _chunkError = null;
-                    _bumpEditVersion();
-                  });
-                },
+            _AsrField(
+              key: const ValueKey('settings-asr-chunk-seconds'),
+              controller: _chunkSeconds,
+              label: l.asrSettingsChunkLabel,
+              hint: l.asrSettingsDefaultHint(
+                AsrSettings.defaultChunkSeconds,
               ),
-              _AsrField(
-                key: const ValueKey('settings-asr-timeout-ms'),
-                controller: _timeoutMs,
-                label: l.asrSettingsTimeoutLabel,
-                hint: l.asrSettingsDefaultHint(
-                  AsrSettings.defaultTimeoutMs,
-                ),
-                enabled: !_saving,
-                keyboardType: TextInputType.number,
-                errorText: _timeoutError,
-                onChanged: (_) {
-                  setState(() {
-                    if (_timeoutError != null) _timeoutError = null;
-                    _bumpEditVersion();
-                  });
-                },
+              enabled: !_saving,
+              keyboardType: TextInputType.number,
+              errorText: _chunkError,
+              onChanged: (_) {
+                setState(() {
+                  if (_chunkError != null) _chunkError = null;
+                  _bumpEditVersion();
+                });
+              },
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            _AsrField(
+              key: const ValueKey('settings-asr-timeout-ms'),
+              controller: _timeoutMs,
+              label: l.asrSettingsTimeoutLabel,
+              hint: l.asrSettingsDefaultHint(
+                AsrSettings.defaultTimeoutMs,
               ),
-              stacked: stackedFields,
+              enabled: !_saving,
+              keyboardType: TextInputType.number,
+              errorText: _timeoutError,
+              onChanged: (_) {
+                setState(() {
+                  if (_timeoutError != null) _timeoutError = null;
+                  _bumpEditVersion();
+                });
+              },
             ),
             if (showProtocol) ...[
               const SizedBox(height: AppSpacing.sm),
@@ -1041,10 +965,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                 Text(
                   l.asrSettingsProtocolHint,
                   key: const ValueKey('settings-asr-protocol-hint'),
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: context.appColors.textMuted,
-                    fontSize: 12,
-                    height: 1.3,
                   ),
                 ),
               ],
@@ -1192,10 +1114,8 @@ class _AsrProfileEditorDialogState extends State<_AsrProfileEditorDialog> {
                   IconButton(
                     key: const ValueKey('settings-asr-dialog-close'),
                     tooltip: l.commonClose,
-                    onPressed: _busy
-                        ? null
-                        : () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded, size: 18),
                   ),
                 ],
               ),

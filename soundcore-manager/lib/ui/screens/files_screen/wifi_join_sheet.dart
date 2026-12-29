@@ -432,10 +432,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 children: [
                   Text(
                     p.message,
-                    style: TextStyle(
+                    style: AppType.secondary.copyWith(
                       color: context.appColors.textSecondary,
-                      fontSize: 12,
-                      height: 1.4,
                     ),
                   ),
                 ],
@@ -449,10 +447,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 padding: const EdgeInsets.all(12),
                 child: Text(
                   l.wifiSheetOneClickNotice,
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: context.appColors.textSecondary,
-                    fontSize: 12,
-                    height: 1.45,
                   ),
                 ),
               ),
@@ -461,10 +457,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 _beginning
                     ? l.wifiSheetPreparingHotspot
                     : l.wifiSheetJoiningHotspot,
-                style: TextStyle(
+                style: AppType.rowTitle.copyWith(
                   color: context.appColors.textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
               if (!_manualExpanded) ...[
@@ -494,10 +488,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                   Expanded(
                     child: Text(
                       l.wifiSheetHotspotInfoCard(ssid),
-                      style: TextStyle(
+                      style: AppType.secondary.copyWith(
                         color: context.appColors.textSecondary,
-                        fontSize: 12,
-                        height: 1.45,
                       ),
                     ),
                   ),
@@ -576,9 +568,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             const SizedBox(height: 8),
             Text(
               l.wifiSheetAutoDetectNote,
-              style: TextStyle(
+              style: AppType.meta.copyWith(
                 color: context.appColors.textSecondary,
-                fontSize: 11,
               ),
             ),
             // Only shown before the first (automatic) attempt — once that's
@@ -598,10 +589,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                   Expanded(
                     child: Text(
                       l.wifiSheetAutoStartNotice,
-                      style: TextStyle(
-                        color: context.appColors.mint,
-                        fontSize: 12,
-                      ),
+                      style: AppType.secondary.copyWith(color: context.appColors.mint),
                     ),
                   ),
                 ],
@@ -613,10 +601,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               Text(
                 l.wifiSheetLeavingHotspot,
                 key: const ValueKey('wifi-join-leaving'),
-                style: TextStyle(
+                style: AppType.secondary.copyWith(
                   color: context.appColors.textSecondary,
-                  fontSize: 12,
-                  height: 1.4,
                 ),
               ),
             ],
@@ -645,9 +631,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                             ? 1
                             : 0),
                   ),
-                  style: TextStyle(
+                  style: AppType.meta.copyWith(
                     color: context.appColors.textMuted,
-                    fontSize: 11,
                   ),
                 ),
               ],
@@ -827,10 +812,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                               child: Text(
                                 _wifiResultTitle(l, s),
                                 key: const ValueKey('wifi-result-title'),
-                                style: AppType.pageTitle.copyWith(
-                                  fontSize: 17,
-                                  height: 22 / 17,
-                                ),
+                                style: AppType.resultTitle,
                               ),
                             ),
                           ],
@@ -839,10 +821,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                         Text(
                           _wifiResultConclusion(l, s),
                           key: const ValueKey('wifi-join-status'),
-                          style: AppType.body.copyWith(
-                            fontWeight: FontWeight.w500,
-                            color: colors.textPrimary,
-                          ),
+                          style: AppType.rowTitle.copyWith(color: colors.textPrimary),
                         ),
                         if (reasons.isNotEmpty || nextStep != null) ...[
                           const SizedBox(height: AppSpacing.sm),
@@ -883,9 +862,8 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                               Expanded(
                                 child: Text(
                                   networkLine,
-                                  style: TextStyle(
-                                    color: netColor,
-                                    fontSize: 12,
+                                  style: AppType.secondary.copyWith(
+                                    color: netColor == colors.danger ? colors.dangerText : netColor,
                                   ),
                                 ),
                               ),
@@ -926,7 +904,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     AppThemeColors colors,
     WifiExportResultSummary s,
   ) {
-    final detail = AppType.secondary.copyWith(height: 17 / 12);
+    const detail = AppType.secondary;
     return Column(
       key: const ValueKey('wifi-export-rejected'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -951,10 +929,7 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
             ),
             label: Text(
               l.wifiResultDetailsToggle(s.diagnostics.length),
-              style: AppType.body.copyWith(
-                fontWeight: FontWeight.w500,
-                color: colors.accent,
-              ),
+              style: AppType.rowTitle.copyWith(color: colors.accent),
             ),
           ),
         ),
@@ -1180,8 +1155,8 @@ Color _wifiResultStatusColor(
   AppThemeColors colors,
   WifiExportFileStatus status,
 ) => switch (status) {
-  WifiExportFileStatus.integrityFailed => colors.coral,
-  WifiExportFileStatus.missingOrUnusable => colors.coral,
+  WifiExportFileStatus.integrityFailed => colors.coralText,
+  WifiExportFileStatus.missingOrUnusable => colors.coralText,
   WifiExportFileStatus.wavConversionFailed => colors.amber,
   WifiExportFileStatus.ownershipUnconfirmed => colors.amber,
 };
@@ -1254,20 +1229,14 @@ class _ExportStep extends StatelessWidget {
                   )
                 : Text(
                     '$index',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: color,
-                    ),
+                    style: AppType.caption.copyWith(color: color),
                   ),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               title,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: active || done ? FontWeight.w600 : FontWeight.w500,
+              style: (active || done ? AppType.overline : AppType.rowTitle).copyWith(
                 color: done || active
                     ? context.appColors.textPrimary
                     : context.appColors.textMuted,
@@ -1333,20 +1302,17 @@ class _CredRow extends StatelessWidget {
           width: 72,
           child: Text(
             _label(kind, l),
-            style: TextStyle(
+            style: AppType.secondary.copyWith(
               color: context.appColors.textSecondary,
-              fontSize: 12,
             ),
           ),
         ),
         Expanded(
           child: Text(
             value,
-            style: TextStyle(
+            style: AppType.rowTitle.copyWith(
               color: context.appColors.textPrimary,
-              fontWeight: FontWeight.w600,
-              fontFeatures: [FontFeature.tabularFigures()],
-              fontSize: 13,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ),

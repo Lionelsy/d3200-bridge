@@ -42,21 +42,21 @@ class AppBottomNav extends StatelessWidget {
         children: [
           _BottomNavItem(
             key: const ValueKey('nav-home'),
-            icon: Icons.home_rounded,
+            icon: Icons.home_outlined,
             label: l.navHome,
             selected: index == 0,
             onTap: () => onSelect(0),
           ),
           _BottomNavItem(
             key: const ValueKey('nav-device'),
-            icon: Icons.devices_rounded,
+            icon: Icons.devices_outlined,
             label: l.navDevice,
             selected: index == 1,
             onTap: () => onSelect(1),
           ),
           _BottomNavItem(
             key: const ValueKey('nav-settings'),
-            icon: Icons.settings_rounded,
+            icon: Icons.settings_outlined,
             label: l.navSettings,
             selected: index == 2,
             onTap: () => onSelect(2),
@@ -115,7 +115,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(widget.icon, color: color, size: 20),
+                  Icon(widget.icon, color: color, size: 18),
                   const SizedBox(height: AppSpacing.xs),
                   // The outer Semantics owns the button label; keep the
                   // visible copy out of the computed node.
@@ -124,11 +124,8 @@ class _BottomNavItemState extends State<_BottomNavItem> {
                       widget.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppType.meta.copyWith(
-                        color: color,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
+                      style: (selected ? AppType.metaAction : AppType.meta).copyWith(
+                        color: selected ? context.appColors.accentHover : color,
                       ),
                     ),
                   ),

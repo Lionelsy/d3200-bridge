@@ -1538,6 +1538,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get detailEnd => 'End';
 
   @override
+  String get detailInputLevel => 'Input level';
+
+  @override
+  String get detailInputFormat => '48 kHz · Mono';
+
+  @override
+  String detailSecondsAgo(int seconds) {
+    return '${seconds}s ago';
+  }
+
+  @override
+  String get detailNow => 'Now';
+
+  @override
   String get detailCancelling => 'Cancelling…';
 
   @override

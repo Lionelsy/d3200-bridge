@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -14,7 +13,6 @@ import 'package:share_plus/share_plus.dart';
 import '../../l10n/app_l10n.dart';
 import '../../platform/asr_local_transcription.dart';
 import '../../platform/transcription_engine_service.dart';
-import '../../platform/main_window_visibility.dart';
 import '../../protocol/models.dart';
 import '../../state/device_delete_status.dart';
 import '../../state/export_catalog.dart';
@@ -24,8 +22,8 @@ import '../../state/transcript_text.dart';
 import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
 import '../widgets/adaptive_segmented.dart';
+import '../widgets/embedded_live_hero.dart';
 import '../widgets/inline_player.dart';
-import '../widgets/live_level_bars.dart';
 import '../widgets/scan_sheet.dart';
 import '../widgets/transcribe_confirm_dialog.dart';
 import '../widgets/window_drag_area.dart';
@@ -288,7 +286,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                 onPressed: () => Navigator.pop(dialogContext, true),
                 child: Text(
                   dialogL.libraryDelete,
-                  style: TextStyle(color: context.appColors.coral),
+                  style: TextStyle(color: context.appColors.dangerText),
                 ),
               ),
             ],
@@ -343,10 +341,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
                 child: Text(
                   context.l10n.detailSpeakerNames,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
                 ),
               ),
               for (final speaker in controller.transcriptSpeakersForPath(path))
@@ -642,14 +637,13 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     );
   }
 
-  /// Live hero (visual spec §6.5): 88 pt dark teal band with the take
-  /// identity, the local 1 Hz elapsed clock, one control set, and five 3×12
-  /// level bars driven by the real `RecorderController.liveInputLevel` narrow
-  /// signal at 10 Hz (100 ms windows of the device's pre-DSP input).
   Widget _embeddedLiveHero(RecordingViewData recording) {
     return WindowDragArea(
       key: const ValueKey('window-drag-detail-live-hero'),
-      child: _EmbeddedLiveHero(recording: recording),
+      child: EmbeddedLiveHero(
+        key: ValueKey(recording.reference.key),
+        recording: recording,
+      ),
     );
   }
 
@@ -795,7 +789,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                         recordingDetailHeaderLabel(takeState, l10n: l),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: context.appColors.textSecondary),
+                        style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
                       ),
                     ),
                   if (!_showTranslation && hasSegments) ...[
@@ -1083,7 +1077,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
               border: Border(top: BorderSide(color: context.appColors.border)),
             ),
             child: Material(
-              color: context.appColors.bgCard,
+              color: context.appColors.surface,
               child: SafeArea(
                 top: false,
                 child: _detailColumn(
@@ -1103,7 +1097,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
         : null;
 
     if (widget.embedded) {
-      // §6.5: the wide/medium live take owns the 88 pt hero and its single
+      // §6.5: the wide/medium live take owns the live hero and its single
       // control set; paused/unknown/finalizing keep the pane header + bottom
       // controls so their established copy/keys stay intact.
       final liveHero = takeState == RecordingTakeState.live;
@@ -1295,364 +1289,6 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
           : const Duration(seconds: 5),
     );
     return KeyEventResult.handled;
-  }
-}
-
-/// Restrained breathing record dot for the live hero.
-///
-/// The pulse only runs while a take is actually live and the platform has
-/// not asked for reduced motion; otherwise the dot renders static.
-class _BreathingDot extends StatefulWidget {
-  const _BreathingDot({
-    required this.active,
-    required this.color,
-    required this.diameter,
-  });
-
-  final bool active;
-  final Color color;
-  final double diameter;
-
-  @override
-  State<_BreathingDot> createState() => _BreathingDotState();
-}
-
-class _BreathingDotState extends State<_BreathingDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  );
-  late final Animation<double> _opacity = Tween<double>(
-    begin: 0.5,
-    end: 1.0,
-  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-  late final Animation<double> _scale = Tween<double>(
-    begin: 0.86,
-    end: 1.12,
-  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-
-  bool get _reduceMotion => MediaQuery.disableAnimationsOf(context);
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncAnimation();
-  }
-
-  @override
-  void didUpdateWidget(covariant _BreathingDot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncAnimation();
-  }
-
-  void _syncAnimation() {
-    if (widget.active && !_reduceMotion) {
-      if (!_controller.isAnimating) {
-        _controller.repeat(reverse: true);
-      }
-    } else {
-      _controller.stop();
-      _controller.value = 1;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dot = Container(
-      key: const ValueKey('recording-detail-live-dot'),
-      width: widget.diameter,
-      height: widget.diameter,
-      decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
-    );
-    if (!widget.active || _reduceMotion) return dot;
-    return FadeTransition(
-      opacity: _opacity,
-      child: ScaleTransition(scale: _scale, child: dot),
-    );
-  }
-}
-
-/// Live hero shown while an embedded detail pane owns a live take.
-///
-/// A leaf-only 1 Hz clock: the timer runs only while the controller reports a
-/// non-null `activeTakeElapsed` (App-started takes), and each tick rebuilds
-/// just this subtree without calling controller methods or `notifyListeners()`.
-/// Device-button takes (null elapsed) show no clock but keep the live label.
-class _EmbeddedLiveHero extends StatefulWidget {
-  const _EmbeddedLiveHero({required this.recording});
-
-  final RecordingViewData recording;
-
-  @override
-  State<_EmbeddedLiveHero> createState() => _EmbeddedLiveHeroState();
-}
-
-class _EmbeddedLiveHeroState extends State<_EmbeddedLiveHero>
-    with WidgetsBindingObserver {
-  /// Smallest width kept for the title while the elapsed clock is visible.
-  ///
-  /// At 2× a 15 pt CJK glyph is 30 pt wide, so 120 pt keeps a readable
-  /// four-glyph prefix instead of letting the clock claim the whole row.
-  static const double _minTitleWidth = 120;
-  static const double _liveDotDiameter = 6;
-
-  Timer? _clock;
-  late final MainWindowVisibility _windowVisibility;
-  bool? _nativeVisible;
-  bool _lifecycleVisible = true;
-
-  static bool _isVisible(AppLifecycleState? state) {
-    if (state == null) return true;
-    return state == AppLifecycleState.resumed ||
-        state == AppLifecycleState.inactive;
-  }
-
-  bool get _windowVisible => _lifecycleVisible && _nativeVisible != false;
-
-  @override
-  void initState() {
-    super.initState();
-    _lifecycleVisible = _isVisible(WidgetsBinding.instance.lifecycleState);
-    _windowVisibility = MainWindowVisibility.instance;
-    _windowVisibility.attach();
-    _nativeVisible = _windowVisibility.visibility.value;
-    _windowVisibility.visibility.addListener(_onNativeVisibilityChanged);
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_readInitialVisibility());
-  }
-
-  Future<void> _readInitialVisibility() async {
-    final value = await _windowVisibility.read();
-    if (!mounted || value == null) return;
-    _applyNativeVisibility(value);
-  }
-
-  void _onNativeVisibilityChanged() {
-    _applyNativeVisibility(_windowVisibility.visibility.value);
-  }
-
-  void _applyNativeVisibility(bool? value) {
-    if (!mounted) return;
-    final wasVisible = _windowVisible;
-    _nativeVisible = value;
-    if (wasVisible != _windowVisible) setState(() {});
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    final wasVisible = _windowVisible;
-    _lifecycleVisible = _isVisible(state);
-    if (wasVisible != _windowVisible && mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _windowVisibility.visibility.removeListener(_onNativeVisibilityChanged);
-    _windowVisibility.detach();
-    _clock?.cancel();
-    super.dispose();
-  }
-
-  void _syncClock(bool running) {
-    if (running) {
-      _clock ??= Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) setState(() {});
-      });
-    } else {
-      _clock?.cancel();
-      _clock = null;
-    }
-  }
-
-  Widget _action({
-    required Key key,
-    required String tooltip,
-    required IconData icon,
-    required VoidCallback? onPressed,
-    bool destructiveTint = false,
-  }) {
-    final colors = context.appColors;
-    final bg = destructiveTint ? colors.recordFill : colors.liveHeroActionBg;
-    final fg = destructiveTint ? colors.record : colors.liveHeroActionFg;
-    return IconButton(
-      key: key,
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints(
-        minWidth: AppLayout.controlMd,
-        minHeight: AppLayout.controlMd,
-      ),
-      style: IconButton.styleFrom(
-        minimumSize: const Size.square(AppLayout.controlMd),
-        maximumSize: const Size.square(AppLayout.controlMd),
-        padding: EdgeInsets.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        backgroundColor: bg,
-        foregroundColor: fg,
-        disabledForegroundColor: fg.withValues(alpha: AppOpacity.disabled),
-        shape: RoundedRectangleBorder(
-          borderRadius: AppRadius.controlBorder,
-          side: destructiveTint
-              ? BorderSide(color: colors.record.withValues(alpha: 0.25))
-              : BorderSide.none,
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final recording = widget.recording;
-    final c = context.watch<RecorderController>();
-    final elapsed = c.activeTakeElapsed;
-    // An offstage tab inside the shell's IndexedStack keeps this subtree
-    // mounted; Visibility.of rebuilds us when the tab hides or returns so the
-    // 1 Hz leaf clock only ticks while the hero is actually visible.
-    final visible = Visibility.of(context) && _windowVisible;
-    final l = context.l10n;
-    _syncClock(elapsed != null && visible);
-    final busy = c.phase == AppPhase.busy;
-    final showPause = c.recording;
-    final showStop = c.connected && (c.recording || c.recordingPaused);
-    final showActions = showPause || showStop;
-
-    final colors = context.appColors;
-    final breathing = c.recording && !c.recordingPaused && visible;
-    return Container(
-      key: const ValueKey('recording-detail-live-hero'),
-      constraints: const BoxConstraints(minHeight: AppLayout.liveHeroHeight),
-      decoration: BoxDecoration(
-        color: colors.liveHeroBg,
-        border: Border(
-          bottom: BorderSide(color: colors.liveHeroBorder, width: 1),
-        ),
-      ),
-      padding: const EdgeInsets.all(AppSpacing.md),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final fixedWidth =
-              _liveDotDiameter +
-              AppSpacing.sm +
-              (showPause ? AppLayout.controlMd : 0) +
-              (showStop
-                  ? AppSpacing.xs + AppLayout.controlMd
-                  : 0) +
-              (elapsed != null ? AppSpacing.sm : 0) +
-              (elapsed != null && showActions ? AppSpacing.sm : 0);
-          final maxTimerWidth = math.max(
-            0.0,
-            constraints.maxWidth - fixedWidth - _minTitleWidth,
-          );
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  _BreathingDot(
-                    active: breathing,
-                    color: colors.record,
-                    diameter: _liveDotDiameter,
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Tooltip(
-                          message: recording.title,
-                          child: Text(
-                            recording.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: colors.onLiveHero,
-                              fontSize: 15,
-                              height: 20 / 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          recordingTakeLabel(
-                            RecordingTakeState.live,
-                            l10n: l,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppType.meta.copyWith(
-                            color: colors.onLiveHeroMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (elapsed != null) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: maxTimerWidth),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          formatRecordedDuration(elapsed),
-                          key: const ValueKey('recording-detail-live-timer'),
-                          maxLines: 1,
-                          softWrap: false,
-                          style: AppType.timer.copyWith(
-                            color: colors.onLiveHero,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (showActions) const SizedBox(width: AppSpacing.sm),
-                  ],
-                  if (showPause)
-                    _action(
-                      key: const ValueKey('pause-recording'),
-                      tooltip: l.detailPause,
-                      icon: Icons.pause_rounded,
-                      onPressed: busy ? null : c.pauseRecord,
-                    ),
-                  if (showStop) ...[
-                    const SizedBox(width: AppSpacing.xs),
-                    _action(
-                      key: const ValueKey('stop-recording'),
-                      tooltip: l.detailEnd,
-                      icon: Icons.stop_rounded,
-                      onPressed: busy ? null : c.stopRecord,
-                      destructiveTint: true,
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              SizedBox(
-                height: 12,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: LiveLevelBars(
-                    level: c.liveInputLevel,
-                    activeColor: colors.waveOnLiveHero,
-                    idleColor: colors.waveIdleOnLiveHero,
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
   }
 }
 
@@ -1867,10 +1503,8 @@ class _EncryptedRawNotice extends StatelessWidget {
   }
 }
 
-/// Paragraphs are created lazily, with independent source/translation positions.
-/// One transcript segment row: timestamp pill, reading text, active and hover
-/// backgrounds. The hover highlight is local state only (no controller
-/// notification).
+/// Only the timestamp handles taps. Keep the selectable body independent
+/// of row-level hover feedback and the rest of the transport controls.
 class _TranscriptSegmentRow extends StatefulWidget {
   const _TranscriptSegmentRow({
     required this.segment,
@@ -1878,7 +1512,7 @@ class _TranscriptSegmentRow extends StatefulWidget {
     required this.active,
     required this.showTimestamps,
     required this.onSegmentTap,
-    this.hasHours = false,
+    required this.timestampWidth,
   });
 
   final TranscriptSegment segment;
@@ -1886,7 +1520,7 @@ class _TranscriptSegmentRow extends StatefulWidget {
   final bool active;
   final bool showTimestamps;
   final ValueChanged<TranscriptSegment>? onSegmentTap;
-  final bool hasHours;
+  final double timestampWidth;
 
   @override
   State<_TranscriptSegmentRow> createState() => _TranscriptSegmentRowState();
@@ -1895,69 +1529,61 @@ class _TranscriptSegmentRow extends StatefulWidget {
 class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
   bool _hovered = false;
 
+  Widget _timestamp(AppThemeColors colors) {
+    final highlighted = widget.active || _hovered;
+    final foreground = highlighted ? colors.accent : colors.textSecondary;
+    return SelectionContainer.disabled(
+      child: SizedBox(
+        width: widget.timestampWidth,
+        child: TextButton(
+          key: ValueKey('transcript-segment-timestamp-${widget.index}'),
+          onPressed: widget.onSegmentTap == null
+              ? null
+              : () => widget.onSegmentTap!(widget.segment),
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(0, 26),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            alignment: Alignment.centerLeft,
+            foregroundColor: foreground,
+            backgroundColor: Colors.transparent,
+            disabledBackgroundColor: Colors.transparent,
+            disabledForegroundColor: widget.active
+                ? colors.accent
+                : colors.textSecondary,
+            textStyle: highlighted ? AppType.metaAction : AppType.meta,
+          ),
+          child: Text(
+            formatSegmentTimestamp(widget.segment.startMs),
+            maxLines: 1,
+            softWrap: false,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
-    final timestamp = formatSegmentTimestamp(widget.segment.startMs);
-    final hasHours = widget.hasHours || widget.segment.startMs >= 3600000;
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (widget.showTimestamps) ...[
-          ConstrainedBox(
-            constraints: BoxConstraints(minWidth: hasHours ? 64 : 48),
-            child: TextButton(
-              key: ValueKey('transcript-segment-timestamp-${widget.index}'),
-              onPressed: widget.onSegmentTap == null
-                  ? null
-                  : () => widget.onSegmentTap!(widget.segment),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.xs,
-                  vertical: 3,
-                ),
-                minimumSize: const Size(0, 0),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                alignment: Alignment.topLeft,
-                foregroundColor: widget.active
-                    ? colors.accent
-                    : colors.textSecondary,
-                backgroundColor: widget.active
-                    ? colors.accentSoft
-                    : colors.surfaceAlt,
-                disabledForegroundColor: colors.textMuted,
-                disabledBackgroundColor: colors.surfaceAlt,
-                shape: const RoundedRectangleBorder(
-                  borderRadius: AppRadius.chipBorder,
-                ),
-                textStyle: const TextStyle(
-                  fontFamily: 'Menlo',
-                  fontFamilyFallback: ['monospace'],
-                  fontSize: 13,
-                  height: 1.4,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              child: Text(timestamp, maxLines: 1, softWrap: false),
-            ),
-          ),
+          _timestamp(colors),
           const SizedBox(width: AppSpacing.md),
         ],
         Expanded(
           child: Text(
             widget.segment.text,
-            style: TextStyle(
-              fontSize: 18,
-              height: 1.65,
-              color: colors.textPrimary,
-            ),
+            style: AppType.transcript.copyWith(color: colors.textBody),
           ),
         ),
       ],
     );
     final decoration = widget.active
         ? BoxDecoration(
-            color: colors.accentSoft,
+            color: colors.readingHighlight,
             borderRadius: AppRadius.rowBorder,
           )
         : _hovered
@@ -1972,7 +1598,10 @@ class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
       child: Container(
         key: ValueKey('transcript-segment-${widget.index}'),
         decoration: decoration,
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.xs,
+        ),
         child: row,
       ),
     );
@@ -2089,7 +1718,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
     TranscriptSegment segment,
     int index,
     bool active,
-    bool hasHours,
+    double timestampWidth,
   ) {
     return _TranscriptSegmentRow(
       segment: segment,
@@ -2097,17 +1726,15 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
       active: active,
       showTimestamps: widget.showTimestamps,
       onSegmentTap: widget.onSegmentTap,
-      hasHours: hasHours,
+      timestampWidth: timestampWidth,
     );
   }
 
   Widget _buildDraft(String draft) => Text(
     draft,
     key: const ValueKey('transcript-live-draft'),
-    style: TextStyle(
-      fontSize: 18,
-      height: 1.65,
-      color: context.appColors.textSecondary,
+    style: AppType.transcript.copyWith(
+      color: context.appColors.textBody,
       fontStyle: FontStyle.italic,
     ),
   );
@@ -2119,6 +1746,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
     bool hasSegments,
     String draft,
     bool useSegments,
+    double timestampWidth,
   ) {
     final header = widget.header;
     final headerCount = header == null ? 0 : 1;
@@ -2133,8 +1761,6 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
         }
       }
     }
-    final hasHours =
-        hasSegments && segments!.any((segment) => segment.startMs >= 3600000);
     final contentCount = hasSegments
         ? segments!.length + (draft.isEmpty ? 0 : 1)
         : useSegments
@@ -2159,7 +1785,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
               segments[contentIndex],
               contentIndex,
               activeSegmentIndex == contentIndex,
-              hasHours,
+              timestampWidth,
             );
           } else {
             child = _buildDraft(draft);
@@ -2169,11 +1795,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
         } else {
           child = Text(
             _paragraphs[contentIndex],
-            style: TextStyle(
-              fontSize: 18,
-              height: 1.65,
-              color: context.appColors.textPrimary,
-            ),
+            style: AppType.transcript.copyWith(color: context.appColors.textBody),
           );
         }
         return Align(
@@ -2184,7 +1806,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
               width: double.infinity,
               child: Padding(
                 padding: EdgeInsets.only(
-                  bottom: isHeader || isLast ? 0 : 16,
+                  bottom: isHeader || isLast ? 0 : AppSpacing.sm,
                 ),
                 child: child,
               ),
@@ -2195,12 +1817,35 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
     );
   }
 
+  // Measure a single column for every row, outside playback position updates.
+  // Reserve the heavier style so hovering cannot reflow the transcript.
+  double _timestampWidth(List<TranscriptSegment> segments) {
+    final latest = segments.fold<int>(
+      0, (value, segment) => math.max(value, segment.startMs),
+    );
+    final sample = formatSegmentTimestamp(latest);
+    final width = TextPainter.computeWidth(
+      text: TextSpan(
+        text: sample,
+        style: DefaultTextStyle.of(context).style.merge(AppType.metaAction),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: 1,
+    );
+    return math.max(latest >= 3600000 ? 64.0 : 48.0, width.ceilToDouble());
+  }
+
   @override
   Widget build(BuildContext context) {
     final segments = widget.segments;
     final hasSegments = segments != null && segments.isNotEmpty;
     final draft = widget.liveDraftText?.trim() ?? '';
     final useSegments = hasSegments || draft.isNotEmpty;
+    final timestampWidth = hasSegments && widget.showTimestamps
+        ? _timestampWidth(segments)
+        : 0.0;
     final positionListenable = hasSegments ? widget.playbackPosition : null;
     final list = positionListenable == null
         ? _buildList(
@@ -2210,6 +1855,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
             hasSegments,
             draft,
             useSegments,
+            timestampWidth,
           )
         : ValueListenableBuilder<Duration>(
             valueListenable: positionListenable,
@@ -2220,6 +1866,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
               hasSegments,
               draft,
               useSegments,
+              timestampWidth,
             ),
           );
     return Stack(
@@ -2350,7 +1997,7 @@ class _LiveControls extends StatelessWidget {
                     key: const ValueKey('stop-recording'),
                     style: OutlinedButton.styleFrom(
                       // Recording transport, not destructive delete.
-                      foregroundColor: context.appColors.record,
+                      foregroundColor: context.appColors.stopAction,
                     ),
                     onPressed: busy ? null : c.stopRecord,
                     icon: const Icon(Icons.stop_rounded, size: 18),
@@ -2401,11 +2048,7 @@ class _EmptyRecording extends StatelessWidget {
         l10n: l,
       ),
       textAlign: TextAlign.center,
-      style: TextStyle(
-        fontSize: 16,
-        height: 1.5,
-        color: context.appColors.textSecondary,
-      ),
+      style: AppType.body.copyWith(color: context.appColors.textSecondary),
     );
     if (!showTranscribeAction) {
       return Padding(

@@ -152,11 +152,8 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
       ),
       child: Text(
         label,
-        style: TextStyle(
+        style: AppType.rowTitle.copyWith(
           color: color ?? context.appColors.textSecondary,
-          fontSize: 11,
-          height: 1.3,
-          fontWeight: FontWeight.w600,
         ),
       ),
     );
@@ -239,7 +236,7 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
     final statusLabel = _localStatusLabel(model, state, l);
     final statusColor = switch (status) {
       TranscriptionModelStatus.ready => context.appColors.success,
-      TranscriptionModelStatus.failed => context.appColors.danger,
+      TranscriptionModelStatus.failed => context.appColors.dangerText,
       TranscriptionModelStatus.verifying => context.appColors.warning,
       _ => context.appColors.textSecondary,
     };
@@ -397,12 +394,7 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
           Text(
             statusLabel,
             key: ValueKey('settings-asr-local-status-${model.id}'),
-            style: TextStyle(
-              color: statusColor,
-              fontSize: 12,
-              height: 1.3,
-              fontWeight: FontWeight.w600,
-            ),
+            style: AppType.rowTitle.copyWith(color: statusColor),
           ),
           if (status == TranscriptionModelStatus.downloading) ...[
             const SizedBox(height: AppSpacing.xxs),
@@ -424,10 +416,8 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
             Text(
               _localModelErrorText(state.error, l),
               key: ValueKey('settings-asr-local-error-${model.id}'),
-              style: TextStyle(
-                color: context.appColors.danger,
-                fontSize: 12,
-                height: 1.3,
+              style: AppType.secondary.copyWith(
+                color: context.appColors.dangerText,
               ),
             ),
           ],
@@ -536,7 +526,7 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                     key: const ValueKey('settings-asr-local-models-close'),
                     tooltip: l.commonClose,
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close, size: 18),
+                    icon: const Icon(Icons.close_rounded, size: 18),
                   ),
                 ],
               ),
@@ -563,64 +553,35 @@ class _AsrLocalModelsDialogState extends State<_AsrLocalModelsDialog> {
                             key: const ValueKey(
                               'settings-asr-local-privacy-note',
                             ),
-                            style: TextStyle(
+                            style: AppType.secondary.copyWith(
                               color: context.appColors.textMuted,
-                              fontSize: 11,
-                              height: 1.3,
                             ),
                           ),
                         ),
                         const SizedBox(height: AppSpacing.sm),
-                        InputDecorator(
-                          decoration: InputDecoration(
-                            isDense: true,
-                            labelText: l.settingsAsrLocalDownloadSourceLabel,
-                            border: const OutlineInputBorder(
-                              borderRadius: AppRadius.controlBorder,
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.sm,
-                              vertical: AppSpacing.xs,
-                            ),
+                        _SettingsDropdown<TranscriptionModelDownloadSource>(
+                          controlKey: const ValueKey(
+                            'settings-asr-local-models-download-source',
                           ),
-                          child: DropdownButtonHideUnderline(
-                            child:
-                                DropdownButton<
-                                  TranscriptionModelDownloadSource
-                                >(
-                                  key: const ValueKey(
-                                    'settings-asr-local-models-download-source',
-                                  ),
-                                  value: _downloadSource,
-                                  isExpanded: true,
-                                  isDense: true,
-                                  items: [
-                                    for (final source
-                                        in TranscriptionModelDownloadSource
-                                            .values)
-                                      DropdownMenuItem<
-                                        TranscriptionModelDownloadSource
-                                      >(
-                                        value: source,
-                                        child: Text(
-                                          _localDownloadSourceLabel(source, l),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                  ],
-                                  onChanged: (widget.profileBusy() || _selecting)
-                                      ? null
-                                      : (next) {
-                                          if (next == null ||
-                                              next == _downloadSource) {
-                                            return;
-                                          }
-                                          unawaited(
-                                            _changeDownloadSource(next),
-                                          );
-                                        },
-                                ),
-                          ),
+                          label: l.settingsAsrLocalDownloadSourceLabel,
+                          value: _downloadSource,
+                          items: [
+                            for (final source
+                                in TranscriptionModelDownloadSource.values)
+                              _settingsOption(
+                                context,
+                                source,
+                                _localDownloadSourceLabel(source, l),
+                              ),
+                          ],
+                          onChanged: (widget.profileBusy() || _selecting)
+                              ? null
+                              : (next) {
+                                  if (next == null || next == _downloadSource) {
+                                    return;
+                                  }
+                                  unawaited(_changeDownloadSource(next));
+                                },
                         ),
                         if (_downloadSource ==
                             TranscriptionModelDownloadSource.customMirror) ...[

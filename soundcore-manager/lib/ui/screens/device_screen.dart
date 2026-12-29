@@ -194,22 +194,21 @@ class DeviceScreen extends StatelessWidget {
                           padding: const EdgeInsets.only(top: AppSpacing.sm),
                           child: Text(
                             l.deviceBatteryReading,
-                            style: TextStyle(
+                            style: AppType.secondary.copyWith(
                               color: context.appColors.textMuted,
-                              fontSize: 12,
                             ),
                           ),
                         ),
                     ],
                   ),
                 ),
-                const SizedBox(height: AppSpacing.lg),
+                const SizedBox(height: AppSpacing.sectionGap),
                 SectionLabel(l.commonRecordingTitle),
                 SectionGroup(
                   key: const ValueKey('device-recording-section'),
                   child: _RecordingControls(controller: c),
                 ),
-                const SizedBox(height: AppSpacing.lg),
+                const SizedBox(height: AppSpacing.sectionGap),
                 SectionLabel(l.deviceSectionPairing),
                 SectionGroup(
                   key: const ValueKey('device-pairing-section'),
@@ -284,9 +283,7 @@ class DeviceScreen extends StatelessWidget {
                                                   Navigator.pop(ctx, true),
                                               child: Text(
                                                 l.menuUnbind,
-                                                style: TextStyle(
-                                                  color: context.appColors.danger,
-                                                ),
+                                                style: AppType.button.copyWith(color: context.appColors.dangerText),
                                               ),
                                             ),
                                           ],
@@ -323,7 +320,7 @@ class DeviceScreen extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: AppSpacing.lg),
+                const SizedBox(height: AppSpacing.sectionGap),
                 SectionLabel(l.deviceSectionInfo),
                 SectionGroup(
                   key: const ValueKey('device-info-section'),
@@ -352,7 +349,7 @@ class DeviceScreen extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: AppSpacing.lg),
+                const SizedBox(height: AppSpacing.sectionGap),
                 SectionLabel(l.deviceSectionDanger),
                 // Match the 10 pt grouped inset card geometry above with a
                 // refined Apple red 1 px border and soft dangerFill tint.
@@ -422,9 +419,7 @@ class DeviceScreen extends StatelessWidget {
                                             Navigator.pop(ctx, true),
                                         child: Text(
                                           l.deviceFactoryResetConfirmAction,
-                                          style: TextStyle(
-                                            color: context.appColors.danger,
-                                          ),
+                                          style: AppType.button.copyWith(color: context.appColors.dangerText),
                                         ),
                                       ),
                                     ],
@@ -706,10 +701,8 @@ class _BatteryColumn extends StatelessWidget {
         const SizedBox(height: AppSpacing.xs),
         Text(
           label,
-          style: TextStyle(
+          style: AppType.metaAction.copyWith(
             color: context.appColors.textSecondary,
-            fontWeight: FontWeight.w600,
-            fontSize: 12,
           ),
         ),
       ],
@@ -903,21 +896,15 @@ class _OfflineDeviceView extends StatelessWidget {
                   Text(
                     d.macAddress!,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: context.appColors.textMuted,
-                      fontSize: 12,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
+                    style: AppType.meta.copyWith(color: context.appColors.textMuted),
                   ),
                 ],
                 const SizedBox(height: AppSpacing.lg),
                 Text(
                   statusText,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: AppType.body.copyWith(
                     color: context.appColors.textSecondary,
-                    fontSize: 13,
-                    height: 1.35,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
@@ -953,9 +940,8 @@ class _OfflineDeviceView extends StatelessWidget {
                 Text(
                   connecting || scanning ? statusText : l.deviceScanHint,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: AppType.body.copyWith(
                     color: context.appColors.textMuted,
-                    fontSize: 13,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.lg),

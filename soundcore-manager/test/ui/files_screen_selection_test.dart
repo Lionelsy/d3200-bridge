@@ -83,6 +83,8 @@ void main() {
     RecorderController controller, {
     Size size = const Size(390, 844),
     double scale = 1,
+    ThemeData? theme,
+    bool reduceMotion = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -92,9 +94,12 @@ void main() {
       ChangeNotifierProvider.value(
         value: controller,
         child: MaterialApp(
+          theme: theme,
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(textScaler: TextScaler.linear(scale)),
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(scale),
+              disableAnimations: reduceMotion,
+            ),
             child: child!,
           ),
           home: const Scaffold(body: FilesBody()),
@@ -1473,7 +1478,7 @@ void main() {
       final tabBar = tester.widget<TabBar>(find.byType(TabBar));
       expect(tabBar.indicatorPadding, const EdgeInsets.all(AppSpacing.xxs));
       final thumb = tabBar.indicator! as BoxDecoration;
-      expect(thumb.color, AppColors.surface);
+      expect(thumb.color, AppThemeColors.light.segmentThumb);
       expect(thumb.borderRadius, AppRadius.segmentThumbBorder);
       expect(tabBar.labelColor, AppColors.textPrimary);
       expect(tabBar.unselectedLabelColor, AppColors.textSecondary);
@@ -1491,15 +1496,79 @@ void main() {
       expect(
         trackDecorations.any(
           (decoration) =>
-              decoration.color == AppColors.surfaceAlt &&
+              decoration.color == AppThemeColors.light.segmentTrack &&
               decoration.borderRadius == AppRadius.controlBorder,
         ),
         isTrue,
-        reason: 'the segmented track uses a rounded 8 pt surfaceAlt well',
+        reason: 'the segmented track uses a rounded 8 pt segmentTrack well',
       );
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final (scale, reduced) in [(1.0, false), (1.3, true), (2.0, false)]) {
+    testWidgets(
+      'dark library tabs center labels, respect motion and remain clickable at ${scale}x',
+      (tester) async {
+        final c = RecorderController(loadPersistedState: false)
+          ..connected = true;
+        addTearDown(c.dispose);
+        await pumpFiles(
+          tester,
+          c,
+          scale: scale,
+          theme: AppTheme.dark,
+          reduceMotion: reduced,
+        );
+        final bar = find.byType(TabBar);
+        final track = tester.getRect(bar);
+        final tabs = tester.widget<TabBar>(bar);
+        final controller = tabs.controller!;
+        expect(track.height, scale > 1.3 ? 48 : 36);
+        expect(tabs.indicatorPadding, const EdgeInsets.all(2));
+        expect(
+          (tabs.indicator! as BoxDecoration).color,
+          AppThemeColors.dark.segmentThumb,
+        );
+        expect(tabs.labelStyle, AppType.button);
+        expect(tabs.unselectedLabelStyle!.fontWeight, FontWeight.w400);
+        expect(
+          controller.animationDuration,
+          reduced ? Duration.zero : const Duration(milliseconds: 120),
+        );
+        for (final i in [1, 0]) {
+          final button = find
+              .descendant(of: bar, matching: find.byType(InkWell))
+              .at(i);
+          final text = find.descendant(of: button, matching: find.byType(Text));
+          final hit = tester.getRect(button);
+          expect(hit.width, closeTo(track.width / 2, 1));
+          expect(
+            (tester.getCenter(text) - hit.center).distance,
+            lessThanOrEqualTo(1),
+          );
+          await tester.tapAt(
+            Offset(i == 0 ? hit.left + 3 : hit.right - 3, hit.center.dy),
+          );
+          await tester.pump();
+          expect(controller.index, i);
+          if (reduced) {
+            expect(controller.animation!.value, i);
+          } else {
+            await tester.pump(const Duration(milliseconds: 60));
+            final progress = Curves.easeOut.transform(0.5);
+            expect(
+              controller.animation!.value,
+              closeTo(i == 1 ? progress : 1 - progress, 0.01),
+            );
+          }
+          await tester.pumpAndSettle();
+          expect(selectToggle(i == 0 ? 'local' : 'device'), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   for (final variant in const [
     (Size(390, 844), 1.0),

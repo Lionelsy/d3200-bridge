@@ -1,60 +1,70 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Visual-spec palette — Apple macOS Neutral Light + System Blue.
-///
-/// [AppColors] in `app_theme.dart` exposes these values (plus legacy aliases)
-/// so the rest of the app keeps its existing symbol names.
+/// Linen Cobalt. The light values also back the legacy AppColors API.
 abstract final class AppPalette {
   AppPalette._();
 
-  static const bgWindow = Color(0xFFF5F5F7);
-  static const bgSidebar = Color(0xFFECECEF);
-  static const bgList = Color(0xFFFAFAFC);
-  static const surface = Color(0xFFFFFFFF);
-  static const surfaceAlt = Color(0xFFEFEFF2);
-  static const hover = Color(0xFFE8E8ED);
-  static const selected = Color(0xFFE5F0FF);
+  static const bgWindow = Color(0xFFFBF4EC);
+  static const bgSidebar = Color(0xFFF1E7DE);
+  static const bgList = Color(0xFFF7EEE5);
+  static const surface = Color(0xFFF1E7DE);
+  static const surfaceAlt = Color(0xFFE9DFD5);
+  static const segmentTrack = Color(0xFFE6DBD0);
+  static const segmentThumb = Color(0xFFFFFBF6);
+  static const hover = surfaceAlt;
+  static const selected = Color(0xFFDFE4F1);
+  static const readingHighlight = Color(0xFFEDEBF0);
 
-  static const border = Color(0xFFE5E5EA);
-  static const borderStrong = Color(0xFFD1D1D6);
-  static const borderInput = Color(0xFFC7C7CC);
+  static const border = Color(0xFFE2D7CB);
+  static const borderStrong = Color(0xFFD5C8BA);
+  static const borderInput = Color(0xFFC7B8A8);
 
-  static const textPrimary = Color(0xFF1D1D1F);
-  static const textSecondary = Color(0xFF515154);
-  static const textMuted = Color(0xFF636368);
-  static const iconMuted = Color(0xFF8E8E93);
+  static const textPrimary = Color(0xFF1E1C19);
+  static const textBody = Color(0xFF3A3631);
+  static const textSecondary = Color(0xFF686057);
+  static const textMuted = textSecondary;
+  static const iconMuted = Color(0xFFB8ADA2);
 
-  static const accent = Color(0xFF0066CC);
-  static const accentHover = Color(0xFF0055B3);
-  static const accentSoft = Color(0xFFE5F0FF);
+  static const accent = Color(0xFF2E5AD8);
+  static const accentHover = Color(0xFF254FC1);
+  static const accentSoft = selected;
+  static const focus = accent;
+  static const onAccent = Color(0xFFFFFFFF);
 
-  static const record = Color(0xFFD70015);
-  static const recordFill = Color(0xFFFDECEC);
-  static const success = Color(0xFF1E7E3E);
-  static const successFill = Color(0xFFE8F7ED);
-  static const warning = Color(0xFF9A5B00);
-  static const warningFill = Color(0xFFFFF4E0);
-  static const danger = Color(0xFFC91C24);
-  static const dangerFill = Color(0xFFFDECEC);
+  static const record = Color(0xFFC54635);
+  static const onRecord = Color(0xFFFFFFFF);
+  static const recordFill = Color(0xFFFBEAE7);
+  static const stopAction = Color(0xFFB53729);
+  static const success = Color(0xFF23734B);
+  static const successFill = Color(0xFFE5F2EB);
+  static const warning = Color(0xFF92520E);
+  static const warningFill = Color(0xFFFDF0DE);
+  static const danger = record;
+  static const dangerFill = recordFill;
 
-  static const live = Color(0xFF0066CC);
-  static const waveIdle = Color(0xFFAEAEB2);
+  static const live = accent;
+  static const waveIdle = iconMuted;
   static const wavePlayed = accent;
-
-  static const focus = Color(0xFF0066CC);
-  static const hero = Color(0xFF1D1D1F);
-  static const onHero = Color(0xFFF5F5F7);
-  static const onHeroMuted = Color(0xFFAEAEB2);
-  static const waveOnHero = Color(0xFF52A9FF);
-  static const grid = Color(0xFFE5E5EA);
+  static const grid = border;
+  static const hero = surface;
+  static const onHero = textPrimary;
+  static const onHeroMuted = textSecondary;
+  static const waveOnHero = accent;
+  static const gradientBottom = bgWindow;
+  static const liveHeroBg = surface;
+  static const liveHeroBorder = border;
+  static const onLiveHero = textPrimary;
+  static const onLiveHeroMuted = textSecondary;
+  static const waveOnLiveHero = accent;
+  static const waveIdleOnLiveHero = waveIdle;
+  static const liveHeroActionBg = bgWindow;
+  static const liveHeroActionFg = stopAction;
+  static const surfaceRaised = surfaceAlt;
+  static const accentStrong = accentHover;
+  static const reader = bgWindow;
 }
 
-/// Theme-aware palette exposed through [BuildContext.appColors].
-///
-/// [AppThemeColors.light] carries the Apple macOS Neutral Light values of
-/// [AppPalette]; [AppThemeColors.dark] is the Apple macOS Dark Aqua palette
-/// (no pure black). Widgets should read colours from `context.appColors`
-/// rather than the legacy light-only [AppColors] snapshot.
+/// Theme-aware surfaces and foregrounds exposed through [BuildContext.appColors].
 class AppThemeColors extends ThemeExtension<AppThemeColors> {
   const AppThemeColors({
     required this.bgWindow,
@@ -102,16 +112,28 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
     required this.waveIdleOnLiveHero,
     required this.liveHeroActionBg,
     required this.liveHeroActionFg,
-  });
+    Color? segmentTrack,
+    Color? segmentThumb,
+    Color? readingHighlight,
+    Color? textBody,
+    Color? stopAction,
+  }) : segmentTrack = segmentTrack ?? surfaceAlt,
+       segmentThumb = segmentThumb ?? surface,
+       readingHighlight = readingHighlight ?? selected,
+       textBody = textBody ?? textPrimary,
+       stopAction = stopAction ?? record;
 
   // Window / surfaces.
   final Color bgWindow;
   final Color bgSidebar;
   final Color bgList;
   final Color surface;
+  final Color segmentThumb;
   final Color surfaceAlt;
+  final Color segmentTrack;
   final Color hover;
   final Color selected;
+  final Color readingHighlight;
   final Color gradientBottom;
 
   // Lines.
@@ -121,6 +143,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
 
   // Text and icons.
   final Color textPrimary;
+  final Color textBody;
   final Color textSecondary;
   final Color textMuted;
   final Color iconMuted;
@@ -134,6 +157,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
 
   // Semantics.
   final Color record;
+  final Color stopAction;
   final Color onRecord;
   final Color recordFill;
   final Color success;
@@ -149,7 +173,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
   final Color wavePlayed;
   final Color grid;
 
-  // Legacy hero (dark live band).
+  // Legacy hero names share the same flat surface as the live panel.
   final Color hero;
   final Color onHero;
   final Color onHeroMuted;
@@ -164,6 +188,14 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
   final Color waveIdleOnLiveHero;
   final Color liveHeroActionBg;
   final Color liveHeroActionFg;
+
+  Color get reader => bgWindow;
+  Color get surfaceRaised => surfaceAlt;
+  Color get accentStrong => accentHover;
+
+  // The recording LED red is too light for small text on sand.
+  Color get recordText => stopAction;
+  Color get dangerText => stopAction;
 
   // Legacy surface / semantic aliases kept for source compatibility.
   Color get bg => bgWindow;
@@ -180,7 +212,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
   Color get accentText => accent;
   Color get mintText => success;
   Color get amberText => warning;
-  Color get coralText => danger;
+  Color get coralText => dangerText;
   List<BoxShadow> get cardShadow => const <BoxShadow>[];
 
   static const AppThemeColors light = AppThemeColors(
@@ -189,12 +221,16 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
     bgList: AppPalette.bgList,
     surface: AppPalette.surface,
     surfaceAlt: AppPalette.surfaceAlt,
+    segmentTrack: AppPalette.segmentTrack,
+    segmentThumb: AppPalette.segmentThumb,
     hover: AppPalette.hover,
     selected: AppPalette.selected,
+    readingHighlight: AppPalette.readingHighlight,
     border: AppPalette.border,
     borderStrong: AppPalette.borderStrong,
     borderInput: AppPalette.borderInput,
     textPrimary: AppPalette.textPrimary,
+    textBody: AppPalette.textBody,
     textSecondary: AppPalette.textSecondary,
     textMuted: AppPalette.textMuted,
     iconMuted: AppPalette.iconMuted,
@@ -202,10 +238,11 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
     accentHover: AppPalette.accentHover,
     accentSoft: AppPalette.accentSoft,
     focus: AppPalette.focus,
-    onAccent: Color(0xFFFFFFFF),
+    onAccent: AppPalette.onAccent,
     record: AppPalette.record,
-    onRecord: Color(0xFFFFFFFF),
+    onRecord: AppPalette.onRecord,
     recordFill: AppPalette.recordFill,
+    stopAction: AppPalette.stopAction,
     success: AppPalette.success,
     successFill: AppPalette.successFill,
     warning: AppPalette.warning,
@@ -220,64 +257,68 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
     onHero: AppPalette.onHero,
     onHeroMuted: AppPalette.onHeroMuted,
     waveOnHero: AppPalette.waveOnHero,
-    gradientBottom: Color(0xFFF0F0F4),
-    liveHeroBg: Color(0xFFF2F4F8),
-    liveHeroBorder: Color(0xFFDDE3EC),
-    onLiveHero: Color(0xFF1D1D1F),
-    onLiveHeroMuted: Color(0xFF515154),
-    waveOnLiveHero: Color(0xFF0066CC),
-    waveIdleOnLiveHero: Color(0xFFC7C7CC),
-    liveHeroActionBg: Color(0xFFE5E5EA),
-    liveHeroActionFg: Color(0xFF1D1D1F),
+    gradientBottom: AppPalette.gradientBottom,
+    liveHeroBg: AppPalette.liveHeroBg,
+    liveHeroBorder: AppPalette.liveHeroBorder,
+    onLiveHero: AppPalette.onLiveHero,
+    onLiveHeroMuted: AppPalette.onLiveHeroMuted,
+    waveOnLiveHero: AppPalette.waveOnLiveHero,
+    waveIdleOnLiveHero: AppPalette.waveIdleOnLiveHero,
+    liveHeroActionBg: AppPalette.liveHeroActionBg,
+    liveHeroActionFg: AppPalette.liveHeroActionFg,
   );
 
-  /// Apple macOS Dark Aqua — neutral dark surfaces with System Blue (no pure black).
   static const AppThemeColors dark = AppThemeColors(
-    bgWindow: Color(0xFF1C1C1E),
-    bgSidebar: Color(0xFF242426),
-    bgList: Color(0xFF1F1F21),
-    surface: Color(0xFF2C2C2E),
-    surfaceAlt: Color(0xFF3A3A3C),
-    hover: Color(0xFF38383A),
-    selected: Color(0xFF1B3554),
-    border: Color(0xFF38383A),
-    borderStrong: Color(0xFF48484A),
-    borderInput: Color(0xFF636366),
-    textPrimary: Color(0xFFF5F5F7),
-    textSecondary: Color(0xFFAEAEB2),
-    textMuted: Color(0xFFA3A3A8),
-    iconMuted: Color(0xFF8E8E93),
-    accent: Color(0xFF52A9FF),
-    accentHover: Color(0xFF70B8FF),
-    accentSoft: Color(0xFF1A324D),
-    focus: Color(0xFF52A9FF),
-    onAccent: Color(0xFF08192E),
-    record: Color(0xFFFF5E57),
+    bgWindow: Color(0xFF1A1815),
+    bgSidebar: Color(0xFF26231F),
+    bgList: Color(0xFF211E1A),
+    surface: Color(0xFF26231F),
+    surfaceAlt: Color(0xFF312D28),
+    segmentTrack: Color(0xFF191714),
+    segmentThumb: Color(0xFF453F39),
+    hover: Color(0xFF312D28),
+    selected: Color(0xFF30394F),
+    readingHighlight: Color(0xFF25293A),
+    border: Color(0xFF3A352F),
+    borderStrong: Color(0xFF4A443D),
+    borderInput: Color(0xFF5A534B),
+    textPrimary: Color(0xFFF3EDE4),
+    textBody: Color(0xFFDDD6CC),
+    textSecondary: Color(0xFFA39C92),
+    textMuted: Color(0xFFA39C92),
+    iconMuted: Color(0xFF655E56),
+    accent: Color(0xFF86A4FF),
+    accentHover: Color(0xFFA2BAFF),
+    accentSoft: Color(0xFF30394F),
+    focus: Color(0xFF86A4FF),
+    onAccent: Color(0xFF10182D),
+    record: Color(0xFFFF7060),
     onRecord: Color(0xFF1F0505),
-    recordFill: Color(0xFF3D1C1E),
-    success: Color(0xFF32D74B),
-    successFill: Color(0xFF173822),
-    warning: Color(0xFFFF9F0A),
-    warningFill: Color(0xFF3D2C10),
-    danger: Color(0xFFFF6961),
-    dangerFill: Color(0xFF3D1C1E),
-    live: Color(0xFF52A9FF),
-    waveIdle: Color(0xFF636366),
-    wavePlayed: Color(0xFF52A9FF),
-    grid: Color(0xFF38383A),
-    hero: Color(0xFF25272B),
-    onHero: Color(0xFFF5F5F7),
-    onHeroMuted: Color(0xFFAEAEB2),
-    waveOnHero: Color(0xFF52A9FF),
-    gradientBottom: Color(0xFF1E1E20),
-    liveHeroBg: Color(0xFF25272B),
-    liveHeroBorder: Color(0xFF383A40),
-    onLiveHero: Color(0xFFF5F5F7),
-    onLiveHeroMuted: Color(0xFFAEAEB2),
-    waveOnLiveHero: Color(0xFF52A9FF),
-    waveIdleOnLiveHero: Color(0xFF636366),
-    liveHeroActionBg: Color(0xFF3A3A3C),
-    liveHeroActionFg: Color(0xFFF5F5F7),
+    recordFill: Color(0xFF3B211E),
+    stopAction: Color(0xFFFF8273),
+    success: Color(0xFF75D4A2),
+    successFill: Color(0xFF193526),
+    warning: Color(0xFFFFC479),
+    warningFill: Color(0xFF3A2B16),
+    danger: Color(0xFFFF7060),
+    dangerFill: Color(0xFF3B211E),
+    live: Color(0xFF86A4FF),
+    waveIdle: Color(0xFF655E56),
+    wavePlayed: Color(0xFF86A4FF),
+    grid: Color(0xFF3A352F),
+    hero: Color(0xFF26231F),
+    onHero: Color(0xFFF3EDE4),
+    onHeroMuted: Color(0xFFA39C92),
+    waveOnHero: Color(0xFF86A4FF),
+    gradientBottom: Color(0xFF1A1815),
+    liveHeroBg: Color(0xFF26231F),
+    liveHeroBorder: Color(0xFF3A352F),
+    onLiveHero: Color(0xFFF3EDE4),
+    onLiveHeroMuted: Color(0xFFA39C92),
+    waveOnLiveHero: Color(0xFF86A4FF),
+    waveIdleOnLiveHero: Color(0xFF655E56),
+    liveHeroActionBg: Color(0xFF1A1815),
+    liveHeroActionFg: Color(0xFFFF8273),
   );
 
   @override
@@ -285,13 +326,17 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
     Color? bgWindow,
     Color? bgSidebar,
     Color? bgList,
+    Color? segmentThumb,
     Color? surface,
+    Color? segmentTrack,
     Color? surfaceAlt,
     Color? hover,
+    Color? readingHighlight,
     Color? selected,
     Color? border,
     Color? borderStrong,
     Color? borderInput,
+    Color? textBody,
     Color? textPrimary,
     Color? textSecondary,
     Color? textMuted,
@@ -301,6 +346,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
     Color? accentSoft,
     Color? focus,
     Color? onAccent,
+    Color? stopAction,
     Color? record,
     Color? onRecord,
     Color? recordFill,
@@ -333,13 +379,17 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
       bgSidebar: bgSidebar ?? this.bgSidebar,
       bgList: bgList ?? this.bgList,
       surface: surface ?? this.surface,
+      segmentThumb: segmentThumb ?? this.segmentThumb,
       surfaceAlt: surfaceAlt ?? this.surfaceAlt,
+      segmentTrack: segmentTrack ?? this.segmentTrack,
       hover: hover ?? this.hover,
       selected: selected ?? this.selected,
+      readingHighlight: readingHighlight ?? this.readingHighlight,
       border: border ?? this.border,
       borderStrong: borderStrong ?? this.borderStrong,
       borderInput: borderInput ?? this.borderInput,
       textPrimary: textPrimary ?? this.textPrimary,
+      textBody: textBody ?? this.textBody,
       textSecondary: textSecondary ?? this.textSecondary,
       textMuted: textMuted ?? this.textMuted,
       iconMuted: iconMuted ?? this.iconMuted,
@@ -349,6 +399,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
       focus: focus ?? this.focus,
       onAccent: onAccent ?? this.onAccent,
       record: record ?? this.record,
+      stopAction: stopAction ?? this.stopAction,
       onRecord: onRecord ?? this.onRecord,
       recordFill: recordFill ?? this.recordFill,
       success: success ?? this.success,
@@ -378,7 +429,10 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
   }
 
   @override
-  AppThemeColors lerp(covariant ThemeExtension<AppThemeColors>? other, double t) {
+  AppThemeColors lerp(
+    covariant ThemeExtension<AppThemeColors>? other,
+    double t,
+  ) {
     if (other is! AppThemeColors || identical(this, other)) return this;
     Color mix(Color a, Color b) => Color.lerp(a, b, t)!;
     return AppThemeColors(
@@ -386,13 +440,17 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
       bgSidebar: mix(bgSidebar, other.bgSidebar),
       bgList: mix(bgList, other.bgList),
       surface: mix(surface, other.surface),
+      segmentThumb: mix(segmentThumb, other.segmentThumb),
       surfaceAlt: mix(surfaceAlt, other.surfaceAlt),
+      segmentTrack: mix(segmentTrack, other.segmentTrack),
       hover: mix(hover, other.hover),
       selected: mix(selected, other.selected),
+      readingHighlight: mix(readingHighlight, other.readingHighlight),
       border: mix(border, other.border),
       borderStrong: mix(borderStrong, other.borderStrong),
       borderInput: mix(borderInput, other.borderInput),
       textPrimary: mix(textPrimary, other.textPrimary),
+      textBody: mix(textBody, other.textBody),
       textSecondary: mix(textSecondary, other.textSecondary),
       textMuted: mix(textMuted, other.textMuted),
       iconMuted: mix(iconMuted, other.iconMuted),
@@ -402,6 +460,7 @@ class AppThemeColors extends ThemeExtension<AppThemeColors> {
       focus: mix(focus, other.focus),
       onAccent: mix(onAccent, other.onAccent),
       record: mix(record, other.record),
+      stopAction: mix(stopAction, other.stopAction),
       onRecord: mix(onRecord, other.onRecord),
       recordFill: mix(recordFill, other.recordFill),
       success: mix(success, other.success),
@@ -443,10 +502,7 @@ extension AppThemeColorsContext on BuildContext {
   }
 }
 
-/// The only permitted spacing values: 2 / 4 / 8 / 12 / 16 / 24 / 32.
-///
-/// Never introduce 5 / 6 / 10 / 14 / 18 / 20 / 28 as spacing (font sizes and
-/// line heights are a different scale and are exempt).
+/// Standard spacing plus a dedicated gap between settings groups.
 abstract final class AppSpacing {
   AppSpacing._();
 
@@ -455,6 +511,7 @@ abstract final class AppSpacing {
   static const double sm = 8;
   static const double md = 12;
   static const double lg = 16;
+  static const double sectionGap = 20;
   static const double xl = 24;
   static const double xxl = 32;
 
@@ -515,15 +572,27 @@ abstract final class AppRadius {
 abstract final class AppType {
   AppType._();
 
-  static const TextStyle pageTitle = TextStyle(
-    fontSize: 22,
-    height: 28 / 22,
+  static const TextStyle display = TextStyle(
+    fontSize: 24,
+    height: 30 / 24,
     fontWeight: FontWeight.w600,
-    letterSpacing: -0.35,
-    // The AppBar passes this style directly, so it does not inherit the
-    // theme's font family. Keep a CJK fallback for hosts/headless renders
-    // whose primary font lacks Chinese glyphs; macOS' default font already
-    // covers CJK, so this is a no-op in the shipped app.
+    letterSpacing: -0.20,
+  );
+
+  static const TextStyle pageTitle = TextStyle(
+    fontSize: 20,
+    height: 26 / 20,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.20,
+    fontFamilyFallback: ['PingFang SC'],
+  );
+
+  // Compact modal heading, one step below a page title.
+  static const TextStyle resultTitle = TextStyle(
+    fontSize: 17,
+    height: 22 / 17,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.20,
     fontFamilyFallback: ['PingFang SC'],
   );
 
@@ -531,64 +600,76 @@ abstract final class AppType {
     fontSize: 15,
     height: 20 / 15,
     fontWeight: FontWeight.w600,
-    letterSpacing: -0.15,
+    letterSpacing: 0,
+  );
+
+  static const TextStyle overline = TextStyle(
+    fontSize: 13,
+    height: 18 / 13,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 0,
   );
 
   static const TextStyle rowTitle = TextStyle(
     fontSize: 13,
     height: 18 / 13,
-    fontWeight: FontWeight.w600,
+    fontWeight: FontWeight.w500,
+    letterSpacing: 0,
   );
+
+  static const TextStyle button = rowTitle;
 
   static const TextStyle body = TextStyle(
     fontSize: 13,
     height: 19 / 13,
     fontWeight: FontWeight.w400,
+    letterSpacing: 0,
   );
 
   static const TextStyle secondary = TextStyle(
     fontSize: 12,
-    height: 16 / 12,
+    height: 17 / 12,
     fontWeight: FontWeight.w400,
+    letterSpacing: 0,
   );
 
   static const TextStyle meta = TextStyle(
-    fontSize: 11,
-    height: 14 / 11,
-    fontWeight: FontWeight.w500,
+    fontSize: 12,
+    height: 16 / 12,
+    fontWeight: FontWeight.w400,
+    letterSpacing: 0,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
-  static const TextStyle overline = TextStyle(
+  static const TextStyle caption = TextStyle(
     fontSize: 11,
     height: 14 / 11,
-    fontWeight: FontWeight.w600,
-    letterSpacing: 0.4,
+    fontWeight: FontWeight.w500,
+    letterSpacing: 0,
+    fontFeatures: [FontFeature.tabularFigures()],
   );
 
   static const TextStyle transcript = TextStyle(
-    fontSize: 18,
-    height: 29 / 18,
+    fontSize: 16,
+    height: 26 / 16,
     fontWeight: FontWeight.w400,
+    letterSpacing: 0,
   );
 
   static const TextStyle timer = TextStyle(
     fontSize: 28,
     height: 32 / 28,
-    fontWeight: FontWeight.w600,
+    fontWeight: FontWeight.w500,
+    letterSpacing: 0,
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
-  static const TextStyle display = TextStyle(
-    fontSize: 26,
-    height: 32 / 26,
-    fontWeight: FontWeight.w600,
-  );
-
-  static const TextStyle button = TextStyle(
-    fontSize: 13,
-    height: 18 / 13,
-    fontWeight: FontWeight.w600,
+  static const TextStyle metaAction = TextStyle(
+    fontSize: 12,
+    height: 16 / 12,
+    fontWeight: FontWeight.w500,
+    letterSpacing: 0,
+    fontFeatures: [FontFeature.tabularFigures()],
   );
 }
 
@@ -698,6 +779,7 @@ abstract final class AppLayout {
   /// Library rows (local rows carry a one-line preview).
   static const double localRowHeight = 72;
   static const double deviceRowHeight = 56;
+  static const double audioIconSize = 34;
 
   /// Horizontal battery gauge: bar width and stroke from spec §9.3.
   static const double gaugeWidth = 48;
@@ -706,8 +788,8 @@ abstract final class AppLayout {
   /// Square box reserved for a status dot or a small leading icon.
   static const double statusDotBox = 20;
 
-  /// Live hero heights: 88 (list + detail), 208 (detail hero variant).
-  static const double liveHeroHeight = 88;
+  /// Live hero heights: 174 (list + detail), 208 (detail hero variant).
+  static const double liveHeroHeight = 174;
   static const double b2HeroHeight = 208;
 
   /// Menu bar popover (v1): 360 wide, 320–520 high.

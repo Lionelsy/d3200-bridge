@@ -155,10 +155,10 @@ void main() {
 
     final pill = tester.widget<StatusPill>(find.byKey(takePill));
     // record stays the identity colour (dot/border/icon); only the live text
-    // borrows danger so it clears AA on the opaque recordFill.
+    // uses the stronger red so it clears AA on the opaque recordFill.
     expect(pill.color, AppColors.record);
     expect(pill.fillColor, AppColors.recordFill);
-    expect(pill.textColor, AppColors.danger);
+    expect(pill.textColor, AppColors.stopAction);
 
     c.showTake(paused: true);
     await tester.pump();

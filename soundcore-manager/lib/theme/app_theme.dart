@@ -20,6 +20,16 @@ class AppColors {
   static const bgList = AppPalette.bgList;
   static const surface = AppPalette.surface;
   static const surfaceAlt = AppPalette.surfaceAlt;
+  static const segmentTrack = AppPalette.segmentTrack;
+  static const segmentThumb = AppPalette.segmentThumb;
+  static const readingHighlight = AppPalette.readingHighlight;
+  static const textBody = AppPalette.textBody;
+  static const stopAction = AppPalette.stopAction;
+  static const surfaceRaised = AppPalette.surfaceRaised;
+  static const reader = AppPalette.reader;
+  static const accentStrong = AppPalette.accentStrong;
+  static const onAccent = AppPalette.onAccent;
+  static const onRecord = AppPalette.onRecord;
   static const hover = AppPalette.hover;
   static const selected = AppPalette.selected;
 
@@ -29,7 +39,7 @@ class AppColors {
   static const bgCard = surface;
   static const bgCardHover = hover;
   static const gradientTop = bgWindow;
-  static const gradientBottom = Color(0xFFF0F0F4);
+  static const gradientBottom = AppPalette.gradientBottom;
 
   // Lines.
   static const border = AppPalette.border;
@@ -51,6 +61,8 @@ class AppColors {
 
   // Semantics.
   static const record = AppPalette.record;
+  static const recordText = stopAction;
+  static const dangerText = stopAction;
   static const recordFill = AppPalette.recordFill;
   static const success = AppPalette.success;
   static const successFill = AppPalette.successFill;
@@ -78,12 +90,12 @@ class AppColors {
   static const violet = accent;
 
   // Legacy "text/fill" aliases kept for source compatibility. The accent,
-  // success, warning and danger already meet 4.5:1 on their backgrounds.
+  // success and warning can be used directly. Small red labels use stopAction.
   static const accentFill = accent;
   static const accentText = accent;
   static const mintText = success;
   static const amberText = warning;
-  static const coralText = danger;
+  static const coralText = stopAction;
 
   /// Window panels have no shadow in the visual spec. The symbol stays so
   /// `SurfaceCard` and other call sites keep compiling.
@@ -157,28 +169,34 @@ class AppTheme {
     required Brightness brightness,
   }) {
     final isDark = brightness == Brightness.dark;
-    final colorScheme = (isDark
-            ? const ColorScheme.dark()
-            : const ColorScheme.light())
-        .copyWith(
-          primary: colors.accent,
-          onPrimary: colors.onAccent,
-          secondary: colors.success,
-          onSecondary: colors.onAccent,
-          error: colors.danger,
-          onError: colors.onAccent,
-          surface: colors.surface,
-          onSurface: colors.textPrimary,
-          primaryContainer: colors.accentSoft,
-          onPrimaryContainer: colors.accent,
-          secondaryContainer: colors.accentSoft,
-          onSecondaryContainer: colors.accent,
-          surfaceContainerHighest: colors.surfaceAlt,
-          outline: colors.border,
-          outlineVariant: colors.borderStrong,
-          surfaceTint: Colors.transparent,
-          shadow: Colors.transparent,
-        );
+    final colorScheme =
+        (isDark ? const ColorScheme.dark() : const ColorScheme.light())
+            .copyWith(
+              primary: colors.accent,
+              onPrimary: colors.onAccent,
+              secondary: colors.success,
+              onSecondary: colors.onAccent,
+              error: colors.danger,
+              onError: colors.onRecord,
+              errorContainer: colors.dangerFill,
+              onErrorContainer: colors.dangerText,
+              surface: colors.surface,
+              onSurface: colors.textPrimary,
+              primaryContainer: colors.accentSoft,
+              onPrimaryContainer: colors.accent,
+              secondaryContainer: colors.accentSoft,
+              onSecondaryContainer: colors.accent,
+              surfaceContainerLowest: colors.bgWindow,
+              surfaceContainerLow: colors.bgList,
+              surfaceContainer: colors.surface,
+              surfaceContainerHigh: colors.segmentThumb,
+              surfaceContainerHighest: colors.surfaceRaised,
+              onSurfaceVariant: colors.textSecondary,
+              outline: colors.border,
+              outlineVariant: colors.borderStrong,
+              surfaceTint: Colors.transparent,
+              shadow: Colors.transparent,
+            );
 
     final base = ThemeData(
       useMaterial3: true,
@@ -197,7 +215,7 @@ class AppTheme {
 
     final inputBorder = OutlineInputBorder(
       borderRadius: AppRadius.controlBorder,
-      borderSide: BorderSide(color: colors.borderStrong),
+      borderSide: BorderSide(color: colors.border),
     );
     final focusedBorder = OutlineInputBorder(
       borderRadius: AppRadius.controlBorder,
@@ -230,9 +248,13 @@ class AppTheme {
         displayLarge: AppType.display.copyWith(color: colors.textPrimary),
         headlineMedium: AppType.pageTitle.copyWith(color: colors.textPrimary),
         titleMedium: AppType.sectionTitle.copyWith(color: colors.textPrimary),
-        bodyLarge: AppType.body.copyWith(color: colors.textPrimary),
-        bodyMedium: AppType.secondary.copyWith(color: colors.textSecondary),
-        labelLarge: AppType.rowTitle.copyWith(color: colors.textPrimary),
+        titleLarge: AppType.pageTitle.copyWith(color: colors.textPrimary),
+        titleSmall: AppType.rowTitle.copyWith(color: colors.textPrimary),
+        bodyLarge: AppType.body.copyWith(color: colors.textBody),
+        bodyMedium: AppType.body.copyWith(color: colors.textBody),
+        bodySmall: AppType.secondary.copyWith(color: colors.textSecondary),
+        labelLarge: AppType.button.copyWith(color: colors.textPrimary),
+        labelMedium: AppType.metaAction.copyWith(color: colors.textSecondary),
         labelSmall: AppType.meta.copyWith(color: colors.textMuted),
       ),
       iconTheme: IconThemeData(color: colors.textPrimary, size: 18),
@@ -248,13 +270,14 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationThemeData(
         filled: true,
-        fillColor: colors.surface,
+        fillColor: colors.segmentThumb,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.md,
           vertical: AppSpacing.sm,
         ),
-        hintStyle: TextStyle(color: colors.textMuted),
+        hintStyle: AppType.body.copyWith(color: colors.textMuted),
+        errorStyle: AppType.secondary.copyWith(color: colors.dangerText),
         labelStyle: AppType.body.copyWith(color: colors.textPrimary),
         border: inputBorder,
         enabledBorder: inputBorder,
@@ -321,7 +344,7 @@ class AppTheme {
           ),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? colors.surface
+                ? colors.segmentThumb
                 : Colors.transparent,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
@@ -380,10 +403,8 @@ class AppTheme {
           color: isDark ? colors.surfaceAlt : colors.textPrimary,
           borderRadius: AppRadius.controlBorder,
         ),
-        textStyle: TextStyle(
-          fontSize: 12,
-          height: 16 / 12,
-          color: isDark ? colors.textPrimary : colors.onHero,
+        textStyle: AppType.secondary.copyWith(
+          color: isDark ? colors.textPrimary : colors.bgWindow,
         ),
       ),
       dividerTheme: DividerThemeData(
@@ -402,9 +423,9 @@ class AppTheme {
         elevation: 0,
       ),
       dropdownMenuTheme: DropdownMenuThemeData(
-        textStyle: AppType.body.copyWith(color: colors.textPrimary),
+        textStyle: AppType.body.copyWith(color: colors.textBody),
         menuStyle: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(colors.surface),
+          backgroundColor: WidgetStatePropertyAll(colors.segmentThumb),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           shadowColor: WidgetStatePropertyAll(AppShadows.popover.color),
           shape: WidgetStatePropertyAll(popupShape),

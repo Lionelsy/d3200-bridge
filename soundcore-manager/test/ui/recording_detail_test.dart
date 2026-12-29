@@ -306,7 +306,7 @@ void main() {
     );
   }
 
-  testWidgets('embedded live take uses the 88 pt hero and one control set', (
+  testWidgets('embedded live take uses the 174 pt hero and one control set', (
     tester,
   ) async {
     const reference = RecordingReference(sessionId: 'embedded-live');
@@ -2530,21 +2530,24 @@ void main() {
     expect(firstPara, findsOneWidget);
     expect(secondPara, findsOneWidget);
 
-    // Hierarchy: 11 pt meta above the 12 pt reader label above the 18 pt
+    // Hierarchy: 12 pt meta above the 13 pt reader label above the 16 pt
     // transcript body.
     final metaStyle = tester.widget<Text>(meta).style!;
     expect(metaStyle.fontSize, AppType.meta.fontSize);
     expect(metaStyle.fontWeight, AppType.meta.fontWeight);
     expect(metaStyle.color, AppColors.textMuted);
     final labelStyle = tester.renderObject<RenderParagraph>(label).text.style!;
-    expect(labelStyle.fontSize, AppType.secondary.fontSize);
-    expect(labelStyle.color, AppColors.textSecondary);
+    expect(labelStyle.fontSize, AppType.rowTitle.fontSize);
+    expect(labelStyle.fontWeight, FontWeight.w500);
+    expect(labelStyle.color, AppColors.textPrimary);
     final bodyStyle = tester.widget<Text>(firstPara).style!;
     expect(bodyStyle.fontSize, AppType.transcript.fontSize);
+    expect(bodyStyle.color, AppColors.textBody);
+    expect(bodyStyle.fontWeight, FontWeight.w400);
     expect(
       bodyStyle.fontSize! * bodyStyle.height!,
-      closeTo(29, 1.5),
-      reason: 'the transcript keeps the 18/29 reading rhythm',
+      closeTo(26, 0.01),
+      reason: 'the transcript keeps the 16/26 reading rhythm',
     );
     expect(
       tester.getBottomLeft(meta).dy,
@@ -2557,7 +2560,7 @@ void main() {
       reason: 'the reader label sits above the transcript body',
     );
 
-    // The body is a centred 720 pt column with a 16 pt paragraph rhythm.
+    // The body is a centred 720 pt column with an 8 pt paragraph rhythm.
     for (final paragraph in [firstPara, secondPara]) {
       final rect = tester.getRect(paragraph);
       expect(rect.left, closeTo(columnLeft, 0.5));
@@ -2565,8 +2568,8 @@ void main() {
     }
     expect(
       tester.getTopLeft(secondPara).dy - tester.getBottomLeft(firstPara).dy,
-      closeTo(AppSpacing.lg, 0.5),
-      reason: 'paragraph rhythm is 16 pt',
+      closeTo(AppSpacing.sm, 0.5),
+      reason: 'paragraph rhythm is 8 pt',
     );
     final copyButton = find.ancestor(
       of: find.byTooltip('复制原文'),
@@ -2669,7 +2672,9 @@ void main() {
         '接下来会在通勤、会议和面对面交流时试用。阅读旧内容时，新文字不会把页面拉回底部。需要跟上实时内容时，再点“最新内容”。',
         '语言下载完成后，可以在支持的 iPhone 上使用设备端转写与翻译。每段录音保留开始时选定的语言。',
       ];
-      for (var i = 0; i < 8; i++) {
+      // Match the catalog's newest-first order. The first item must be
+      // mounted even on a narrow screen at double text size.
+      for (var i = 7; i >= 0; i--) {
         final path = '/tmp/${1783917051 + i}_访谈记录.wav';
         final reference = RecordingReference(
           fileId: 1783917051 + i,
@@ -5186,11 +5191,11 @@ void main() {
     }
 
     expect(decorationOf(0), isNull);
-    expect(decorationOf(1)!.color, AppColors.accentSoft);
+    expect(decorationOf(1)!.color, AppColors.readingHighlight);
 
     c.position = const Duration(milliseconds: 500);
     await tester.pump();
-    expect(decorationOf(0)!.color, AppColors.accentSoft);
+    expect(decorationOf(0)!.color, AppColors.readingHighlight);
     expect(decorationOf(1), isNull);
 
     c.position = const Duration(milliseconds: 2500);

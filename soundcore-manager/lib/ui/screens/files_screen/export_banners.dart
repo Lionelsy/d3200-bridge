@@ -19,7 +19,7 @@ Future<void> _showFilesErrorDetails(BuildContext context, String message) {
           child: SelectableText(
             message,
             key: const ValueKey('files-error-details'),
-            style: const TextStyle(fontSize: 13, height: 1.5),
+            style: AppType.body,
           ),
         ),
       ),
@@ -133,10 +133,8 @@ class _ExportBanner extends StatelessWidget {
                   title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: AppType.rowTitle.copyWith(
                     color: context.appColors.textPrimary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
                   ),
                 ),
               ),
@@ -181,9 +179,8 @@ class _ExportBanner extends StatelessWidget {
                               : 0),
                     )
                   : '',
-              style: TextStyle(
+              style: AppType.meta.copyWith(
                 color: context.appColors.textSecondary,
-                fontSize: 11,
               ),
             ),
           ],
@@ -203,11 +200,10 @@ class _ExportBanner extends StatelessWidget {
                   ? l.wifiSheetNetworkRestored
                   : l.wifiSheetNetworkLeftHotspot,
               key: const ValueKey('files-export-network-status'),
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: p.autoJoinStage == WifiAutoJoinStage.attention
                     ? context.appColors.amber
                     : context.appColors.mint,
-                fontSize: 12,
               ),
             ),
           ],
@@ -221,9 +217,8 @@ class _ExportBanner extends StatelessWidget {
                 key: const ValueKey('files-export-saved-paths'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
+                style: AppType.meta.copyWith(
                   color: context.appColors.textSecondary,
-                  fontSize: 11,
                 ),
               ),
             ),
@@ -237,7 +232,7 @@ class _ExportBanner extends StatelessWidget {
                 p.error!,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: context.appColors.coral, fontSize: 12),
+                style: AppType.secondary.copyWith(color: context.appColors.coralText),
               ),
             ),
           ],
@@ -279,10 +274,8 @@ class _HotspotRecoveryBanner extends StatelessWidget {
             child: Text(
               message,
               key: const ValueKey('files-hotspot-recovery-message'),
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.textPrimary,
-                fontSize: 12,
-                height: 1.4,
               ),
             ),
           ),
@@ -332,11 +325,8 @@ class _HotspotAttentionBanner extends StatelessWidget {
                   c.wifiHotspotRestoreUnconfirmed
                       ? l.wifiSheetNetworkAttentionRestore
                       : l.wifiSheetNetworkAttention,
-                  style: TextStyle(
+                  style: AppType.metaAction.copyWith(
                     color: context.appColors.textPrimary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12,
-                    height: 1.4,
                   ),
                 ),
               ),
@@ -783,10 +773,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
       const SizedBox(height: AppSpacing.xxs),
       Text(
         l.libraryPendingExportBody,
-        style: TextStyle(
+        style: AppType.secondary.copyWith(
           color: context.appColors.textSecondary,
-          fontSize: 12,
-          height: 1.4,
         ),
       ),
     ];
@@ -799,7 +787,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
               ? l.libraryDiscardingPendingPlan
               : l.libraryCancellingExport,
           key: _pendingStatusKey,
-          style: TextStyle(color: context.appColors.textSecondary, fontSize: 12),
+          style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
         ),
       );
     } else if (activeJobs) {
@@ -809,10 +797,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingVerifyingKey,
             l.libraryVerifyingIntegrity,
-            style: TextStyle(
+            style: AppType.metaAction.copyWith(
               color: context.appColors.amber,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
             ),
           ),
         );
@@ -821,9 +807,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           children.add(
             Text(
               p.message,
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.textSecondary,
-                fontSize: 12,
               ),
             ),
           );
@@ -832,17 +817,15 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
         children.add(
           Text(
             l.libraryPreparingResumeExport,
-            style: TextStyle(color: context.appColors.textSecondary, fontSize: 12),
+            style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
           ),
         );
       } else {
         children.add(
           Text(
             p.message.isNotEmpty ? p.message : l.libraryContinuingExport,
-            style: TextStyle(
+            style: AppType.metaAction.copyWith(
               color: context.appColors.textPrimary,
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
             ),
           ),
         );
@@ -870,9 +853,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
                       p.currentFileIndex.clamp(0, p.totalFiles) +
                       (p.currentFileIndex < p.totalFiles ? 1 : 0),
                 ),
-                style: TextStyle(
+                style: AppType.meta.copyWith(
                   color: context.appColors.textSecondary,
-                  fontSize: 11,
                 ),
               ),
             );
@@ -884,7 +866,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
             _pendingMessage(
               _pendingErrorKey,
               errorText,
-              style: TextStyle(color: context.appColors.coral, fontSize: 12),
+              style: AppType.secondary.copyWith(color: context.appColors.coralText),
             ),
           );
         }
@@ -896,10 +878,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingStatusKey,
             p.message,
-            style: TextStyle(
+            style: AppType.metaAction.copyWith(
               color: context.appColors.textPrimary,
-              fontWeight: FontWeight.w600,
-              fontSize: 12,
             ),
           ),
         );
@@ -916,17 +896,15 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
               if (ssid != null)
                 Text(
                   l.libraryPendingSsidValue(ssid),
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: context.appColors.textSecondary,
-                    fontSize: 12,
                   ),
                 ),
               if (password != null)
                 Text(
                   l.libraryPendingPasswordValue(password),
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: context.appColors.textSecondary,
-                    fontSize: 12,
                   ),
                 ),
             ],
@@ -939,7 +917,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingErrorKey,
             errorText,
-            style: TextStyle(color: context.appColors.coral, fontSize: 12),
+            style: AppType.secondary.copyWith(color: context.appColors.coralText),
           ),
         );
       }
@@ -950,7 +928,7 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingErrorKey,
             errorText,
-            style: TextStyle(color: context.appColors.coral, fontSize: 12),
+            style: AppType.secondary.copyWith(color: context.appColors.coralText),
           ),
         );
       }
@@ -960,9 +938,8 @@ class _PendingExportBannerState extends State<_PendingExportBanner> {
           _pendingMessage(
             _pendingBlockedKey,
             blockedReason,
-            style: TextStyle(
+            style: AppType.secondary.copyWith(
               color: context.appColors.textSecondary,
-              fontSize: 12,
             ),
           ),
         );

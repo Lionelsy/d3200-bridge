@@ -313,7 +313,7 @@ class _StartupSectionState extends State<_StartupSection> {
         final showUnsupported = status == LoginItemStatus.unsupported;
         final statusColor = switch (status) {
           LoginItemStatus.requiresApproval => context.appColors.warning,
-          LoginItemStatus.error => context.appColors.danger,
+          LoginItemStatus.error => context.appColors.dangerText,
           LoginItemStatus.unsupported => context.appColors.textMuted,
           _ => context.appColors.textSecondary,
         };
@@ -354,11 +354,7 @@ class _StartupSectionState extends State<_StartupSection> {
                     child: Text(
                       statusText,
                       key: const ValueKey('settings-login-item-status'),
-                      style: TextStyle(
-                        color: statusColor,
-                        fontSize: 12,
-                        height: 1.3,
-                      ),
+                      style: AppType.secondary.copyWith(color: statusColor),
                     ),
                   ),
                   if (state != null && !busy && !showUnsupported && !showError)
@@ -379,10 +375,10 @@ class _StartupSectionState extends State<_StartupSection> {
                 child: Text(
                   detail,
                   key: const ValueKey('settings-login-item-detail'),
-                  style: TextStyle(
-                    color: showError ? context.appColors.danger : context.appColors.textMuted,
-                    fontSize: 12,
-                    height: 1.3,
+                  style: AppType.secondary.copyWith(
+                    color: showError
+                        ? context.appColors.dangerText
+                        : context.appColors.textMuted,
                   ),
                 ),
               ),
@@ -392,10 +388,8 @@ class _StartupSectionState extends State<_StartupSection> {
                 child: Text(
                   l.startupLoginItemApprovalHint,
                   key: const ValueKey('settings-login-item-approval'),
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: context.appColors.warning,
-                    fontSize: 12,
-                    height: 1.3,
                   ),
                 ),
               ),

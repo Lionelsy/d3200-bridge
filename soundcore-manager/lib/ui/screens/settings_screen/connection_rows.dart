@@ -125,10 +125,8 @@ class _AutoJoinSoftApRowState extends State<_AutoJoinSoftApRow> {
         const SizedBox(height: AppSpacing.xs),
         Text(
           _capabilityText(l, _status),
-          style: TextStyle(
+          style: AppType.secondary.copyWith(
             color: context.appColors.textSecondary,
-            fontSize: 12,
-            height: 1.3,
           ),
         ),
         const SizedBox(height: AppSpacing.sm),

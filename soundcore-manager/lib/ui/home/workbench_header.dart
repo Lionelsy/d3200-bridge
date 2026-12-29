@@ -155,20 +155,14 @@ class WorkbenchHeader extends StatelessWidget {
       _ => null,
     };
     final pillColor = switch (state) {
-      // Recording is an activity, not a destructive failure. The shared record
-      // red carries the dot/border here, in the activity bar and in the detail
-      // hero; only this live pill's text borrows `danger` so it clears 4.5:1
-      // on the opaque `recordFill` (record itself is 4.41:1 there). Outside
-      // this pill, `danger` still owns the delete/error surfaces.
+      // Red marks the activity. Use the higher-contrast text tone below.
       RecordingTakeState.live => context.appColors.record,
       RecordingTakeState.paused => context.appColors.warning,
       RecordingTakeState.finalizing => context.appColors.accent,
       _ => context.appColors.textMuted,
     };
-    // Only the live pill changes: its 14% record tint over the window bg is
-    // 3.86:1 for 12 pt text. The other states keep the shared tint.
     final pillTextColor = state == RecordingTakeState.live
-        ? context.appColors.danger
+        ? context.appColors.recordText
         : null;
     final pillFillColor = state == RecordingTakeState.live
         ? context.appColors.recordFill
@@ -206,7 +200,7 @@ class WorkbenchHeader extends StatelessWidget {
     );
 
     return MediaQuery.withClampedTextScaling(
-      // 22 pt pageTitle × 1.14 stays under the 32 pt control row; 12 pt
+      // 20 pt pageTitle × 1.14 stays under the 32 pt control row; 12 pt
       // secondary × 1.14 stays under the 20 pt status row. The header is
       // fixed chrome (visual spec: 68 pt), so larger system scales must not
       // turn it into 104 pt and steal the library's rows.
@@ -325,8 +319,7 @@ class WorkbenchHeader extends StatelessWidget {
                           name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppType.secondary.copyWith(
-                            fontWeight: FontWeight.w600,
+                          style: AppType.rowTitle.copyWith(
                             color: context.appColors.textPrimary,
                           ),
                         ),
@@ -415,14 +408,14 @@ class WorkbenchHeader extends StatelessWidget {
                                       connectionLine,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
+                                      style: AppType.meta.copyWith(color: context.appColors.textSecondary),
                                     ),
                                   )
                                 : Text(
                                     connectionLine,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
+                                    style: AppType.meta.copyWith(color: context.appColors.textSecondary),
                                   ),
                           ),
                         ],
@@ -438,7 +431,7 @@ class WorkbenchHeader extends StatelessWidget {
   }
 }
 
-/// Whether [text] exceeds one line of [AppType.secondary] at [maxWidth].
+/// Whether [text] exceeds one line of [AppType.meta] at [maxWidth].
 ///
 /// Uses the same merged style, text scaler and direction as the rendered
 /// [Text] so the tooltip decision matches `RenderParagraph.didExceedMaxLines`.
@@ -449,7 +442,7 @@ bool _exceedsSingleLine(
 }) {
   if (text.isEmpty) return false;
   if (maxWidth <= 0) return true;
-  final style = DefaultTextStyle.of(context).style.merge(AppType.secondary.copyWith(color: context.appColors.textSecondary));
+  final style = DefaultTextStyle.of(context).style.merge(AppType.meta.copyWith(color: context.appColors.textSecondary));
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
     maxLines: 1,
@@ -543,11 +536,7 @@ double _fixedRowWidth(
         _singleLineWidth(
           context,
           pillLabel,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.2,
-          ),
+          style: AppType.metaAction,
           textScaler: textScaler,
         );
   } else {

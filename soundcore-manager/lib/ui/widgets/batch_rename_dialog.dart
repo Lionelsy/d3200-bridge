@@ -631,9 +631,9 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
     return InputDecoration(
       isDense: true,
       filled: true,
-      fillColor: context.appColors.bgList,
+      fillColor: context.appColors.segmentThumb,
       hintText: hint,
-      hintStyle: TextStyle(fontSize: 12, color: context.appColors.textMuted),
+      hintStyle: AppType.secondary.copyWith(color: context.appColors.textMuted),
       contentPadding: const EdgeInsets.symmetric(
         horizontal: AppLayout.fieldPaddingH,
         vertical: AppLayout.fieldPaddingV,
@@ -646,7 +646,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
   }
 
   TextStyle get _buttonTextStyle =>
-      AppType.button.copyWith(fontSize: 12, color: context.appColors.textPrimary);
+      AppType.metaAction.copyWith(color: context.appColors.textPrimary);
 
   ButtonStyle get _smallButtonStyle => TextButton.styleFrom(
     // Height comes from the global 32 pt control theme.
@@ -723,7 +723,7 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
         controller: _template,
         focusNode: _templateFocus,
         autofocus: true,
-        style: TextStyle(fontSize: 13, color: context.appColors.textPrimary),
+        style: AppType.body.copyWith(color: context.appColors.textBody),
         decoration: _inputDecoration(hint: hint, error: false),
       ),
     );
@@ -843,9 +843,8 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
                     controller: row.text,
                     focusNode: row.focus,
                     readOnly: _isFinished(row) || _submitting,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: context.appColors.textPrimary,
+                    style: AppType.body.copyWith(
+                      color: context.appColors.textBody,
                     ),
                     decoration: _inputDecoration(error: error != null),
                     onChanged: (_) => _onLabelChanged(),
@@ -866,10 +865,8 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
               ),
               child: Text(
                 error,
-                style: TextStyle(
-                  color: context.appColors.danger,
-                  fontSize: 11,
-                  height: 14 / 11,
+                style: AppType.meta.copyWith(
+                  color: context.appColors.dangerText,
                 ),
               ),
             )
@@ -931,10 +928,8 @@ class _BatchRenameDialogState extends State<BatchRenameDialog> {
           Expanded(
             child: Text(
               text,
-              style: TextStyle(
-                fontSize: 11,
-                height: 14 / 11,
-                color: failed ? context.appColors.danger : context.appColors.textSecondary,
+              style: AppType.meta.copyWith(
+                color: failed ? context.appColors.dangerText : context.appColors.textSecondary,
               ),
             ),
           ),

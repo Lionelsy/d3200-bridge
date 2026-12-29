@@ -51,7 +51,7 @@ class AppNavigationRail extends StatelessWidget {
               ),
               _RailItem(
                 key: const ValueKey('nav-home'),
-                icon: Icons.home_rounded,
+                icon: Icons.home_outlined,
                 label: l.navHome,
                 selected: index == 0,
                 onTap: () => onSelect(0),
@@ -59,7 +59,7 @@ class AppNavigationRail extends StatelessWidget {
               const SizedBox(height: AppSpacing.xs),
               _RailItem(
                 key: const ValueKey('nav-device'),
-                icon: Icons.devices_rounded,
+                icon: Icons.devices_outlined,
                 label: l.navDevice,
                 selected: index == 1,
                 onTap: () => onSelect(1),
@@ -67,7 +67,7 @@ class AppNavigationRail extends StatelessWidget {
               const SizedBox(height: AppSpacing.xs),
               _RailItem(
                 key: const ValueKey('nav-settings'),
-                icon: Icons.settings_rounded,
+                icon: Icons.settings_outlined,
                 label: l.navSettings,
                 selected: index == 2,
                 onTap: () => onSelect(2),
@@ -179,7 +179,7 @@ class _RailItemState extends State<_RailItem> {
                       mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(widget.icon, color: color, size: 20),
+                        Icon(widget.icon, color: color, size: 18),
                         const SizedBox(height: AppSpacing.xs),
                         // The outer Semantics owns the button label; keep the
                         // visible copy out of the computed node. The 64 pt rail
@@ -193,11 +193,8 @@ class _RailItemState extends State<_RailItem> {
                               widget.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: AppType.meta.copyWith(
-                                color: color,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
+                              style: (selected ? AppType.metaAction : AppType.meta).copyWith(
+                                color: selected ? context.appColors.accentHover : color,
                               ),
                             ),
                           ),

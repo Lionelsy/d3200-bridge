@@ -72,11 +72,7 @@ class _BridgeLogRow extends StatelessWidget {
         final title = Text(l.bridgeLogTitle, style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary));
         final subtitle = Text(
           exists ? l.bridgeLogSubtitleExists : l.bridgeLogSubtitleMissing,
-          style: TextStyle(
-            color: context.appColors.textMuted,
-            fontSize: 12,
-            height: 1.3,
-          ),
+          style: AppType.secondary.copyWith(color: context.appColors.textMuted),
         );
         final actions = Wrap(
           spacing: AppSpacing.xs,
@@ -628,7 +624,9 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(
                 l.settingsDeviceRecheckConfirmDelete,
-                style: TextStyle(color: context.appColors.danger),
+                style: AppType.button.copyWith(
+                  color: context.appColors.dangerText,
+                ),
               ),
             ),
           ],
@@ -702,10 +700,8 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
                     const SizedBox(height: AppSpacing.xxs),
                     Text(
                       _deviceRecheckStatusLabel(entry.status, l),
-                      style: TextStyle(
+                      style: AppType.secondary.copyWith(
                         color: context.appColors.textSecondary,
-                        fontSize: 12,
-                        height: 1.3,
                       ),
                     ),
                   ],
@@ -729,10 +725,8 @@ class _DeviceRecheckDialogState extends State<_DeviceRecheckDialog> {
             child: Text(
               _deviceRecheckResultText(result, l),
               key: ValueKey('device-recheck-result-${entry.fileId}'),
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.textSecondary,
-                fontSize: 12,
-                height: 1.3,
               ),
             ),
           ),
@@ -763,7 +757,9 @@ class _BridgeStatusRow extends StatelessWidget {
     final explain = health.needsExplanation;
     final reason = health.reason;
     final nextStep = health.nextStep;
-    final color = failed ? context.appColors.danger : context.appColors.warning;
+    final color = failed
+        ? context.appColors.dangerText
+        : context.appColors.warning;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -778,10 +774,8 @@ class _BridgeStatusRow extends StatelessWidget {
             child: Text(
               health.axisSummary,
               key: const ValueKey('settings-bridge-axes'),
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.textSecondary,
-                fontSize: 12,
-                height: 1.3,
               ),
             ),
           ),
@@ -791,7 +785,7 @@ class _BridgeStatusRow extends StatelessWidget {
               child: Text(
                 reason,
                 key: const ValueKey('settings-bridge-reason'),
-                style: TextStyle(color: color, fontSize: 12, height: 1.3),
+                style: AppType.secondary.copyWith(color: color),
               ),
             ),
           if (nextStep != null)
@@ -800,7 +794,7 @@ class _BridgeStatusRow extends StatelessWidget {
               child: Text(
                 nextStep,
                 key: const ValueKey('settings-bridge-next-step'),
-                style: TextStyle(color: color, fontSize: 12, height: 1.3),
+                style: AppType.secondary.copyWith(color: color),
               ),
             ),
         ],

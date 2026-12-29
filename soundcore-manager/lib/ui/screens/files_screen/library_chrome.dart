@@ -1,5 +1,30 @@
 part of '../files_screen.dart';
 
+/// TabBar calls animateTo without arguments. Override both its motion and
+/// the duration read by TabBarView, keeping one controller across resizes.
+class _LibraryTabController extends TabController {
+  _LibraryTabController({required super.vsync}) : super(length: 2);
+
+  bool reduceMotion = false;
+
+  @override
+  Duration get animationDuration =>
+      reduceMotion ? Duration.zero : AppMotion.standard;
+
+  @override
+  void animateTo(
+    int value, {
+    Duration? duration,
+    Curve curve = AppMotion.curve,
+  }) {
+    super.animateTo(
+      value,
+      duration: reduceMotion ? Duration.zero : duration ?? animationDuration,
+      curve: curve,
+    );
+  }
+}
+
 class _LibraryTabs extends StatelessWidget {
   const _LibraryTabs({
     required this.controller,
@@ -17,14 +42,15 @@ class _LibraryTabs extends StatelessWidget {
   final int localSelectedCount;
   final int deviceSelectedCount;
 
+  static double heightFor(TextScaler scaler) => math.max(
+    AppLayout.tabBarHeight,
+    scaler.scale(AppType.button.fontSize!) * AppType.button.height! + 12,
+  );
+
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    // Keep the 36 pt segmented look at normal text sizes, but let the tabs
-    // grow when large text would otherwise be clipped.
-    final height = MediaQuery.textScalerOf(context).scale(13) > 18
-        ? null
-        : AppLayout.tabBarHeight;
+    final height = heightFor(MediaQuery.textScalerOf(context));
 
     Widget tab({
       required String label,
@@ -59,34 +85,25 @@ class _LibraryTabs extends StatelessWidget {
     }
 
     final colors = context.appColors;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceAlt,
-        borderRadius: AppRadius.controlBorder,
-      ),
+    return SegmentTrack(
       child: SizedBox(
         height: height,
         child: TabBar(
           controller: controller,
           dividerColor: Colors.transparent,
           dividerHeight: 0,
-          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          overlayColor: SegmentTrack.overlay(context),
+          splashFactory: NoSplash.splashFactory,
           splashBorderRadius: AppRadius.segmentThumbBorder,
-          indicator: BoxDecoration(
-            color: colors.surface,
-            borderRadius: AppRadius.segmentThumbBorder,
-            boxShadow: isDark ? null : const [AppShadows.segmentThumb],
-          ),
+          indicator: SegmentTrack.thumb(context),
+          // No bottom stripe: do not reserve its space below the label.
+          indicatorWeight: 0,
           indicatorSize: TabBarIndicatorSize.tab,
           indicatorPadding: const EdgeInsets.all(AppSpacing.xxs),
           labelColor: colors.textPrimary,
           unselectedLabelColor: colors.textSecondary,
           labelStyle: AppType.button,
-          unselectedLabelStyle: AppType.button.copyWith(
-            fontWeight: FontWeight.w500,
-            color: colors.textSecondary,
-          ),
+          unselectedLabelStyle: SegmentTrack.unselectedStyle,
           labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
           tabs: [
             tab(
@@ -142,12 +159,7 @@ class _TabSelectionIndicator extends StatelessWidget {
           // Keep the badge legible without letting a 2.0× system scale
           // overflow its pill; two-digit counts widen horizontally.
           textScaler: TextScaler.noScaling,
-          style: TextStyle(
-            fontSize: 10,
-            height: 1,
-            fontWeight: FontWeight.w600,
-            color: context.appColors.accent,
-          ),
+          style: AppType.caption.copyWith(color: context.appColors.accent),
         ),
       ),
     );
@@ -252,11 +264,7 @@ class _SelectionToolbar extends StatelessWidget {
   Widget _progress(bool reduceMotion, Color accent) => SizedBox.square(
     dimension: 20,
     child: reduceMotion
-        ? Icon(
-            Icons.hourglass_top_rounded,
-            size: 18,
-            color: accent,
-          )
+        ? Icon(Icons.hourglass_top_rounded, size: 18, color: accent)
         : const CircularProgressIndicator(strokeWidth: 2),
   );
 
@@ -274,7 +282,13 @@ class _SelectionToolbar extends StatelessWidget {
       // fall back to icons. The width threshold grows with the text scale.
       final selectAllWidth = math.max(
         44.0,
-        _singleLineTextWidth(context, l.librarySelectAll, AppType.secondary.copyWith(color: context.appColors.textSecondary)) +
+        _singleLineTextWidth(
+              context,
+              l.librarySelectAll,
+              AppType.secondary.copyWith(
+                color: context.appColors.textSecondary,
+              ),
+            ) +
             12,
       );
       final clearWidth = math.max(
@@ -282,12 +296,13 @@ class _SelectionToolbar extends StatelessWidget {
         _singleLineTextWidth(
               context,
               l.libraryClearSelection,
-              AppType.secondary.copyWith(color: context.appColors.textSecondary),
+              AppType.secondary.copyWith(
+                color: context.appColors.textSecondary,
+              ),
             ) +
             12,
       );
-      final trailingCount =
-          3 + (showRename ? 1 : 0) + (showTranscribe ? 1 : 0);
+      final trailingCount = 3 + (showRename ? 1 : 0) + (showTranscribe ? 1 : 0);
       final trailingWidth =
           AppLayout.selectionBarHeight * trailingCount +
           (showDownloadMenu ? 24.0 : 0.0);
@@ -315,7 +330,8 @@ class _SelectionToolbar extends StatelessWidget {
       // the icon width to 40 pt (or 36 pt for 6-icon ultra-narrow bars) while
       // preserving the 48 pt bar height and full 48 pt targets at wider widths.
       final tightCompact =
-          compact && innerWidth < compactIconsWidth48 + shortLabelWidth + AppSpacing.xs;
+          compact &&
+          innerWidth < compactIconsWidth48 + shortLabelWidth + AppSpacing.xs;
       final ultraTightIcons =
           tightCompact &&
           compactIconCount >= 6 &&
@@ -335,7 +351,9 @@ class _SelectionToolbar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         foregroundColor: context.appColors.textSecondary,
-        textStyle: AppType.secondary.copyWith(color: context.appColors.textSecondary),
+        textStyle: AppType.secondary.copyWith(
+          color: context.appColors.textSecondary,
+        ),
       );
       final iconButtonStyle = tightCompact
           ? IconButton.styleFrom(
@@ -411,8 +429,7 @@ class _SelectionToolbar extends StatelessWidget {
                                     maxLines: 1,
                                     softWrap: false,
                                     textAlign: TextAlign.center,
-                                    style: AppType.meta.copyWith(
-                                      fontWeight: FontWeight.w600,
+                                    style: AppType.caption.copyWith(
                                       color: context.appColors.accent,
                                     ),
                                   ),
@@ -505,8 +522,7 @@ class _SelectionToolbar extends StatelessWidget {
                                   bleDownloadDisabledReason!,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
+                                  style: AppType.secondary.copyWith(
                                     color: context.appColors.textMuted,
                                   ),
                                 ),
@@ -581,7 +597,9 @@ class _SelectionToolbar extends StatelessWidget {
                       progress.label,
                     ))
             : (preparing
-                  ? (stopping ? l.libraryBatchStopping : l.libraryBatchPreparing)
+                  ? (stopping
+                        ? l.libraryBatchStopping
+                        : l.libraryBatchPreparing)
                   : stopping
                   ? l.libraryBatchStoppingCurrentItem
                   : l.libraryBatchDownloading(
@@ -613,8 +631,7 @@ class _SelectionToolbar extends StatelessWidget {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
+                        style: AppType.secondary.copyWith(
                           color: context.appColors.textSecondary,
                         ),
                       ),
@@ -666,8 +683,7 @@ class _SelectionToolbar extends StatelessWidget {
   );
 }
 
-/// §8.5 hidden-selection band: 28 pt minimum, warning fill, 11 pt warning
-/// text.
+/// §8.5 hidden-selection band: 28 pt minimum with warning fill and text.
 ///
 /// Selections hidden by the current query stay selected, so this band tells
 /// the user that batch actions still include them. The copy wraps instead of
@@ -693,11 +709,7 @@ class _HiddenSelectionHint extends StatelessWidget {
         excludeFromSemantics: true,
         child: Text(
           message,
-          style: TextStyle(
-            fontSize: 11,
-            height: 1.25,
-            color: context.appColors.warning,
-          ),
+          style: AppType.secondary.copyWith(color: context.appColors.warning),
         ),
       ),
     );
@@ -780,9 +792,8 @@ class _LibraryStaleStrip extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 visualDensity: VisualDensity.standard,
-                textStyle: AppType.meta.copyWith(
+                textStyle: AppType.metaAction.copyWith(
                   color: context.appColors.warning,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
               child: Text(l.libraryRetry),
@@ -796,7 +807,7 @@ class _LibraryStaleStrip extends StatelessWidget {
 /// Compact device/local storage strip above the tabs.
 ///
 /// Borderless by design: the library keeps its flat, dense look and the
-/// existing "no card" assertions stay valid. Two 11 pt summary lines: the
+/// existing "no card" assertions stay valid. Two 12 pt summary lines: the
 /// device/local figures, then the auto-delete policy; the WAV action (and the
 /// optional pending-delete retry) keeps the content column's right edge below
 /// them, so a wrapping policy never leaves the actions at the left edge.
@@ -861,9 +872,7 @@ class _StorageOverviewCard extends StatelessWidget {
                       _singleLineTextWidth(
                             context,
                             l.libraryRetry,
-                            AppType.secondary.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
+                            AppType.metaAction,
                           ) +
                           1,
                     ),
@@ -899,9 +908,8 @@ class _StorageOverviewCard extends StatelessWidget {
                       minimumSize: const Size(44, AppLayout.controlMd),
                       padding: EdgeInsets.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: AppType.secondary.copyWith(
+                      textStyle: AppType.metaAction.copyWith(
                         color: context.appColors.accent,
-                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     child: Text(
@@ -920,9 +928,8 @@ class _StorageOverviewCard extends StatelessWidget {
                       minimumSize: const Size(44, AppLayout.controlMd),
                       padding: EdgeInsets.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: AppType.meta.copyWith(
+                      textStyle: AppType.metaAction.copyWith(
                         color: context.appColors.accent,
-                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     child: Tooltip(
@@ -951,10 +958,7 @@ class _StorageOverviewCard extends StatelessWidget {
         padding: EdgeInsets.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         visualDensity: VisualDensity.standard,
-        textStyle: AppType.secondary.copyWith(
-          color: context.appColors.accent,
-          fontWeight: FontWeight.w600,
-        ),
+        textStyle: AppType.metaAction.copyWith(color: context.appColors.accent),
       ),
       child: Text(l.libraryRetry),
     );
@@ -967,10 +971,7 @@ class _StorageOverviewCard extends StatelessWidget {
         padding: EdgeInsets.zero,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         visualDensity: VisualDensity.standard,
-        textStyle: AppType.meta.copyWith(
-          color: context.appColors.accent,
-          fontWeight: FontWeight.w600,
-        ),
+        textStyle: AppType.metaAction.copyWith(color: context.appColors.accent),
       ),
       child: Text(summary.wavLabel),
     );
@@ -1012,7 +1013,7 @@ class _StorageOverviewCard extends StatelessWidget {
               _singleLineTextWidth(
                 context,
                 summary.wavLabel,
-                AppType.meta.copyWith(fontWeight: FontWeight.w600),
+                AppType.metaAction,
               ),
             );
             final retryWidth = retry
@@ -1021,9 +1022,7 @@ class _StorageOverviewCard extends StatelessWidget {
                         _singleLineTextWidth(
                           context,
                           l.libraryRetry,
-                          AppType.secondary.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
+                          AppType.metaAction,
                         ),
                       ) +
                       AppSpacing.sm
@@ -1206,13 +1205,16 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
     final l = context.l10n;
     final hasQuery = widget.controller.text.isNotEmpty;
     final statusLabel = _sortStatusLabel(widget.sort, l);
-    final showSortLabel =
-        MediaQuery.textScalerOf(context).scale(13) <= 18;
+    final showSortLabel = MediaQuery.textScalerOf(context).scale(13) <= 18;
 
     Widget fieldBody() => Row(
       children: [
         const SizedBox(width: AppSpacing.sm),
-        Icon(Icons.search_rounded, size: 16, color: context.appColors.iconMuted),
+        Icon(
+          Icons.search_rounded,
+          size: 16,
+          color: context.appColors.iconMuted,
+        ),
         const SizedBox(width: AppSpacing.xs),
         Expanded(
           child: TextField(
@@ -1231,7 +1233,9 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
               hintText: widget.hint,
-              hintStyle: AppType.body.copyWith(color: context.appColors.textMuted),
+              hintStyle: AppType.body.copyWith(
+                color: context.appColors.textMuted,
+              ),
               contentPadding: const EdgeInsets.symmetric(
                 vertical: AppLayout.searchFieldVerticalPadding,
               ),
@@ -1257,9 +1261,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
       foregroundDecoration: BoxDecoration(
         borderRadius: AppRadius.controlBorder,
         border: Border.all(
-          color: _focused
-              ? context.appColors.focus
-              : context.appColors.border,
+          color: _focused ? context.appColors.focus : context.appColors.border,
           width: _focused ? 2 : 1,
         ),
       ),
@@ -1347,7 +1349,9 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                                     statusLabel,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: AppType.secondary.copyWith(color: context.appColors.textSecondary),
+                                    style: AppType.secondary.copyWith(
+                                      color: context.appColors.textSecondary,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1364,7 +1368,8 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                 ),
               ),
             ),
-            if (widget.selectKey != null || widget.onToggleSelecting != null) ...[
+            if (widget.selectKey != null ||
+                widget.onToggleSelecting != null) ...[
               const SizedBox(width: AppSpacing.xs),
               // §8.1 explicit entry: 40 pt hit target, 12 pt secondary label.
               // The text may grow with the text scale; the search field keeps
@@ -1378,9 +1383,7 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                     minimumSize: const Size(0, 40),
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                    textStyle: AppType.metaAction.copyWith(
                       color: context.appColors.textSecondary,
                     ),
                   ),

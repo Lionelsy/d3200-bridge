@@ -1167,7 +1167,7 @@ void main() {
     );
     final failure = find.text('未找到虚拟声卡 soundcore Work，请检查驱动');
     expect(failure, findsOneWidget);
-    expect(tester.widget<Text>(failure).style?.color, AppColors.danger);
+    expect(tester.widget<Text>(failure).style?.color, AppColors.dangerText);
     expect(
       tester.widget<Text>(failure).maxLines,
       isNull,

@@ -24,8 +24,10 @@ import 'package:anker_recorder/platform/transcription_model_store.dart';
 import 'package:anker_recorder/state/hotword_store.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
+import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/settings_screen.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -341,6 +343,7 @@ Future<_ScreenController> _pumpScreen(
   Size size = const Size(720, 3600),
   double textScale = 1,
   bool disableAnimations = false,
+  bool dark = false,
   _FakeModelStore? modelStore,
   _FakeEngineService? engineService,
 }) async {
@@ -364,7 +367,7 @@ Future<_ScreenController> _pumpScreen(
     ChangeNotifierProvider<RecorderController>.value(
       value: c,
       child: MaterialApp(
-        theme: AppTheme.light,
+        theme: dark ? AppTheme.dark : AppTheme.light,
         locale: resolved,
         supportedLocales: AppL10n.supportedLocales,
         localizationsDelegates: AppL10n.delegates,
@@ -1302,6 +1305,152 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final locale in [AppLocale.zh, AppLocale.en]) {
+    for (final dark in [false, true]) {
+      testWidgets(
+        'ASR controls render regular body text and reflow by card width '
+        '(${locale.name}, dark: $dark)',
+        (tester) async {
+          final doc = AsrProfilesDocument(
+            activeProfileId: AsrLocalEngineOptions.profileId,
+            profiles: <AsrProfile>[_localProfile()],
+          );
+          await tester.runAsync(() => _seedService(doc));
+          final colors = dark ? AppThemeColors.dark : AppThemeColors.light;
+          final l = lookupAppLocalizations(Locale(locale.name));
+          void expectRenderedValue(Finder finder) {
+            final paragraph = tester.renderObject<RenderParagraph>(finder);
+            final style = paragraph.text.style!;
+            expect(style.fontSize, 13);
+            expect(style.height, 19 / 13);
+            expect(style.fontWeight, FontWeight.w400);
+            expect(style.color, colors.textBody);
+          }
+
+          const sizes = [
+            Size(480, 400),
+            // 24 pt page inset on each side, right at the card breakpoint.
+            Size(527, 560),
+            Size(528, 560),
+            Size(720, 560),
+            Size(1024, 768),
+            Size(1440, 900),
+          ];
+          for (final size in sizes) {
+            for (final scale in [1.0, 1.3, 2.0]) {
+              await _pumpScreen(
+                tester,
+                controller: _controllerWith(doc),
+                modelStore: _FakeModelStore()..setReady('qwen3-asr-0.6b-8bit'),
+                size: size,
+                textScale: scale,
+                locale: locale,
+                dark: dark,
+                disableAnimations: true,
+              );
+              final group = tester.getRect(
+                find.byKey(const ValueKey('settings-asr-group')),
+              );
+              final wide = group.width >= 480 && scale == 1;
+              for (final (key, label, value) in [
+                (
+                  'settings-asr-local-model-selector',
+                  l.settingsAsrLocalCurrentBadge,
+                  'Qwen3-ASR-0.6B',
+                ),
+                (
+                  'settings-asr-local-offline-model-selector',
+                  l.settingsAsrLocalOfflineModelLabel,
+                  l.settingsAsrLocalOfflineModelFollow,
+                ),
+                (
+                  'settings-asr-local-download-source',
+                  l.settingsAsrLocalDownloadSourceLabel,
+                  l.settingsAsrLocalDownloadSourceAuto,
+                ),
+              ]) {
+                final button = find.byKey(ValueKey(key));
+                final title = find.text(label);
+                final labelStyle = tester.widget<Text>(title).style!;
+                expect(labelStyle.fontSize, 13);
+                expect(labelStyle.height, 18 / 13);
+                expect(labelStyle.fontWeight, FontWeight.w500);
+                final controlRect = tester.getRect(button);
+                final titleRect = tester.getRect(title);
+                expect(titleRect.left, group.left + 16);
+                expect(controlRect.right, group.right - 16);
+                if (wide) {
+                  expect(titleRect.width, 144);
+                  expect(controlRect.left - titleRect.right, 16);
+                  expect(controlRect.center.dy, titleRect.center.dy);
+                } else {
+                  expect(controlRect.left, titleRect.left);
+                  expect(controlRect.top - titleRect.bottom, 4);
+                }
+                final plate = tester.widget<Material>(
+                  find.ancestor(of: button, matching: find.byType(Material)).first,
+                );
+                expect(plate.color, colors.segmentThumb);
+                final shape = plate.shape! as RoundedRectangleBorder;
+                expect(shape.side, BorderSide(color: colors.border));
+                expect(shape.borderRadius, BorderRadius.circular(6));
+                expectRenderedValue(
+                  find.descendant(of: button, matching: find.text(value)),
+                );
+              }
+              expect(tester.takeException(), isNull, reason: '$size at $scale');
+            }
+          }
+
+          // The overlay follows a separate Material route. Check its actual
+          // text style too, including an option that is not selected.
+          await _tapKey(tester, 'settings-asr-local-offline-model-selector');
+          expectRenderedValue(find.text(l.settingsAsrLocalOfflineModelFollow).last);
+          expectRenderedValue(find.text('Qwen3-ASR-0.6B').last);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets('ASR reflow preserves an active edit and its selection', (
+    tester,
+  ) async {
+    final doc = AsrProfilesDocument(
+      activeProfileId: AsrLocalEngineOptions.profileId,
+      profiles: <AsrProfile>[_localProfile()],
+    );
+    await tester.runAsync(() => _seedService(doc));
+    await _pumpScreen(
+      tester,
+      controller: _controllerWith(doc),
+      modelStore: _FakeModelStore()..setReady('qwen3-asr-0.6b-8bit'),
+      size: const Size(528, 900),
+    );
+    await _tapKey(tester, 'settings-asr-local-advanced-toggle');
+    const key = ValueKey('settings-asr-local-idle-seconds');
+    await _enterField(tester, key, '123');
+    final field = _textField(key);
+    final original = tester.state(find.descendant(
+      of: field,
+      matching: find.byType(EditableText),
+    ));
+    const selection = TextSelection(baseOffset: 1, extentOffset: 2);
+    tester.widget<TextField>(field).controller!.selection = selection;
+    await tester.pump();
+    final width = tester.getSize(field).width;
+
+    tester.view.physicalSize = const Size(527, 900);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(field).width, greaterThan(width));
+    final edited = tester.widget<TextField>(field);
+    expect(original.mounted, isTrue);
+    expect(edited.focusNode!.hasFocus, isTrue);
+    expect(edited.controller!.text, '123');
+    expect(edited.controller!.selection, selection);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'local panel offline file model dropdown persists dedicated offlineModelId and resets to follow active model',

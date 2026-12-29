@@ -858,13 +858,9 @@ class _AsrSectionState extends State<_AsrSection> {
               const SizedBox(height: AppSpacing.sm),
               Text(
                 l.settingsAsrLocalDeleteInUseWarning(model.displayName),
-                key: const ValueKey(
-                  'settings-asr-local-delete-in-use-warning',
-                ),
-                style: TextStyle(
+                key: const ValueKey('settings-asr-local-delete-in-use-warning'),
+                style: AppType.secondary.copyWith(
                   color: context.appColors.warning,
-                  fontSize: 12,
-                  height: 1.3,
                 ),
               ),
             ],
@@ -1337,10 +1333,8 @@ class _AsrSectionState extends State<_AsrSection> {
             child: Text(
               l.settingsAsrProfileUnsupportedSchema,
               key: const ValueKey('settings-asr-profiles-unsupported'),
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.warning,
-                fontSize: 12,
-                height: 1.3,
               ),
             ),
           ),
@@ -1350,10 +1344,8 @@ class _AsrSectionState extends State<_AsrSection> {
             child: Text(
               l.settingsAsrProfileCorrupt,
               key: const ValueKey('settings-asr-profiles-corrupt'),
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.warning,
-                fontSize: 12,
-                height: 1.3,
               ),
             ),
           ),
@@ -1366,10 +1358,8 @@ class _AsrSectionState extends State<_AsrSection> {
                 Text(
                   l.settingsAsrProfileBlocked,
                   key: const ValueKey('settings-asr-profiles-blocked'),
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: context.appColors.warning,
-                    fontSize: 12,
-                    height: 1.3,
                   ),
                 ),
                 Wrap(
@@ -1409,11 +1399,8 @@ class _AsrSectionState extends State<_AsrSection> {
       maintainState: true,
       title: Text(
         l.settingsAsrAdvancedOptions,
-        style: TextStyle(
+        style: AppType.rowTitle.copyWith(
           color: context.appColors.textSecondary,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          height: 1.3,
         ),
       ),
       children: [
@@ -1421,26 +1408,20 @@ class _AsrSectionState extends State<_AsrSection> {
           key: const ValueKey('settings-asr-local-settings'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SizedBox(
-                width: 140,
-                child: _AsrField(
-                  key: const ValueKey('settings-asr-local-idle-seconds'),
-                  controller: _localIdleSeconds,
-                  label: l.settingsAsrLocalIdleLabel,
-                  hint: l.asrSettingsDefaultHint(
-                    AsrLocalEngineOptions.defaultIdleTimeoutSeconds,
-                  ),
-                  keyboardType: TextInputType.number,
-                  errorText: _localIdleError,
-                  onChanged: (_) {
-                    setState(() {
-                      if (_localIdleError != null) _localIdleError = null;
-                    });
-                  },
-                ),
+            _AsrField(
+              key: const ValueKey('settings-asr-local-idle-seconds'),
+              controller: _localIdleSeconds,
+              label: l.settingsAsrLocalIdleLabel,
+              hint: l.asrSettingsDefaultHint(
+                AsrLocalEngineOptions.defaultIdleTimeoutSeconds,
               ),
+              keyboardType: TextInputType.number,
+              errorText: _localIdleError,
+              onChanged: (_) {
+                setState(() {
+                  if (_localIdleError != null) _localIdleError = null;
+                });
+              },
             ),
             if (supportsContext) ...[
               const SizedBox(height: AppSpacing.sm),
@@ -1455,10 +1436,8 @@ class _AsrSectionState extends State<_AsrSection> {
               Text(
                 l.settingsAsrLocalContextHelp,
                 key: const ValueKey('settings-asr-local-context-help'),
-                style: TextStyle(
+                style: AppType.secondary.copyWith(
                   color: context.appColors.textMuted,
-                  fontSize: 11,
-                  height: 1.3,
                 ),
               ),
             ],
@@ -1533,163 +1512,65 @@ class _AsrSectionState extends State<_AsrSection> {
           Text(
             l.settingsAsrLocalModelUpgraded,
             key: const ValueKey('settings-asr-local-model-upgraded'),
-            style: TextStyle(
-              color: context.appColors.warning,
-              fontSize: 12,
-              height: 1.3,
-            ),
+            style: AppType.secondary.copyWith(color: context.appColors.warning),
           ),
           const SizedBox(height: AppSpacing.xs),
         ],
-        if (selectedReady)
-          Row(
-            children: [
-              Expanded(
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    isDense: true,
-                    labelText: l.settingsAsrLocalCurrentBadge,
-                    border: const OutlineInputBorder(
-                      borderRadius: AppRadius.controlBorder,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                      vertical: AppSpacing.xs,
-                    ),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      key: const ValueKey('settings-asr-local-model-selector'),
-                      value: readyIds.contains(selectedModel!.id)
-                          ? selectedModel.id
-                          : null,
-                      isExpanded: true,
-                      isDense: true,
-                      items: [
-                        for (final model in readyModels)
-                          DropdownMenuItem<String>(
-                            value: model.id,
-                            child: Text(
-                              model.displayName,
-                              key: ValueKey(
-                                'settings-asr-local-current-model-name',
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: _busy
-                          ? null
-                          : (next) {
-                              if (next == null || next == selectedModel.id) {
-                                return;
-                              }
-                              unawaited(
-                                _persistLocalEngineProfile(
-                                  modelId: next,
-                                  activate: true,
-                                ),
-                              );
-                            },
-                    ),
-                  ),
+        if (selectedReady || readyModels.isNotEmpty) ...[
+          _SettingsDropdown<String>(
+            controlKey: const ValueKey('settings-asr-local-model-selector'),
+            label: l.settingsAsrLocalCurrentBadge,
+            value: selectedReady && readyIds.contains(selectedModel!.id)
+                ? selectedModel.id
+                : null,
+            hint: selectedReady ? null : l.settingsAsrLocalSelectModelHint,
+            items: [
+              for (final model in readyModels)
+                _settingsOption(
+                  context,
+                  model.id,
+                  model.displayName,
+                  key: selectedReady
+                      ? const ValueKey('settings-asr-local-current-model-name')
+                      : null,
                 ),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                l.settingsAsrLocalStatusReady,
-                key: const ValueKey('settings-asr-local-ready-status'),
-                style: TextStyle(
-                  color: context.appColors.success,
-                  fontSize: 12,
-                  height: 1.3,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
             ],
-          )
-        else ...[
-          if (readyModels.isNotEmpty) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: InputDecorator(
-                    decoration: InputDecoration(
-                      isDense: true,
-                      labelText: l.settingsAsrLocalCurrentBadge,
-                      border: const OutlineInputBorder(
-                        borderRadius: AppRadius.controlBorder,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm,
-                        vertical: AppSpacing.xs,
-                      ),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        key: const ValueKey(
-                          'settings-asr-local-model-selector',
-                        ),
-                        value: null,
-                        hint: Text(
-                          l.settingsAsrLocalSelectModelHint,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        isExpanded: true,
-                        isDense: true,
-                        items: [
-                          for (final model in readyModels)
-                            DropdownMenuItem<String>(
-                              value: model.id,
-                              child: Text(
-                                model.displayName,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                        onChanged: _busy
-                            ? null
-                            : (next) {
-                                if (next == null) return;
-                                unawaited(
-                                  _persistLocalEngineProfile(
-                                    modelId: next,
-                                    activate: true,
-                                  ),
-                                );
-                              },
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                if (selectedModel != null && selectedState != null)
-                  Flexible(
-                    child: Text(
-                      _localStatusLabel(selectedModel, selectedState, l),
-                      key: const ValueKey('settings-asr-local-ready-status'),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                      textAlign: TextAlign.end,
-                      style: TextStyle(
-                        color: context.appColors.textSecondary,
-                        fontSize: 12,
-                        height: 1.3,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+            onChanged: _busy
+                ? null
+                : (next) {
+                    if (next == null ||
+                        (selectedReady && next == selectedModel?.id)) {
+                      return;
+                    }
+                    unawaited(
+                      _persistLocalEngineProfile(modelId: next, activate: true),
+                    );
+                  },
+          ),
+          if (selectedModel != null && selectedState != null) ...[
             const SizedBox(height: AppSpacing.xs),
+            Text(
+              selectedReady
+                  ? l.settingsAsrLocalStatusReady
+                  : _localStatusLabel(selectedModel, selectedState, l),
+              key: const ValueKey('settings-asr-local-ready-status'),
+              textAlign: TextAlign.end,
+              style: AppType.secondary.copyWith(
+                color: selectedReady
+                    ? context.appColors.success
+                    : context.appColors.textSecondary,
+              ),
+            ),
           ],
+        ],
+        if (!selectedReady) ...[
+          if (readyModels.isNotEmpty) const SizedBox(height: AppSpacing.xs),
           if (missingSelectedCustomModel) ...[
             Text(
               l.settingsAsrLocalActiveModelMissing(selectedModel.displayName),
               key: const ValueKey('settings-asr-local-active-missing'),
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.warning,
-                fontSize: 12,
-                height: 1.3,
               ),
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -1697,11 +1578,8 @@ class _AsrSectionState extends State<_AsrSection> {
               Text(
                 _localStatusLabel(selectedModel, selectedState, l),
                 key: ValueKey('settings-asr-local-status-${selectedModel.id}'),
-                style: TextStyle(
+                style: AppType.rowTitle.copyWith(
                   color: context.appColors.textSecondary,
-                  fontSize: 12,
-                  height: 1.3,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
               const SizedBox(height: AppSpacing.xxs),
@@ -1741,8 +1619,10 @@ class _AsrSectionState extends State<_AsrSection> {
                     key: ValueKey(
                       'settings-asr-local-download-active-${selectedModel.id}',
                     ),
-                    onPressed: _busy ? null : () => _downloadModel(selectedModel),
-                    icon: const Icon(Icons.download, size: 16),
+                    onPressed: _busy
+                        ? null
+                        : () => _downloadModel(selectedModel),
+                    icon: const Icon(Icons.download_rounded, size: 16),
                     label: Text(
                       l.settingsAsrLocalDownloadModelAction(
                         selectedModel.displayName,
@@ -1764,10 +1644,8 @@ class _AsrSectionState extends State<_AsrSection> {
                 Text(
                   _localModelErrorText(selectedState!.error, l),
                   key: ValueKey('settings-asr-local-error-${selectedModel.id}'),
-                  style: TextStyle(
-                    color: context.appColors.danger,
-                    fontSize: 12,
-                    height: 1.3,
+                  style: AppType.secondary.copyWith(
+                    color: context.appColors.dangerText,
                   ),
                 ),
               ],
@@ -1786,11 +1664,8 @@ class _AsrSectionState extends State<_AsrSection> {
             Text(
               _localStatusLabel(defaultModel, defaultState, l),
               key: ValueKey('settings-asr-local-status-${defaultModel.id}'),
-              style: TextStyle(
+              style: AppType.rowTitle.copyWith(
                 color: context.appColors.textSecondary,
-                fontSize: 12,
-                height: 1.3,
-                fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: AppSpacing.xxs),
@@ -1824,7 +1699,7 @@ class _AsrSectionState extends State<_AsrSection> {
               child: FilledButton.icon(
                 key: const ValueKey('settings-asr-local-download-recommended'),
                 onPressed: _busy ? null : _downloadRecommendedModel,
-                icon: const Icon(Icons.download, size: 16),
+                icon: const Icon(Icons.download_rounded, size: 16),
                 label: Text(
                   l.settingsAsrLocalDownloadRecommended(
                     defaultModel.displayName,
@@ -1838,88 +1713,58 @@ class _AsrSectionState extends State<_AsrSection> {
               Text(
                 _localModelErrorText(defaultState.error, l),
                 key: ValueKey('settings-asr-local-error-${defaultModel.id}'),
-                style: TextStyle(
-                  color: context.appColors.danger,
-                  fontSize: 12,
-                  height: 1.3,
+                style: AppType.secondary.copyWith(
+                  color: context.appColors.dangerText,
                 ),
               ),
             ],
           ],
         ],
         if (readyModels.isNotEmpty || offlineMissing) ...[
-          const SizedBox(height: AppSpacing.sm),
-          InputDecorator(
-            decoration: InputDecoration(
-              isDense: true,
-              labelText: l.settingsAsrLocalOfflineModelLabel,
-              border: const OutlineInputBorder(
-                borderRadius: AppRadius.controlBorder,
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm,
-                vertical: AppSpacing.xs,
-              ),
+          const SizedBox(height: AppSpacing.md),
+          _SettingsDropdown<String>(
+            controlKey: const ValueKey(
+              'settings-asr-local-offline-model-selector',
             ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                key: const ValueKey('settings-asr-local-offline-model-selector'),
-                value:
-                    (_localOfflineModelId != null &&
-                        _localOfflineModelId != _localModelId)
-                    ? _localOfflineModelId!
-                    : '',
-                isExpanded: true,
-                isDense: true,
-                items: [
-                  DropdownMenuItem<String>(
-                    value: '',
-                    child: Text(
-                      l.settingsAsrLocalOfflineModelFollow,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+            label: l.settingsAsrLocalOfflineModelLabel,
+            value:
+                (_localOfflineModelId != null &&
+                    _localOfflineModelId != _localModelId)
+                ? _localOfflineModelId!
+                : '',
+            items: [
+              _settingsOption(
+                context,
+                '',
+                l.settingsAsrLocalOfflineModelFollow,
+              ),
+              if (offlineMissing)
+                _settingsOption(
+                  context,
+                  _localOfflineModelId!,
+                  l.settingsAsrLocalOfflineModelMissingOption(
+                    missingOfflineName,
                   ),
-                  if (offlineMissing)
-                    DropdownMenuItem<String>(
-                      value: _localOfflineModelId!,
-                      child: Text(
-                        l.settingsAsrLocalOfflineModelMissingOption(
-                          missingOfflineName,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: context.appColors.warning),
-                      ),
-                    ),
-                  for (final model in readyModels)
-                    DropdownMenuItem<String>(
-                      value: model.id,
-                      child: Text(
-                        model.displayName,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: _busy
-                    ? null
-                    : (next) {
-                        if (next == null) return;
-                        if (offlineMissing && next == _localOfflineModelId) {
-                          return;
-                        }
-                        unawaited(_selectOfflineModel(next));
-                      },
-              ),
-            ),
+                  color: context.appColors.warning,
+                ),
+              for (final model in readyModels)
+                _settingsOption(context, model.id, model.displayName),
+            ],
+            onChanged: _busy
+                ? null
+                : (next) {
+                    if (next == null) return;
+                    if (offlineMissing && next == _localOfflineModelId) return;
+                    unawaited(_selectOfflineModel(next));
+                  },
           ),
           if (offlineMissing) ...[
             const SizedBox(height: AppSpacing.xxs),
             Text(
               l.settingsAsrLocalOfflineModelMissingNotice(missingOfflineName),
               key: const ValueKey('settings-asr-local-offline-missing-notice'),
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.warning,
-                fontSize: 12,
-                height: 1.3,
               ),
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -1945,7 +1790,7 @@ class _AsrSectionState extends State<_AsrSection> {
                     onPressed: _busy
                         ? null
                         : () => _downloadModel(missingOfflineModel),
-                    icon: const Icon(Icons.download, size: 16),
+                    icon: const Icon(Icons.download_rounded, size: 16),
                     label: Text(
                       l.settingsAsrLocalDownloadModelAction(
                         missingOfflineModel.displayName,
@@ -1956,64 +1801,42 @@ class _AsrSectionState extends State<_AsrSection> {
               ],
             ),
           ],
-          const SizedBox(height: AppSpacing.xxs),
+          const SizedBox(height: AppSpacing.xs),
           Text(
             l.settingsAsrLocalOfflineModelHelp,
             key: const ValueKey('settings-asr-local-offline-model-help'),
-            style: TextStyle(
+            style: AppType.secondary.copyWith(
               color: context.appColors.textMuted,
-              fontSize: 11,
-              height: 1.3,
             ),
           ),
         ],
-        const SizedBox(height: AppSpacing.sm),
-        InputDecorator(
-          decoration: InputDecoration(
-            isDense: true,
-            labelText: l.settingsAsrLocalDownloadSourceLabel,
-            border: const OutlineInputBorder(
-              borderRadius: AppRadius.controlBorder,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.sm,
-              vertical: AppSpacing.xs,
-            ),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<TranscriptionModelDownloadSource>(
-              key: const ValueKey('settings-asr-local-download-source'),
-              value: _localDownloadSource,
-              isExpanded: true,
-              isDense: true,
-              items: [
-                for (final source in TranscriptionModelDownloadSource.values)
-                  DropdownMenuItem<TranscriptionModelDownloadSource>(
-                    value: source,
-                    child: Text(
-                      _localDownloadSourceLabel(source, l),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: _busy
-                  ? null
-                  : (next) {
-                      if (next == null || next == _localDownloadSource) return;
-                      unawaited(_selectDownloadSource(next));
-                    },
-            ),
-          ),
+        const SizedBox(height: AppSpacing.md),
+        _SettingsDropdown<TranscriptionModelDownloadSource>(
+          controlKey: const ValueKey('settings-asr-local-download-source'),
+          label: l.settingsAsrLocalDownloadSourceLabel,
+          value: _localDownloadSource,
+          items: [
+            for (final source in TranscriptionModelDownloadSource.values)
+              _settingsOption(
+                context,
+                source,
+                _localDownloadSourceLabel(source, l),
+              ),
+          ],
+          onChanged: _busy
+              ? null
+              : (next) {
+                  if (next == null || next == _localDownloadSource) return;
+                  unawaited(_selectDownloadSource(next));
+                },
         ),
         if (_localDownloadSource == TranscriptionModelDownloadSource.auto) ...[
-          const SizedBox(height: AppSpacing.xxs),
+          const SizedBox(height: AppSpacing.xs),
           Text(
             l.settingsAsrLocalDownloadSourceAutoHint,
             key: const ValueKey('settings-asr-local-download-source-hint'),
-            style: TextStyle(
+            style: AppType.secondary.copyWith(
               color: context.appColors.textMuted,
-              fontSize: 11,
-              height: 1.3,
             ),
           ),
         ],
@@ -2055,10 +1878,8 @@ class _AsrSectionState extends State<_AsrSection> {
           const SizedBox(height: AppSpacing.xxs),
           Text(
             l.settingsAsrLocalMirrorHelp,
-            style: TextStyle(
+            style: AppType.secondary.copyWith(
               color: context.appColors.textMuted,
-              fontSize: 11,
-              height: 1.3,
             ),
           ),
         ],
@@ -2084,10 +1905,8 @@ class _AsrSectionState extends State<_AsrSection> {
                 Text(
                   l.settingsAsrLocalEngineStatus(stateLabel),
                   key: const ValueKey('settings-asr-local-engine-status'),
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: context.appColors.textSecondary,
-                    fontSize: 12,
-                    height: 1.3,
                   ),
                 ),
                 OutlinedButton(
@@ -2159,7 +1978,7 @@ class _AsrSectionState extends State<_AsrSection> {
                         ),
                       );
                     },
-              icon: const Icon(Icons.tune, size: 16),
+              icon: const Icon(Icons.tune_rounded, size: 16),
               label: Text(
                 l.settingsAsrManageModels(
                   readyModels.length,
@@ -2230,7 +2049,7 @@ class _AsrSectionState extends State<_AsrSection> {
     return Text(
       label,
       key: ValueKey('settings-asr-profile-status-${profile.id}'),
-      style: TextStyle(color: color, fontSize: 12, height: 1.3),
+      style: AppType.secondary.copyWith(color: color),
     );
   }
 
@@ -2327,7 +2146,7 @@ class _AsrSectionState extends State<_AsrSection> {
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.graphic_eq, size: 18),
+                    : const Icon(Icons.graphic_eq_rounded, size: 18),
               ),
             IconButton(
               key: ValueKey('settings-asr-profile-edit-${profile.id}'),
@@ -2395,7 +2214,7 @@ class _AsrSectionState extends State<_AsrSection> {
               ),
             ),
             onPressed: _busy ? null : () => _openProfileDialog(),
-            icon: const Icon(Icons.add, size: 16),
+            icon: const Icon(Icons.add_rounded, size: 16),
             label: Text(l.settingsAsrAddProfile),
           ),
         ),
@@ -2434,10 +2253,8 @@ class _AsrSectionState extends State<_AsrSection> {
           Text(
             reason,
             key: const ValueKey('settings-asr-auto-reason'),
-            style: TextStyle(
+            style: AppType.secondary.copyWith(
               color: context.appColors.textSecondary,
-              fontSize: 12,
-              height: 1.3,
             ),
           ),
           if (availability.canRecheck) ...[
@@ -2511,6 +2328,7 @@ class _AsrSectionState extends State<_AsrSection> {
                       children: [
                         _buildStatusBanners(l),
                         AdaptiveSegmented<_AsrModeChoice>(
+                          widthMode: SegmentWidth.fill,
                           controlKey: const ValueKey(
                             'settings-asr-mode-choice',
                           ),
@@ -2538,15 +2356,13 @@ class _AsrSectionState extends State<_AsrSection> {
                                   }
                                 },
                         ),
-                        const SizedBox(height: AppSpacing.sm),
+                        const SizedBox(height: AppSpacing.md),
                         if (mode == _AsrModeChoice.off)
                           Text(
                             l.settingsAsrOffNote,
                             key: const ValueKey('settings-asr-off-note'),
-                            style: TextStyle(
+                            style: AppType.secondary.copyWith(
                               color: context.appColors.textSecondary,
-                              fontSize: 12,
-                              height: 1.3,
                             ),
                           )
                         else ...[
@@ -2636,10 +2452,8 @@ class _AsrTestResultPanel extends StatelessWidget {
             child: SingleChildScrollView(
               child: SelectableText(
                 text,
-                style: TextStyle(
+                style: AppType.body.copyWith(
                   color: context.appColors.textPrimary,
-                  fontSize: 13,
-                  height: 1.35,
                 ),
               ),
             ),
@@ -2647,10 +2461,10 @@ class _AsrTestResultPanel extends StatelessWidget {
         else
           Text(
             result.message,
-            style: TextStyle(
-              color: success ? context.appColors.textSecondary : context.appColors.warning,
-              fontSize: 12,
-              height: 1.3,
+            style: AppType.secondary.copyWith(
+              color: success
+                  ? context.appColors.textSecondary
+                  : context.appColors.warning,
             ),
           ),
         if (success)
@@ -2658,10 +2472,8 @@ class _AsrTestResultPanel extends StatelessWidget {
             padding: const EdgeInsets.only(top: AppSpacing.xxs),
             child: Text(
               context.l10n.asrSettingsTestResultHint,
-              style: TextStyle(
+              style: AppType.secondary.copyWith(
                 color: context.appColors.textMuted,
-                fontSize: 12,
-                height: 1.3,
               ),
             ),
           ),
@@ -2757,43 +2569,42 @@ class _AsrFieldState extends State<_AsrField> {
     final errorText = widget.errorText;
     final onChanged = widget.onChanged;
     final suffixIcon = widget.suffixIcon;
-    return TextField(
-      controller: controller,
-      focusNode: _focusNode,
-      enabled: widget.enabled,
-      obscureText: builtInObscure,
-      maxLines: allowMultiline ? null : 1,
-      enableSuggestions: !maskedHidden,
-      autocorrect: !maskedHidden,
-      keyboardType: widget.keyboardType,
-      onChanged: onChanged,
-      style: const TextStyle(fontSize: 13),
-      decoration: InputDecoration(
-        isDense: true,
-        label: Tooltip(
-          message: widget.label,
-          child: Text(
-            widget.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+    return _SettingsFieldRow(
+      label: widget.label,
+      child: TextField(
+        controller: controller,
+        focusNode: _focusNode,
+        enabled: widget.enabled,
+        obscureText: builtInObscure,
+        maxLines: allowMultiline ? null : 1,
+        enableSuggestions: !maskedHidden,
+        autocorrect: !maskedHidden,
+        keyboardType: widget.keyboardType,
+        onChanged: onChanged,
+        style: AppType.body.copyWith(color: context.appColors.textBody),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: widget.hint,
+          hintMaxLines: 1,
+          errorText: errorText,
+          errorMaxLines: 3,
+          hintStyle: AppType.secondary.copyWith(
+            color: context.appColors.textSecondary,
           ),
-        ),
-        hintText: widget.hint,
-        hintMaxLines: 1,
-        errorText: errorText,
-        errorMaxLines: 3,
-        hintStyle: const TextStyle(fontSize: 12),
-        border: const OutlineInputBorder(borderRadius: AppRadius.controlBorder),
-        suffixIcon: suffixIcon,
-        suffixIconConstraints: suffixIcon == null
-            ? null
-            : const BoxConstraints(
-                minWidth: AppLayout.controlMd,
-                minHeight: AppLayout.controlMd,
-              ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.sm,
+          border: const OutlineInputBorder(
+            borderRadius: AppRadius.controlBorder,
+          ),
+          suffixIcon: suffixIcon,
+          suffixIconConstraints: suffixIcon == null
+              ? null
+              : const BoxConstraints(
+                  minWidth: AppLayout.controlMd,
+                  minHeight: AppLayout.controlMd,
+                ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.sm,
+          ),
         ),
       ),
     );

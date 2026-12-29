@@ -109,7 +109,7 @@ class AppSidebar extends StatelessWidget {
                   children: [
                     _SidebarItem(
                       key: const ValueKey('nav-home'),
-                      icon: Icons.home_rounded,
+                      icon: Icons.home_outlined,
                       label: l.navHome,
                       selected: index == 0,
                       onTap: () => onSelect(0),
@@ -118,7 +118,7 @@ class AppSidebar extends StatelessWidget {
                     ),
                     _SidebarItem(
                       key: const ValueKey('nav-device'),
-                      icon: Icons.devices_rounded,
+                      icon: Icons.devices_outlined,
                       label: l.navDevice,
                       selected: index == 1,
                       onTap: () => onSelect(1),
@@ -127,7 +127,7 @@ class AppSidebar extends StatelessWidget {
                     ),
                     _SidebarItem(
                       key: const ValueKey('nav-settings'),
-                      icon: Icons.settings_rounded,
+                      icon: Icons.settings_outlined,
                       label: l.navSettings,
                       selected: index == 2,
                       onTap: () => onSelect(2),
@@ -210,7 +210,7 @@ class _SidebarItem extends StatefulWidget {
   final bool selected;
   final VoidCallback onTap;
 
-  /// Trailing 11 pt count; zero renders nothing (an empty library is quiet).
+  /// Trailing 12 pt count; zero renders nothing (an empty library is quiet).
   final int count;
 
   /// Key placed on the count text, only mounted when [count] > 0.
@@ -276,11 +276,8 @@ class _SidebarItemState extends State<_SidebarItem> {
                               widget.label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: AppType.rowTitle.copyWith(
-                                color: color,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
+                              style: (selected ? AppType.rowTitle : AppType.body).copyWith(
+                                color: selected ? context.appColors.accentHover : context.appColors.textBody,
                               ),
                             ),
                           ),
@@ -386,9 +383,8 @@ class _SidebarDeviceCard extends StatelessWidget {
                             name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppType.secondary.copyWith(
+                            style: AppType.rowTitle.copyWith(
                               color: colors.textPrimary,
-                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),

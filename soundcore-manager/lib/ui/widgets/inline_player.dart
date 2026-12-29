@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -51,14 +53,13 @@ class InlinePlayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = context.l10n;
     final c = context.watch<RecorderController>();
+    final colors = context.appColors;
     final loaded = c.playingPath == path;
     final playing = loaded && c.isPlaying;
     // The library row already knows the file's duration before playback; the
     // detail transport should not hide it until the player loads.
     final total = loaded ? c.duration : c.localDurationForPath(path);
     final duration = c.duration;
-
-    Widget timeText(String value) => Text(value, style: AppType.meta.copyWith(color: context.appColors.textMuted));
 
     // Position ticks are a narrow signal: only this transport repaints for
     // them, while the library/shell trees that watch the controller do not.
@@ -80,64 +81,61 @@ class InlinePlayer extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                timeText(loaded ? _fmt(position) : _fmt(Duration.zero)),
-                Expanded(
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 6,
-                      ),
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 10,
-                      ),
-                      activeTrackColor: context.appColors.accent,
-                      inactiveTrackColor: context.appColors.borderStrong,
-                      thumbColor: context.appColors.accent,
-                      overlayColor: context.appColors.accent.withValues(alpha: 0.12),
+            _timeRow(
+              elapsed: loaded ? position : Duration.zero,
+              total: total,
+              slider: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3,
+                  thumbShape: const _Playhead(),
+                  thumbSize: const WidgetStatePropertyAll(Size(3, 16)),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 10,
+                  ),
+                  activeTrackColor: colors.wavePlayed,
+                  inactiveTrackColor: colors.waveIdle,
+                  disabledInactiveTrackColor: colors.waveIdle,
+                  disabledThumbColor: colors.iconMuted,
+                  thumbColor: colors.accentHover,
+                  overlayColor: colors.accent.withValues(alpha: 0.12),
+                ),
+                // Merge the slider with its gesture overlay so the progress
+                // node keeps the label, value, and slider flag together.
+                child: MergeSemantics(
+                  child: Slider(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.xs,
                     ),
-                    // Merge the slider with its gesture overlay so the progress
-                    // node keeps the label, value, and slider flag together.
-                    child: MergeSemantics(
-                      child: Slider(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.md,
-                          vertical: AppSpacing.xs,
-                        ),
-                        label: l.playerProgressLabel,
-                        showValueIndicator: ShowValueIndicator.never,
-                        semanticFormatterCallback: (value) {
-                          final totalMs = c.duration.inMilliseconds > 0
-                              ? c.duration.inMilliseconds
-                              : 0;
-                          final position = Duration(
-                            milliseconds: (value * totalMs).round(),
-                          );
-                          final knownTotal = c.playingPath == path
-                              ? c.duration
-                              : c.localDurationForPath(path);
-                          return '${_fmt(position)} / '
-                              '${knownTotal == null ? '--:--' : _fmt(knownTotal)}';
-                        },
-                        value: progress,
-                        onChanged: canSeek
-                            ? (v) {
-                                final totalMs = c.duration.inMilliseconds > 0
-                                    ? c.duration.inMilliseconds
-                                    : 1;
-                                c.seekTo(
-                                  Duration(milliseconds: (v * totalMs).round()),
-                                );
-                              }
-                            : null,
-                      ),
-                    ),
+                    label: l.playerProgressLabel,
+                    showValueIndicator: ShowValueIndicator.never,
+                    semanticFormatterCallback: (value) {
+                      final totalMs = c.duration.inMilliseconds > 0
+                          ? c.duration.inMilliseconds
+                          : 0;
+                      final position = Duration(
+                        milliseconds: (value * totalMs).round(),
+                      );
+                      final knownTotal = c.playingPath == path
+                          ? c.duration
+                          : c.localDurationForPath(path);
+                      return '${_fmt(position)} / '
+                          '${knownTotal == null ? '--:--' : _fmt(knownTotal)}';
+                    },
+                    value: progress,
+                    onChanged: canSeek
+                        ? (v) {
+                            final totalMs = c.duration.inMilliseconds > 0
+                                ? c.duration.inMilliseconds
+                                : 1;
+                            c.seekTo(
+                              Duration(milliseconds: (v * totalMs).round()),
+                            );
+                          }
+                        : null,
                   ),
                 ),
-                timeText(total == null ? '--:--' : _fmt(total)),
-              ],
+              ),
             ),
             // §6.4 transport order: the primary play control starts at the
             // content column's left edge; the secondary rate chip ends at its
@@ -152,9 +150,9 @@ class InlinePlayer extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    // The 36 pt disc keeps a 40 pt pointer and focus target.
                     Material(
-                      color: context.appColors.accent,
-                      shape: const CircleBorder(),
+                      type: MaterialType.transparency,
                       child: InkWell(
                         customBorder: const CircleBorder(),
                         onTap: () => toggleLocalPlayback(
@@ -170,12 +168,23 @@ class InlinePlayer extends StatelessWidget {
                             message: playing
                                 ? l.playerPauseTooltip
                                 : l.playerPlayTooltip,
-                            child: Icon(
-                              playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              color: context.appColors.onAccent,
-                              size: 24,
+                            child: Center(
+                              child: Ink(
+                                key: const ValueKey('player-play-disc'),
+                                width: 36,
+                                height: 36,
+                                decoration: BoxDecoration(
+                                  color: colors.accent,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  playing
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  color: colors.onAccent,
+                                  size: 24,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -207,32 +216,36 @@ class InlinePlayer extends StatelessWidget {
                     for (final speed in RecorderController.playbackSpeeds)
                       PopupMenuItem(
                         value: speed,
-                        child: Text(_speedLabel(speed)),
+                        child: Text(_speedLabel(speed), style: AppType.body),
                       ),
                   ],
                   child: Container(
-                    constraints: const BoxConstraints(minHeight: 32),
+                    constraints: const BoxConstraints(
+                      minWidth: 60,
+                      minHeight: 32,
+                    ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: AppSpacing.xs,
                     ),
                     decoration: BoxDecoration(
-                      color: context.appColors.surfaceAlt,
+                      color: colors.surfaceRaised,
                       borderRadius: AppRadius.controlBorder,
-                      border: Border.all(color: context.appColors.border),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           _speedLabel(c.playbackSpeed),
-                          style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
+                          style: AppType.button.copyWith(
+                            color: colors.accentHover,
+                          ),
                         ),
                         const SizedBox(width: AppSpacing.xxs),
                         Icon(
                           Icons.expand_more_rounded,
                           size: 18,
-                          color: context.appColors.textSecondary,
+                          color: colors.accentHover,
                         ),
                       ],
                     ),
@@ -245,6 +258,51 @@ class InlinePlayer extends StatelessWidget {
       },
     );
   }
+
+  Widget _timeRow({
+    required Duration elapsed,
+    required Duration? total,
+    required Widget slider,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final colors = context.appColors;
+        // Reserve a usable seek range even for multi-hour takes at 2×.
+        // Only shrink a readout if it would consume that range.
+        const minSeekWidth = 44 + 2 * AppSpacing.md;
+        final limit = math.max(0.0, (constraints.maxWidth - minSeekWidth) / 2);
+        Widget clock(String value, TextStyle style) => ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: limit),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(value, maxLines: 1, style: style),
+          ),
+        );
+
+        return Row(
+          children: [
+            clock(
+              _fmt(elapsed),
+              AppType.metaAction.copyWith(color: colors.accent),
+            ),
+            Expanded(child: slider),
+            clock(
+              total == null ? '--:--' : _fmt(total),
+              AppType.meta.copyWith(color: colors.textSecondary),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Use the compact track's original layout extent for the bar-shaped handle.
+class _Playhead extends HandleThumbShape {
+  const _Playhead();
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(3, 12);
 }
 
 class _IconBtn extends StatelessWidget {
@@ -261,7 +319,8 @@ class _IconBtn extends StatelessWidget {
       child: IconButton(
         onPressed: onPressed,
         icon: Icon(icon, size: 20),
-        color: onPressed == null ? context.appColors.textMuted : context.appColors.textPrimary,
+        color: context.appColors.accent,
+        disabledColor: context.appColors.iconMuted,
         style: IconButton.styleFrom(
           minimumSize: const Size.square(32),
           maximumSize: const Size.square(32),

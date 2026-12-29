@@ -21,6 +21,150 @@ void _showSettingsToast(BuildContext context, String text) {
     ..showSnackBar(SnackBar(content: Text(text)));
 }
 
+/// Use the field's available width, independent of the window and its rails.
+/// A 480 pt card has two 16 pt insets. Resizing or scaling text moves the
+/// label above the control so that the full line remains available to it.
+class _SettingsFieldRow extends StatelessWidget {
+  const _SettingsFieldRow({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = Text(
+      label,
+      style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = AppType.body.fontSize!;
+        final stack =
+            constraints.maxWidth < 480 - 2 * AppSpacing.lg ||
+            MediaQuery.textScalerOf(context).scale(size) > size;
+        // Keep the element path stable across resize so an active edit
+        // retains its focus, selection and composing range.
+        return Flex(
+          direction: stack ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: stack
+              ? CrossAxisAlignment.stretch
+              : CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: stack ? null : 144,
+              child: ExcludeSemantics(child: title),
+            ),
+            SizedBox(
+              width: stack ? 0 : AppSpacing.lg,
+              height: stack ? AppSpacing.xs : 0,
+            ),
+            Expanded(
+              flex: stack ? 0 : 1,
+              child: Semantics(label: label, child: child),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _SettingsMenuSurface extends StatelessWidget {
+  const _SettingsMenuSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return Material(
+      color: colors.segmentThumb,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppRadius.chipBorder,
+        side: BorderSide(color: colors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+}
+
+/// Keep the button and the overlay on the same body style. DropdownButton
+/// would otherwise fall back to Material's heavier titleMedium style.
+class _SettingsDropdown<T> extends StatelessWidget {
+  const _SettingsDropdown({
+    required this.controlKey,
+    required this.label,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    this.hint,
+  });
+
+  final Key controlKey;
+  final String label;
+  final T? value;
+  final List<DropdownMenuItem<T>> items;
+  final ValueChanged<T?>? onChanged;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final style = AppType.body.copyWith(color: colors.textBody);
+    return _SettingsFieldRow(
+      label: label,
+      child: _SettingsMenuSurface(
+        child: DropdownButtonHideUnderline(
+          child: Opacity(
+            opacity: onChanged == null ? AppOpacity.disabled : 1,
+            child: DropdownButton<T>(
+              key: controlKey,
+              value: value,
+              hint: hint == null
+                  ? null
+                  : Text(hint!, overflow: TextOverflow.ellipsis),
+              style: style,
+              dropdownColor: colors.segmentThumb,
+              borderRadius: AppRadius.chipBorder,
+              isExpanded: true,
+              isDense: true,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: AppSpacing.xs,
+              ),
+              icon: const Icon(Icons.unfold_more_rounded),
+              iconSize: 16,
+              iconEnabledColor: colors.textSecondary,
+              items: items,
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+DropdownMenuItem<T> _settingsOption<T>(
+  BuildContext context,
+  T value,
+  String label, {
+  Key? key,
+  Color? color,
+}) {
+  return DropdownMenuItem<T>(
+    value: value,
+    child: Text(
+      label,
+      key: key,
+      style: AppType.body.copyWith(color: color ?? context.appColors.textBody),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    ),
+  );
+}
+
 class _ThemeRow extends StatelessWidget {
   const _ThemeRow({required this.value, required this.onChanged});
 
@@ -49,10 +193,8 @@ class _ThemeRow extends StatelessWidget {
         const SizedBox(height: AppSpacing.xs),
         Text(
           l.settingsThemeSubtitle,
-          style: TextStyle(
+          style: AppType.secondary.copyWith(
             color: context.appColors.textSecondary,
-            fontSize: 12,
-            height: 1.3,
           ),
         ),
         const SizedBox(height: AppSpacing.sm),
@@ -101,63 +243,62 @@ class _LanguageRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final colors = context.appColors;
+    final style = AppType.body.copyWith(color: colors.textBody);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l.settingsLanguageTitle, style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary)),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                l.settingsLanguageSubtitle,
-                style: TextStyle(
-                  color: context.appColors.textSecondary,
-                  fontSize: 12,
-                  height: 1.3,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: AppSpacing.md),
-        SizedBox(
-          height: 40,
-          child: PopupMenuButton<AppLocale>(
-            key: const ValueKey('settings-app-locale'),
-            tooltip: l.settingsLanguageTitle,
-            initialValue: value,
-            padding: EdgeInsets.zero,
-            onSelected: (next) async {
-              final result = await onChanged(next);
-              if (!context.mounted || result.ok) return;
-              _showSettingsToast(context, result.message);
-            },
-            itemBuilder: (context) => [
-              for (final option in AppLocale.values)
-                PopupMenuItem<AppLocale>(
-                  key: ValueKey('settings-app-locale-${option.persistedName}'),
-                  value: option,
-                  child: Text(_labelFor(context, option)),
-                ),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(_labelFor(context, value), style: AppType.secondary.copyWith(color: context.appColors.textSecondary)),
-                  const SizedBox(width: AppSpacing.xs),
-                  Icon(
-                    Icons.arrow_drop_down,
-                    size: 18,
-                    color: context.appColors.textSecondary,
+        _SettingsFieldRow(
+          label: l.settingsLanguageTitle,
+          child: _SettingsMenuSurface(
+            child: PopupMenuButton<AppLocale>(
+              key: const ValueKey('settings-app-locale'),
+              tooltip: l.settingsLanguageTitle,
+              initialValue: value,
+              color: colors.segmentThumb,
+              padding: EdgeInsets.zero,
+              onSelected: (next) async {
+                final result = await onChanged(next);
+                if (!context.mounted || result.ok) return;
+                _showSettingsToast(context, result.message);
+              },
+              itemBuilder: (context) => [
+                for (final option in AppLocale.values)
+                  PopupMenuItem<AppLocale>(
+                    key: ValueKey(
+                      'settings-app-locale-${option.persistedName}',
+                    ),
+                    value: option,
+                    child: Text(_labelFor(context, option), style: style),
                   ),
-                ],
+              ],
+              child: Container(
+                constraints: const BoxConstraints(minHeight: AppLayout.controlMd),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: AppSpacing.xs,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(_labelFor(context, value), style: style),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Icon(
+                      Icons.unfold_more_rounded,
+                      size: 16,
+                      color: colors.textSecondary,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          l.settingsLanguageSubtitle,
+          style: AppType.secondary.copyWith(color: colors.textSecondary),
         ),
       ],
     );
@@ -199,10 +340,8 @@ class _SettingsSwitch extends StatelessWidget {
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   subtitle,
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: subtitleColor ?? context.appColors.textSecondary,
-                    fontSize: 12,
-                    height: 1.3,
                   ),
                 ),
               ],

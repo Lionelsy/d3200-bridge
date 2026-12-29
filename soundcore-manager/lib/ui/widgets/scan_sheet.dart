@@ -639,7 +639,7 @@ class _FoundDevicesPanel extends StatelessWidget {
             child: SelectableText(
               message,
               key: const ValueKey('scan-error-details'),
-              style: const TextStyle(fontSize: 13, height: 1.5),
+              style: AppType.body,
             ),
           ),
         ),
@@ -690,9 +690,7 @@ class _FoundDevicesPanel extends StatelessWidget {
                   const SizedBox(height: AppSpacing.sm),
                   Text(
                     connecting ? l.menuStateConnecting : l.scanFoundDevices,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
+                    style: AppType.rowTitle.copyWith(
                       color: connecting
                           ? context.appColors.accent
                           : context.appColors.textPrimary,
@@ -703,8 +701,7 @@ class _FoundDevicesPanel extends StatelessWidget {
                       padding: const EdgeInsets.only(top: AppSpacing.xs),
                       child: Text(
                         l.scanScanningMore,
-                        style: TextStyle(
-                          fontSize: 12,
+                        style: AppType.secondary.copyWith(
                           color: context.appColors.textMuted,
                         ),
                       ),
@@ -866,10 +863,7 @@ class _SheetDeviceTile extends StatelessWidget {
                     device.displayName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                    ),
+                    style: AppType.sectionTitle,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -880,8 +874,7 @@ class _SheetDeviceTile extends StatelessWidget {
                     subtitleText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
+                    style: AppType.meta.copyWith(
                       color: connecting
                           ? context.appColors.accent
                           : context.appColors.textMuted,
@@ -900,9 +893,7 @@ class _SheetDeviceTile extends StatelessWidget {
                         key: ValueKey('scan-device-tail-${device.id}'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
+                        style: AppType.metaAction.copyWith(
                           color: context.appColors.textSecondary,
                         ),
                       ),
@@ -911,11 +902,7 @@ class _SheetDeviceTile extends StatelessWidget {
                       key: ValueKey('scan-device-binding-${device.id}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: statusColor,
-                      ),
+                      style: AppType.metaAction.copyWith(color: statusColor),
                     ),
                   ],
                 ),

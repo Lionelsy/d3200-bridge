@@ -240,11 +240,10 @@ class StatusPill extends StatelessWidget {
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: textColor ?? color,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.2,
+            style: AppType.metaAction.copyWith(
+              color: textColor ?? (color == colors.danger || color == colors.record
+                  ? colors.dangerText
+                  : color == colors.iconMuted ? colors.textMuted : color),
             ),
           );
           return Row(
@@ -373,7 +372,9 @@ class InlineBanner extends StatelessWidget {
                       child: TextButton(
                         onPressed: onDetails,
                         style: TextButton.styleFrom(
-                          foregroundColor: tint,
+                          foregroundColor: tint == context.appColors.danger
+                              ? context.appColors.dangerText
+                              : tint,
                           minimumSize: const Size(0, AppLayout.controlMd),
                           padding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.sm,
@@ -449,7 +450,7 @@ class BatteryRing extends StatelessWidget {
         ),
         child: Padding(
           padding: EdgeInsets.all(size * 0.14),
-          // 13/11 pt inside a 64 pt ring fits at 1.3x; the box only absorbs
+          // 13/12 pt inside a 64 pt ring fits at 1.3x; the box only absorbs
           // larger accessibility scales instead of shrinking them.
           child: FittedBox(
             fit: BoxFit.scaleDown,
@@ -633,6 +634,8 @@ class AccentButton extends StatelessWidget {
         ? (c == context.appColors.record
               ? context.appColors.onRecord
               : context.appColors.onAccent)
+        : c == context.appColors.record || c == context.appColors.danger
+        ? context.appColors.dangerText
         : c;
     final compact = height <= AppLayout.controlMd;
     final child = Row(
@@ -725,21 +728,15 @@ class InfoRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: TextStyle(
-                color: context.appColors.textMuted,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-              ),
+              style: AppType.body.copyWith(color: context.appColors.textSecondary),
             ),
           ),
           Expanded(
             child: Text(
               value,
               textAlign: TextAlign.right,
-              style: TextStyle(
+              style: AppType.rowTitle.copyWith(
                 color: context.appColors.textPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
                 fontFeatures: [FontFeature.tabularFigures()],
               ),
             ),
@@ -811,16 +808,11 @@ class SectionLabel extends StatelessWidget {
         AppSpacing.xs,
         0,
         0,
-        AppSpacing.xs,
+        AppSpacing.sm,
       ),
       child: Text(
         text,
-        style: TextStyle(
-          color: context.appColors.textSecondary,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.1,
-        ),
+        style: AppType.overline.copyWith(color: context.appColors.textPrimary),
       ),
     );
   }

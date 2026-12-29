@@ -434,7 +434,7 @@ void main() {
     expect(find.byKey(const ValueKey('pause-recording')), findsOneWidget);
     expect(find.byKey(const ValueKey('stop-recording')), findsOneWidget);
     expect(find.byKey(const ValueKey('compact-player')), findsNothing);
-    // §6.5: the live pane uses the 88 pt hero, not the idle 52 pt header.
+    // §6.5: the live pane uses the 174 pt hero in place of the idle 52 pt header.
     final hero = find.byKey(const ValueKey('recording-detail-live-hero'));
     expect(hero, findsOneWidget);
     expect(

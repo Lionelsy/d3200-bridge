@@ -1427,7 +1427,7 @@ void main() {
     },
   );
 
-  testWidgets('device sections keep the 16 pt label rhythm and group gap', (
+  testWidgets('device sections keep the 20 pt label rhythm and group gap', (
     tester,
   ) async {
     final c = online();
@@ -1442,9 +1442,9 @@ void main() {
     Rect section(String key) => tester.getRect(find.byKey(ValueKey(key)));
     Rect firstControl(String label) => tester.getRect(buttonFor(label));
 
-    // Label → first control is 16 pt (4 label bottom + 12 group top) for
-    // every section; the danger box uses an explicit 12 pt gap instead.
-    const rhythm = AppSpacing.lg;
+    // Label → first control is 20 pt (8 label bottom + 12 group top) for
+    // every section; the danger box uses an 8 pt label padding alone.
+    const rhythm = AppSpacing.sectionGap;
     expect(
       firstControl('开始录音').top - labelText('录音').bottom,
       closeTo(rhythm, 0.5),
@@ -1459,7 +1459,7 @@ void main() {
     );
     expect(
       section('device-danger-section').top - labelText('危险操作').bottom,
-      closeTo(AppSpacing.xs, 0.5),
+      closeTo(AppSpacing.sm, 0.5),
     );
     expect(
       tester.getRect(find.byType(BatteryRing).first).top -
@@ -1467,7 +1467,7 @@ void main() {
       closeTo(rhythm, 0.5),
     );
 
-    // Hairline → next section label is the page-level 16 pt gap (was 24).
+    // Hairline → next section label is the page-level 20 pt gap.
     expect(
       labelText('录音').top - section('device-battery-section').bottom,
       closeTo(rhythm, 0.5),
@@ -1615,7 +1615,7 @@ void main() {
           .widget<Text>(find.descendant(of: confirm, matching: find.text('解绑')))
           .style
           ?.color,
-      AppColors.danger,
+      AppColors.dangerText,
     );
 
     await tester.tap(confirm);

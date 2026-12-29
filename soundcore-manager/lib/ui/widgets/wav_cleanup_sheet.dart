@@ -149,7 +149,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(
                 l.wavCleanupConfirm,
-                style: TextStyle(color: context.appColors.coral),
+                style: AppType.button.copyWith(color: context.appColors.coralText),
               ),
             ),
           ],
@@ -263,7 +263,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
               onPressed: () => Navigator.pop(dialogContext, true),
               child: Text(
                 l.wavCleanupConfirm,
-                style: TextStyle(color: context.appColors.coral),
+                style: AppType.button.copyWith(color: context.appColors.coralText),
               ),
             ),
           ],
@@ -699,7 +699,7 @@ class _WavCleanupSheetState extends State<WavCleanupSheet> {
                         OutlinedButton(
                           key: const ValueKey('wav-cleanup-partials'),
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: context.appColors.coral,
+                            foregroundColor: context.appColors.coralText,
                           ),
                           onPressed: canCleanPartials
                               ? () => _confirmAndRunPartials(plan)

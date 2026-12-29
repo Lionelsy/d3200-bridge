@@ -218,13 +218,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 SizedBox(
                   key: const ValueKey('settings-category-rail'),
                   width: SettingsScreen._railWidth,
-                  child: _CategoryRail(
-                    category: _category,
-                    onSelected: _selectCategory,
+                  // Traverse the entire rail before entering the form, even
+                  // when the first controls overlap the rail vertically.
+                  child: FocusTraversalGroup(
+                    child: _CategoryRail(
+                      category: _category,
+                      onSelected: _selectCategory,
+                    ),
                   ),
                 ),
                 Container(width: 1, color: context.appColors.border),
-                Expanded(child: animated),
+                Expanded(child: FocusTraversalGroup(child: animated)),
               ],
             );
           }
@@ -264,6 +268,12 @@ class _CategoryTransition extends StatelessWidget {
       duration: duration,
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
+      // Keep the first group on the same baseline when switching between
+      // a short category and one that fills the scroll viewport.
+      layoutBuilder: (current, outgoing) => Stack(
+        alignment: Alignment.topCenter,
+        children: [...outgoing, ?current],
+      ),
       transitionBuilder: (child, animation) {
         final fade = FadeTransition(opacity: animation, child: child);
         if (reduceMotion) return fade;
@@ -320,7 +330,7 @@ class _CategoryNavItem extends StatelessWidget {
     final l = context.l10n;
     final colors = context.appColors;
     final meta = _categoryMeta(category, l);
-    final foreground = selected ? colors.accent : colors.textSecondary;
+    final foreground = selected ? colors.accentHover : colors.textSecondary;
     return Material(
       color: selected ? colors.selected : Colors.transparent,
       shape: const RoundedRectangleBorder(
@@ -341,29 +351,15 @@ class _CategoryNavItem extends StatelessWidget {
             child: Row(
               mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
               children: [
-                Container(
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    color: selected ? colors.accent : colors.surfaceAlt,
-                    borderRadius: AppRadius.segmentThumbBorder,
-                  ),
-                  child: Icon(
-                    meta.icon,
-                    size: 14,
-                    color: selected ? colors.onAccent : colors.textSecondary,
-                  ),
-                ),
+                Icon(meta.icon, size: 18, color: foreground),
                 const SizedBox(width: AppSpacing.sm),
                 Flexible(
                   child: Text(
                     meta.label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppType.body.copyWith(
-                      color: foreground,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    ),
+                    style: (selected ? AppType.rowTitle : AppType.body)
+                        .copyWith(color: foreground),
                   ),
                 ),
               ],
@@ -496,13 +492,13 @@ class _CategoryContent extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.sectionGap),
           SectionLabel(l.settingsSectionStartup),
           const SectionGroup(
             key: ValueKey('settings-startup-group'),
             child: _StartupSection(),
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.sectionGap),
           SectionLabel(l.settingsSectionNotifications),
           const SectionGroup(
             key: ValueKey('settings-notifications-group'),
@@ -518,6 +514,7 @@ class _CategoryContent extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 AdaptiveSegmented<AudioProfile>(
+                  widthMode: SegmentWidth.fill,
                   segments: [
                     for (final profile in AudioProfile.values)
                       ButtonSegment(value: profile, label: Text(profile.label)),
@@ -533,17 +530,15 @@ class _CategoryContent extends StatelessWidget {
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   s.audioProfile.description,
-                  style: TextStyle(
+                  style: AppType.body.copyWith(
                     color: context.appColors.textSecondary,
-                    fontSize: 13,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   l.settingsAudioProfileNote,
-                  style: TextStyle(
+                  style: AppType.secondary.copyWith(
                     color: context.appColors.textSecondary,
-                    fontSize: 12,
                   ),
                 ),
                 const Divider(height: AppSpacing.xxl),
@@ -570,7 +565,7 @@ class _CategoryContent extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.sectionGap),
           SectionLabel(l.settingsSectionAudioPipeline),
           SectionGroup(
             key: const ValueKey('settings-audio-pipeline-group'),
@@ -641,7 +636,7 @@ class _CategoryContent extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.sectionGap),
           SectionLabel(l.settingsSectionTransfer),
           SectionGroup(
             key: const ValueKey('settings-transfer-group'),
@@ -701,7 +696,7 @@ class _CategoryContent extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.sectionGap),
           SectionLabel(l.settingsSectionStorage),
           SectionGroup(
             key: const ValueKey('settings-storage-group'),
@@ -711,7 +706,7 @@ class _CategoryContent extends StatelessWidget {
               openDirectoryPath: openDirectoryPath,
             ),
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.sectionGap),
           SectionLabel(l.settingsSectionDiagnostics),
           SectionGroup(
             key: const ValueKey('settings-diagnostics-group'),

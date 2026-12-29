@@ -93,7 +93,10 @@ void main() {
           find.descendant(
             of: banner,
             matching: find.byWidgetPredicate(
-              (widget) => widget is Text && widget.style?.color == colors.coral,
+              (widget) =>
+                  widget is Text &&
+                  (widget.style?.color == colors.coral ||
+                      widget.style?.color == colors.coralText),
             ),
           ),
           findsNothing,

@@ -183,9 +183,7 @@ class _SuccessStep extends StatelessWidget {
             textAlign: TextAlign.center,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
+            style: AppType.pageTitle.copyWith(
               color: context.appColors.textPrimary,
             ),
           ),
@@ -196,9 +194,7 @@ class _SuccessStep extends StatelessWidget {
               textAlign: TextAlign.center,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                height: 1.35,
+              style: AppType.body.copyWith(
                 color: context.appColors.textSecondary,
               ),
             ),
@@ -272,8 +268,7 @@ class _SuccessStep extends StatelessWidget {
                             const SizedBox(height: 8),
                             Text(
                               l.deviceBatteryReading,
-                              style: TextStyle(
-                                fontSize: 12,
+                              style: AppType.secondary.copyWith(
                                 color: context.appColors.textMuted,
                               ),
                             ),
@@ -325,7 +320,7 @@ Future<void> _showErrorDetails(BuildContext context, String error) {
           child: SelectableText(
             error,
             key: const ValueKey('onboarding-error-details'),
-            style: const TextStyle(fontSize: 13, height: 1.5),
+            style: AppType.body,
           ),
         ),
       ),
@@ -407,9 +402,7 @@ class _BatteryProductCard extends StatelessWidget {
                 value == null ? '—' : '${value.clamp(0, 100)}%',
                 // Percent copy stays primary; only the bar carries the
                 // threshold colour (spec: 电量文字不染警示色).
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
+                style: AppType.sectionTitle.copyWith(
                   color: context.appColors.textPrimary,
                 ),
               ),
@@ -432,7 +425,7 @@ class _BatteryProductCard extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 12, color: context.appColors.textMuted),
+          style: AppType.secondary.copyWith(color: context.appColors.textMuted),
         ),
       ],
     );
@@ -528,9 +521,7 @@ class _TipStep extends StatelessWidget {
                         Text(
                           page.title,
                           textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
+                          style: AppType.pageTitle.copyWith(
                             color: context.appColors.textPrimary,
                           ),
                         ),
@@ -538,9 +529,7 @@ class _TipStep extends StatelessWidget {
                         Text(
                           page.body,
                           textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 14,
-                            height: 1.5,
+                          style: AppType.body.copyWith(
                             color: context.appColors.textSecondary,
                           ),
                         ),

@@ -1,4 +1,4 @@
-// Theme mode persistence/fallback, Apple macOS Light & Dark Aqua palette
+// Theme mode persistence/fallback, Linen Cobalt light and dark palette
 // contract, WCAG contrast of the themed surfaces, and a dark-theme render
 // smoke test.
 
@@ -245,61 +245,122 @@ void main() {
     });
   });
 
-  group('Apple macOS Dark Aqua palette', () {
+  group('Linen Cobalt palette', () {
     test('dark values match the approved palette and contain no pure black', () {
       const dark = AppThemeColors.dark;
-      expect(dark.bgWindow, const Color(0xFF1C1C1E));
-      expect(dark.bgSidebar, const Color(0xFF242426));
-      expect(dark.bgList, const Color(0xFF1F1F21));
-      expect(dark.surface, const Color(0xFF2C2C2E));
-      expect(dark.surfaceAlt, const Color(0xFF3A3A3C));
-      expect(dark.hover, const Color(0xFF38383A));
-      expect(dark.selected, const Color(0xFF1B3554));
-      expect(dark.border, const Color(0xFF38383A));
-      expect(dark.borderStrong, const Color(0xFF48484A));
-      expect(dark.borderInput, const Color(0xFF636366));
-      expect(dark.textPrimary, const Color(0xFFF5F5F7));
-      expect(dark.textSecondary, const Color(0xFFAEAEB2));
-      expect(dark.textMuted, const Color(0xFFA3A3A8));
-      expect(dark.iconMuted, const Color(0xFF8E8E93));
-      expect(dark.accent, const Color(0xFF52A9FF));
-      expect(dark.accentHover, const Color(0xFF70B8FF));
-      expect(dark.accentSoft, const Color(0xFF1A324D));
-      expect(dark.focus, const Color(0xFF52A9FF));
-      expect(dark.onAccent, const Color(0xFF08192E));
-      expect(dark.record, const Color(0xFFFF5E57));
+      expect(dark.bgWindow, const Color(0xFF1A1815));
+      expect(dark.bgSidebar, const Color(0xFF26231F));
+      expect(dark.bgList, const Color(0xFF211E1A));
+      expect(dark.surface, const Color(0xFF26231F));
+      expect(dark.surfaceAlt, const Color(0xFF312D28));
+      expect(dark.hover, const Color(0xFF312D28));
+      expect(dark.selected, const Color(0xFF30394F));
+      expect(dark.border, const Color(0xFF3A352F));
+      expect(dark.borderStrong, const Color(0xFF4A443D));
+      expect(dark.borderInput, const Color(0xFF5A534B));
+      expect(dark.textPrimary, const Color(0xFFF3EDE4));
+      expect(dark.textSecondary, const Color(0xFFA39C92));
+      expect(dark.textMuted, const Color(0xFFA39C92));
+      expect(dark.iconMuted, const Color(0xFF655E56));
+      expect(dark.accent, const Color(0xFF86A4FF));
+      expect(dark.accentHover, const Color(0xFFA2BAFF));
+      expect(dark.accentSoft, const Color(0xFF30394F));
+      expect(dark.focus, const Color(0xFF86A4FF));
+      expect(dark.onAccent, const Color(0xFF10182D));
+      expect(dark.record, const Color(0xFFFF7060));
       expect(dark.onRecord, const Color(0xFF1F0505));
-      expect(dark.recordFill, const Color(0xFF3D1C1E));
-      expect(dark.success, const Color(0xFF32D74B));
-      expect(dark.successFill, const Color(0xFF173822));
-      expect(dark.warning, const Color(0xFFFF9F0A));
-      expect(dark.warningFill, const Color(0xFF3D2C10));
-      expect(dark.danger, const Color(0xFFFF6961));
-      expect(dark.dangerFill, const Color(0xFF3D1C1E));
-      expect(dark.live, const Color(0xFF52A9FF));
-      expect(dark.waveIdle, const Color(0xFF636366));
-      expect(dark.wavePlayed, const Color(0xFF52A9FF));
-      expect(dark.grid, const Color(0xFF38383A));
-      expect(dark.hero, const Color(0xFF25272B));
-      expect(dark.onHero, const Color(0xFFF5F5F7));
-      expect(dark.onHeroMuted, const Color(0xFFAEAEB2));
-      expect(dark.waveOnHero, const Color(0xFF52A9FF));
-      expect(dark.liveHeroBg, const Color(0xFF25272B));
-      expect(dark.liveHeroBorder, const Color(0xFF383A40));
-      expect(dark.onLiveHero, const Color(0xFFF5F5F7));
-      expect(dark.onLiveHeroMuted, const Color(0xFFAEAEB2));
-      expect(dark.waveOnLiveHero, const Color(0xFF52A9FF));
-      expect(dark.waveIdleOnLiveHero, const Color(0xFF636366));
-      expect(dark.liveHeroActionBg, const Color(0xFF3A3A3C));
-      expect(dark.liveHeroActionFg, const Color(0xFFF5F5F7));
+      expect(dark.recordFill, const Color(0xFF3B211E));
+      expect(dark.success, const Color(0xFF75D4A2));
+      expect(dark.successFill, const Color(0xFF193526));
+      expect(dark.warning, const Color(0xFFFFC479));
+      expect(dark.warningFill, const Color(0xFF3A2B16));
+      expect(dark.danger, const Color(0xFFFF7060));
+      expect(dark.dangerFill, const Color(0xFF3B211E));
+      expect(dark.live, const Color(0xFF86A4FF));
+      expect(dark.waveIdle, const Color(0xFF655E56));
+      expect(dark.wavePlayed, const Color(0xFF86A4FF));
+      expect(dark.grid, const Color(0xFF3A352F));
+      expect(dark.hero, const Color(0xFF26231F));
+      expect(dark.onHero, const Color(0xFFF3EDE4));
+      expect(dark.onHeroMuted, const Color(0xFFA39C92));
+      expect(dark.waveOnHero, const Color(0xFF86A4FF));
+      expect(dark.liveHeroBg, const Color(0xFF26231F));
+      expect(dark.liveHeroBorder, const Color(0xFF3A352F));
+      expect(dark.onLiveHero, const Color(0xFFF3EDE4));
+      expect(dark.onLiveHeroMuted, const Color(0xFFA39C92));
+      expect(dark.waveOnLiveHero, const Color(0xFF86A4FF));
+      expect(dark.waveIdleOnLiveHero, const Color(0xFF655E56));
+      expect(dark.liveHeroActionBg, const Color(0xFF1A1815));
+      expect(dark.liveHeroActionFg, const Color(0xFFFF8273));
+
+      expect(dark.segmentTrack, const Color(0xFF191714));
+      expect(dark.segmentThumb, const Color(0xFF453F39));
+      expect(dark.readingHighlight, const Color(0xFF25293A));
+      expect(dark.textBody, const Color(0xFFDDD6CC));
+      expect(dark.stopAction, const Color(0xFFFF8273));
+      expect(dark.gradientBottom, const Color(0xFF1A1815));
 
       for (final color in _allColors(dark)) {
         expect(
           color,
           isNot(const Color(0xFF000000)),
-          reason: 'macOS Dark Aqua must never use pure black',
+          reason: 'Dark Linen Cobalt must never use pure black',
         );
       }
+    });
+
+    test('light colors match the Linen Cobalt palette', () {
+      const light = AppThemeColors.light;
+      expect(light.bgWindow, const Color(0xFFFBF4EC));
+      expect(light.bgSidebar, const Color(0xFFF1E7DE));
+      expect(light.bgList, const Color(0xFFF7EEE5));
+      expect(light.surface, const Color(0xFFF1E7DE));
+      expect(light.surfaceAlt, const Color(0xFFE9DFD5));
+      expect(light.segmentTrack, const Color(0xFFE6DBD0));
+      expect(light.segmentThumb, const Color(0xFFFFFBF6));
+      expect(light.hover, const Color(0xFFE9DFD5));
+      expect(light.selected, const Color(0xFFDFE4F1));
+      expect(light.readingHighlight, const Color(0xFFEDEBF0));
+      expect(light.border, const Color(0xFFE2D7CB));
+      expect(light.borderStrong, const Color(0xFFD5C8BA));
+      expect(light.borderInput, const Color(0xFFC7B8A8));
+      expect(light.textPrimary, const Color(0xFF1E1C19));
+      expect(light.textBody, const Color(0xFF3A3631));
+      expect(light.textSecondary, const Color(0xFF686057));
+      expect(light.textMuted, const Color(0xFF686057));
+      expect(light.iconMuted, const Color(0xFFB8ADA2));
+      expect(light.accent, const Color(0xFF2E5AD8));
+      expect(light.accentHover, const Color(0xFF254FC1));
+      expect(light.accentSoft, const Color(0xFFDFE4F1));
+      expect(light.focus, const Color(0xFF2E5AD8));
+      expect(light.onAccent, const Color(0xFFFFFFFF));
+      expect(light.record, const Color(0xFFC54635));
+      expect(light.onRecord, const Color(0xFFFFFFFF));
+      expect(light.recordFill, const Color(0xFFFBEAE7));
+      expect(light.stopAction, const Color(0xFFB53729));
+      expect(light.success, const Color(0xFF23734B));
+      expect(light.successFill, const Color(0xFFE5F2EB));
+      expect(light.warning, const Color(0xFF92520E));
+      expect(light.warningFill, const Color(0xFFFDF0DE));
+      expect(light.danger, const Color(0xFFC54635));
+      expect(light.dangerFill, const Color(0xFFFBEAE7));
+      expect(light.live, const Color(0xFF2E5AD8));
+      expect(light.waveIdle, const Color(0xFFB8ADA2));
+      expect(light.wavePlayed, const Color(0xFF2E5AD8));
+      expect(light.grid, const Color(0xFFE2D7CB));
+      expect(light.hero, const Color(0xFFF1E7DE));
+      expect(light.onHero, const Color(0xFF1E1C19));
+      expect(light.onHeroMuted, const Color(0xFF686057));
+      expect(light.waveOnHero, const Color(0xFF2E5AD8));
+      expect(light.gradientBottom, const Color(0xFFFBF4EC));
+      expect(light.liveHeroBg, const Color(0xFFF1E7DE));
+      expect(light.liveHeroBorder, const Color(0xFFE2D7CB));
+      expect(light.onLiveHero, const Color(0xFF1E1C19));
+      expect(light.onLiveHeroMuted, const Color(0xFF686057));
+      expect(light.waveOnLiveHero, const Color(0xFF2E5AD8));
+      expect(light.waveIdleOnLiveHero, const Color(0xFFB8ADA2));
+      expect(light.liveHeroActionBg, const Color(0xFFFBF4EC));
+      expect(light.liveHeroActionFg, const Color(0xFFB53729));
     });
 
     test('light extension preserves every frozen AppColors value', () {
@@ -382,18 +443,70 @@ void main() {
         );
         expect(
           theme.dropdownMenuTheme.textStyle,
-          AppType.body.copyWith(color: colors.textPrimary),
+          AppType.body.copyWith(color: colors.textBody),
         );
         expect(
           theme.dropdownMenuTheme.menuStyle?.backgroundColor?.resolve(
             const <WidgetState>{},
           ),
-          colors.surface,
+          colors.segmentThumb,
         );
-        expect(theme.inputDecorationTheme.fillColor, colors.surface);
+        expect(theme.inputDecorationTheme.fillColor, colors.segmentThumb);
         expect(theme.appBarTheme.titleTextStyle?.color, colors.textPrimary);
         expect(theme.colorScheme.primary, colors.accent);
         expect(theme.colorScheme.onPrimary, colors.onAccent);
+      }
+    });
+
+    test('reading, recording and segmented controls keep their contrast', () {
+      for (final c in [AppThemeColors.light, AppThemeColors.dark]) {
+        expect(_contrastRatio(c.textBody, c.reader), greaterThan(10));
+        for (final bg in [c.reader, c.readingHighlight]) {
+          expect(_contrastRatio(c.textBody, bg), greaterThan(9.9));
+          expect(_contrastRatio(c.textSecondary, bg), greaterThanOrEqualTo(4.5));
+          expect(_contrastRatio(c.accent, bg), greaterThanOrEqualTo(4.5));
+        }
+        // The lamp and destructive outlines use signal red. Small text
+        // uses its darker ink variant on linen, tested separately at 4.5.
+        for (final (fg, bg) in [
+          (c.record, c.recordFill),
+          (c.danger, c.surface),
+          (c.danger, c.dangerFill),
+          (c.danger, c.recordFill),
+        ]) {
+          expect(_contrastRatio(fg, bg), greaterThanOrEqualTo(3));
+        }
+        expect(_contrastRatio(c.textPrimary, c.segmentThumb), greaterThan(8));
+        expect(_contrastRatio(c.textSecondary, c.segmentTrack), greaterThanOrEqualTo(4.5));
+      }
+      const dark = AppThemeColors.dark;
+      expect(_contrastRatio(dark.textBody, dark.reader), greaterThan(11));
+      expect(dark.segmentThumb.computeLuminance(), greaterThan(dark.segmentTrack.computeLuminance()));
+      expect(_contrastRatio(dark.segmentThumb, dark.segmentTrack), greaterThan(1.7));
+    });
+
+    test('desktop type scale uses precise leading, weights and tracking', () {
+      for (final (style, size, line, weight) in [
+        (AppType.display, 24, 30, FontWeight.w600),
+        (AppType.pageTitle, 20, 26, FontWeight.w600),
+        (AppType.sectionTitle, 15, 20, FontWeight.w600),
+        (AppType.overline, 13, 18, FontWeight.w600),
+        (AppType.rowTitle, 13, 18, FontWeight.w500),
+        (AppType.button, 13, 18, FontWeight.w500),
+        (AppType.body, 13, 19, FontWeight.w400),
+        (AppType.secondary, 12, 17, FontWeight.w400),
+        (AppType.meta, 12, 16, FontWeight.w400),
+        (AppType.caption, 11, 14, FontWeight.w500),
+        (AppType.transcript, 16, 26, FontWeight.w400),
+        (AppType.timer, 28, 32, FontWeight.w500),
+      ]) {
+        expect(style.fontSize, size);
+        expect(style.height, line / size);
+        expect(style.fontWeight, weight);
+        expect(style.letterSpacing, size >= 20 && size <= 24 ? -0.20 : 0);
+      }
+      for (final style in [AppType.meta, AppType.timer]) {
+        expect(style.fontFeatures, contains(const FontFeature.tabularFigures()));
       }
     });
 
@@ -452,14 +565,14 @@ void main() {
         ('accent/selected', light.accent, light.selected),
         ('onAccent/accent', light.onAccent, light.accent),
         ('onRecord/record', light.onRecord, light.record),
-        ('record/recordFill', light.record, light.recordFill),
+        ('recordText/recordFill', light.recordText, light.recordFill),
         ('success/surface', light.success, light.surface),
         ('success/successFill', light.success, light.successFill),
         ('warning/surface', light.warning, light.surface),
         ('warning/warningFill', light.warning, light.warningFill),
-        ('danger/surface', light.danger, light.surface),
-        ('danger/dangerFill', light.danger, light.dangerFill),
-        ('danger/recordFill', light.danger, light.recordFill),
+        ('dangerText/surface', light.dangerText, light.surface),
+        ('dangerText/dangerFill', light.dangerText, light.dangerFill),
+        ('dangerText/recordFill', light.dangerText, light.recordFill),
         ('onLiveHero/liveHeroBg', light.onLiveHero, light.liveHeroBg),
         ('onLiveHeroMuted/liveHeroBg', light.onLiveHeroMuted, light.liveHeroBg),
         ('waveOnLiveHero/liveHeroBg', light.waveOnLiveHero, light.liveHeroBg),
@@ -585,7 +698,12 @@ void main() {
             1.0,
             reason: '$label StatusPill($name) background must be opaque',
           );
-          final ratio = _contrastRatio(fg, decoration.color!);
+          final text = tester.widget<Text>(
+            find.descendant(of: pill, matching: find.text(name)),
+          );
+          final ink = text.style!.color!;
+          expect(ink, fg == colors.record ? colors.recordText : fg);
+          final ratio = _contrastRatio(ink, decoration.color!);
           expect(
             ratio,
             greaterThanOrEqualTo(4.5),
@@ -658,6 +776,11 @@ Future<void> _until(bool Function() done, {required String reason}) async {
 
 Iterable<Color> _allColors(AppThemeColors c) sync* {
   yield c.bgWindow;
+  yield c.segmentTrack;
+  yield c.segmentThumb;
+  yield c.readingHighlight;
+  yield c.textBody;
+  yield c.stopAction;
   yield c.bgSidebar;
   yield c.bgList;
   yield c.surface;

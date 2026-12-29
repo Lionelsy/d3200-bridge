@@ -1089,7 +1089,7 @@ void main() {
       matching: find.text('确认删除'),
     );
     final confirmLabel = tester.widget<Text>(confirmLabelFinder);
-    var dangerColor = confirmLabel.style?.color == AppColors.danger;
+    var dangerColor = confirmLabel.style?.color == AppThemeColors.light.dangerText;
     if (!dangerColor) {
       final buttons = find.ancestor(
         of: confirmLabelFinder,
@@ -1099,7 +1099,7 @@ void main() {
         final style = tester.widget<ButtonStyleButton>(buttons.first).style;
         dangerColor =
             style?.foregroundColor?.resolve(<WidgetState>{}) ==
-            AppColors.danger;
+            AppThemeColors.light.dangerText;
       }
     }
     expect(dangerColor, isTrue, reason: '确认删除按钮使用危险色');

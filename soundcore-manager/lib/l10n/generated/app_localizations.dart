@@ -2626,6 +2626,30 @@ abstract class AppLocalizations {
   /// **'结束'**
   String get detailEnd;
 
+  /// No description provided for @detailInputLevel.
+  ///
+  /// In zh, this message translates to:
+  /// **'输入电平'**
+  String get detailInputLevel;
+
+  /// No description provided for @detailInputFormat.
+  ///
+  /// In zh, this message translates to:
+  /// **'48 kHz · 单声道'**
+  String get detailInputFormat;
+
+  /// No description provided for @detailSecondsAgo.
+  ///
+  /// In zh, this message translates to:
+  /// **'{seconds} 秒前'**
+  String detailSecondsAgo(int seconds);
+
+  /// No description provided for @detailNow.
+  ///
+  /// In zh, this message translates to:
+  /// **'现在'**
+  String get detailNow;
+
   /// No description provided for @detailCancelling.
   ///
   /// In zh, this message translates to:

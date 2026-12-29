@@ -203,7 +203,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               l.libraryDelete,
-              style: TextStyle(color: context.appColors.coral),
+              style: AppType.button.copyWith(color: context.appColors.coralText),
             ),
           ),
         ],
@@ -466,7 +466,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               l.libraryDelete,
-              style: TextStyle(color: context.appColors.coral),
+              style: AppType.button.copyWith(color: context.appColors.coralText),
             ),
           ),
         ],
@@ -799,10 +799,12 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
       builder: (context, constraints) {
         final textScaler = MediaQuery.textScalerOf(context);
         // Leave room for two wrapped lines of the hidden-selection hint
-        // (11 pt at height 1.25) plus the trailing spacing below the header.
+        // plus the trailing spacing below the header.
+        final hintLine = textScaler.scale(AppType.secondary.fontSize!) *
+            AppType.secondary.height!;
         final minHeaderViewport = math.max(
           math.max(40.0, textScaler.scale(13) + 28.0),
-          (textScaler.scale(11) * 1.25 * 2 + AppSpacing.sm).ceil() + 1.0,
+          (hintLine * 2 + AppSpacing.sm).ceil() + 1.0,
         );
         final deviceRowReserve =
             AppLayout.deviceRowHeight +
@@ -939,7 +941,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                           itemCount: filtered.length,
                           separatorBuilder: (_, _) => Divider(
                             height: 1,
-                            indent: AppSpacing.md,
+                            indent: AppSpacing.md * 2 + AppLayout.audioIconSize,
                             endIndent: AppSpacing.md,
                             color: context.appColors.border.withValues(
                               alpha: 0.65,

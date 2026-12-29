@@ -289,7 +289,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(
               l.libraryDelete,
-              style: TextStyle(color: context.appColors.coral),
+              style: AppType.button.copyWith(color: context.appColors.coralText),
             ),
           ),
         ],
@@ -1311,9 +1311,8 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                                   horizontal: AppSpacing.sm,
                                 ),
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                textStyle: AppType.secondary.copyWith(
+                                textStyle: AppType.metaAction.copyWith(
                                   color: context.appColors.accent,
-                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                               child: Text(l.libraryViewDeviceTab),
@@ -1342,7 +1341,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                       itemCount: filtered.length,
                       separatorBuilder: (_, _) => Divider(
                         height: 1,
-                        indent: AppSpacing.md,
+                        indent: AppSpacing.md * 2 + AppLayout.audioIconSize,
                         endIndent: AppSpacing.md,
                         color: context.appColors.border.withValues(alpha: 0.65),
                       ),

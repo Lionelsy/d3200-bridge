@@ -1044,6 +1044,17 @@
   "detailCopiedOriginal": "已复制原文",
   "detailPause": "暂停",
   "detailEnd": "结束",
+  "detailInputLevel": "输入电平",
+  "detailInputFormat": "48 kHz · 单声道",
+  "detailSecondsAgo": "{seconds} 秒前",
+  "@detailSecondsAgo": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "detailNow": "现在",
   "detailCancelling": "正在取消…",
   "detailEncryptedRawNotice": "加密未解密，不可播放 · 可在设备端重新下载",
   "detailFollowLatest": "最新内容",

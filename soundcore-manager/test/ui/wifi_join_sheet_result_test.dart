@@ -332,11 +332,13 @@ void main() {
       final fileName = tester.widget<Text>(find.text('i.opus'));
       expect(fileName.style?.color, AppThemeColors.light.textPrimary);
 
+      // Diagnostic labels are small text on the sheet. Use the darker
+      // error ink on linen, keeping the signal red for the status icon.
       for (final (label, color) in [
-        (l.wifiResultStatusIntegrityFailed, AppThemeColors.light.danger),
+        (l.wifiResultStatusIntegrityFailed, AppThemeColors.light.dangerText),
         (l.wifiResultStatusWavConversionFailed, AppThemeColors.light.warning),
         (l.wifiResultStatusOwnershipUnconfirmed, AppThemeColors.light.warning),
-        (l.wifiResultStatusMissingOrUnusable, AppThemeColors.light.danger),
+        (l.wifiResultStatusMissingOrUnusable, AppThemeColors.light.dangerText),
       ]) {
         final status = tester.widget<Text>(find.text(label));
         expect(status.style?.color, color, reason: '$label colour');

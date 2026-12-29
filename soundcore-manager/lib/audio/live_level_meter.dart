@@ -15,19 +15,24 @@ class LiveLevel {
     required this.peakHoldDb,
     required this.clipping,
     required this.litBars,
+    this.hasSamples = true,
   });
 
   /// The quietest value the meter reports; also the value of [silent].
   static const double floorDb = -96;
 
-  /// No data: the hero keeps its static five-bar baseline.
+  /// No window yet, or a take boundary. Different from measured silence.
   static const LiveLevel silent = LiveLevel(
     rmsDb: floorDb,
     peakDb: floorDb,
     peakHoldDb: floorDb,
     clipping: false,
     litBars: 0,
+    hasSamples: false,
   );
+
+  /// A silent measurement advances the time axis. A reset clears its history.
+  final bool hasSamples;
 
   /// Window RMS in dBFS (`0` is full scale, [floorDb] is silence).
   final double rmsDb;
@@ -55,10 +60,12 @@ class LiveLevel {
       other.peakDb == peakDb &&
       other.peakHoldDb == peakHoldDb &&
       other.clipping == clipping &&
+      other.hasSamples == hasSamples &&
       other.litBars == litBars;
 
   @override
-  int get hashCode => Object.hash(rmsDb, peakDb, peakHoldDb, clipping, litBars);
+  int get hashCode =>
+      Object.hash(rmsDb, peakDb, peakHoldDb, clipping, litBars, hasSamples);
 
   @override
   String toString() =>
@@ -166,13 +173,20 @@ class LiveLevelMeter extends ValueNotifier<LiveLevel> {
       ..peakAbs = 0;
     _acc.windowsFlushed++;
     if (_disposed) return;
-    value = LiveLevel(
+    final window = LiveLevel(
       rmsDb: rmsDb,
       peakDb: peakDb,
       peakHoldDb: _acc.peakHoldDb,
       clipping: peakDb >= clippingPeakDb,
       litBars: barThresholdsDb.where((threshold) => rmsDb >= threshold).length,
     );
+    // ValueNotifier normally coalesces equal values. The history display
+    // needs all 100 ms windows, including long stretches of digital silence.
+    if (value == window) {
+      notifyListeners();
+    } else {
+      value = window;
+    }
   }
 
   /// `20 * log10(x)` in dBFS with 32768 as full scale, clamped to the floor.

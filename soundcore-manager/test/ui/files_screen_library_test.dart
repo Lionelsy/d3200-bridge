@@ -933,10 +933,23 @@ void main() {
     final localBarKey = 'recording-row-selection-bar-$path';
     final localFillKey = 'recording-row-selection-fill-$path';
     final localBar = find.byKey(ValueKey(localBarKey));
-    final localIcon = find.descendant(
-      of: row(path),
-      matching: find.byIcon(Icons.audio_file_outlined),
+    final localIcon = find.ancestor(
+      of: find.descendant(
+        of: row(path),
+        matching: find.byIcon(Icons.graphic_eq_rounded),
+      ),
+      matching: find.byType(Container),
+    ).first;
+    expect(tester.getSize(localIcon), const Size.square(34));
+    expect(
+      tester.widget<Icon>(
+        find.descendant(of: localIcon, matching: find.byType(Icon)),
+      ).size,
+      18,
     );
+    final iconSurface = tester.widget<Container>(localIcon).decoration as BoxDecoration;
+    expect(iconSurface.color, AppColors.surface);
+    expect(iconSurface.borderRadius, AppRadius.controlBorder);
     expect(
       tester.widget<Container>(localBar).foregroundDecoration,
       isNull,
@@ -964,11 +977,12 @@ void main() {
         .ancestor(
           of: find.descendant(
             of: deviceRow(file.fileId),
-            matching: find.byIcon(Icons.audiotrack_outlined),
+            matching: find.byIcon(Icons.graphic_eq_rounded),
           ),
           matching: find.byType(Container),
         )
         .first;
+    expect(tester.getSize(deviceBlock), const Size.square(34));
     expect(tester.widget<Container>(deviceBar).foregroundDecoration, isNull);
     expect(fillOf(deviceFillKey), isNull);
     expect(
@@ -980,6 +994,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(fillOf(deviceFillKey)?.color, AppColors.selected);
     expect(fillOf(deviceFillKey)?.borderRadius, AppRadius.rowBorder);
+    final selectedIcon = tester.widget<Container>(deviceBlock);
+    expect((selectedIcon.decoration as BoxDecoration).color, AppColors.segmentThumb);
+    expect((selectedIcon.child! as Icon).color, AppColors.accent);
     final deviceHeight = tester.getSize(deviceRow(file.fileId)).height;
 
     // Entering selection mode hides the per-row actions, so compare toggling
