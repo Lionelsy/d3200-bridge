@@ -71,19 +71,22 @@ void main() {
     final paths = _writeExports(c, const [1791000001, 1791000002, 1791000003]);
     final selected = paths.toSet();
     final snapshots = <BatchTaskSnapshot?>[];
+    final firstEntered = Completer<void>();
+    final releaseFirst = Completer<void>();
     RecorderController.debugDeleteBeforeUnlinkGate = (path) async {
       // The gate also sees derived candidate names that do not exist on disk;
       // only the selected canonical files should be recorded.
       if (!selected.contains(path)) return;
       snapshots.add(c.batchTask);
+      if (!firstEntered.isCompleted) {
+        firstEntered.complete();
+        await releaseFirst.future;
+      }
     };
 
     final pending = c.deleteLocalExports(paths);
 
-    await _until(
-      () => c.batchTask != null,
-      reason: 'the local batch published its running task',
-    );
+    await firstEntered.future.timeout(const Duration(seconds: 4));
     expect(
       c.batchTask,
       const BatchTaskSnapshot(
@@ -93,6 +96,7 @@ void main() {
         total: 3,
       ),
     );
+    releaseFirst.complete();
     final result = await pending;
 
     expect(result.deleted, 3);
