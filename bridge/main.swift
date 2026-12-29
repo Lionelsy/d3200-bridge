@@ -746,6 +746,7 @@ func finishRestartSuccess(rebindMonitor: Bool) {
     lastRestartGraceAt = Date()
     lastLoudOutAt = Date.distantPast
     loudRunStartAt = Date.distantPast
+    noHearPulseTracker.reset()
     probeLock.unlock()
 
     if needsMonitorRebind {
@@ -865,6 +866,9 @@ var noHearPermissionDeniedLogged = false
 var noHearPermissionWaitStartedAt: Date?
 var noHearDeliveryWaitStartedAt: Date?
 var lastPermissionRetryAt: Date?
+/// Missed-pulse accumulator for intermittent short utterances that never keep
+/// the continuous no-hear predicate alive. Every access holds `probeLock`.
+var noHearPulseTracker = NoHearPulseTracker()
 /// Monotonic id of the current monitor arm (probeLock). Every new tap bumps
 /// it, so a callback from a tap installed for an earlier arm — including one
 /// that arrives after sleep or rebind cleared the delivery proof — cannot mark
@@ -1064,6 +1068,7 @@ func rebindMonitor() {
     lastMonitorTapAt = nil
     lastRestartGraceAt = Date()
     loudRunStartAt = Date.distantPast
+    noHearPulseTracker.reset()
     probeLock.unlock()
     noHearRestarts = 0
     noHearDeliveryWaitStartedAt = nil
@@ -1190,6 +1195,7 @@ func performMonitorSleep() {
     lastMonitorTapAt = nil
     lastRestartGraceAt = Date()
     loudRunStartAt = Date.distantPast
+    noHearPulseTracker.reset()
     probeLock.unlock()
     removeMonitorConfigObserver()
     if let monitor {
@@ -1555,6 +1561,10 @@ func checkReadback() {
     if sleeperEnabled, sleepMode != .awake {
         // Sleeping, waking or self-checking: no restart and no no-hear verdict
         // applies until the monitor is armed again.
+        // Reset so missed pulses accumulated before sleep never carry over.
+        probeLock.lock()
+        noHearPulseTracker.reset()
+        probeLock.unlock()
         return
     }
 
@@ -1575,6 +1585,9 @@ func checkReadback() {
     probeLock.unlock()
 
     if noHearShouldResetRestarts(now: now, lastRealHeardAt: realHeardAt) {
+        probeLock.lock()
+        noHearPulseTracker.reset()
+        probeLock.unlock()
         noHearRestarts = 0
         return
     }
@@ -1585,12 +1598,18 @@ func checkReadback() {
         everDelivered: everDelivered
     ) {
     case .permissionDenied:
+        probeLock.lock()
+        noHearPulseTracker.reset()
+        probeLock.unlock()
         if !noHearPermissionDeniedLogged {
             noHearPermissionDeniedLogged = true
             writeLog("[Bridge] microphone permission denied; no-hear watchdog disabled")
         }
         return
     case .permissionUndetermined:
+        probeLock.lock()
+        noHearPulseTracker.reset()
+        probeLock.unlock()
         if noHearPermissionWaitStartedAt == nil {
             noHearPermissionWaitStartedAt = now
         }
@@ -1615,6 +1634,9 @@ func checkReadback() {
         // a rebind or the tap has not produced its first buffer. Waiting avoids
         // the sandbox false-positive; if the tap never delivers, rebuild it
         // once the grace window expires so the watchdog cannot stay inert.
+        probeLock.lock()
+        noHearPulseTracker.reset()
+        probeLock.unlock()
         if noHearDeliveryWaitStartedAt == nil {
             noHearDeliveryWaitStartedAt = now
         }
@@ -1652,7 +1674,15 @@ func checkReadback() {
         lastLoudOutAt: loudOutAt,
         loudRunStartAt: loudRunStart
     )
-    if outputSilent || monitorTapStale {
+    probeLock.lock()
+    let trackerFired = noHearPulseTracker.observe(
+        now: now,
+        loudRunStartAt: loudRunStartAt,
+        lastLoudOutAt: lastLoudOutAt,
+        lastRealHeardAt: lastRealHeardAt
+    )
+    probeLock.unlock()
+    if outputSilent || monitorTapStale || trackerFired {
         noHearRestarts += 1
         if monitorTapStale && !outputSilent {
             writeLog("[Bridge] watchdog: monitor tap stale -> restart (no-hear #\(noHearRestarts))")

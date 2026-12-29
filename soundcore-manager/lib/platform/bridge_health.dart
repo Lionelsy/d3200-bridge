@@ -35,6 +35,7 @@ enum BridgeFailureKind {
   spawn,
   notBundled,
   tcpConnect,
+  tcpBind,
   exit,
 }
 
@@ -69,6 +70,7 @@ enum _HealthDetailKind {
   notBundled,
   helperExited,
   tcpConnectFailed,
+  tcpBindFailed,
   monitorIssue,
   readbackOk,
   monitorInterrupted,
@@ -84,6 +86,7 @@ enum _HealthReasonKind {
   monitorInterrupted,
   outputSilent,
   permission,
+  tcpBindFailed,
 }
 
 /// Built-in copy source for [BridgeHealth.nextStep].
@@ -96,6 +99,7 @@ enum _HealthNextStepKind {
   reinstallApp,
   logFallback,
   permission,
+  tcpBindFailed,
 }
 
 /// UI-ready projection of the helper's stderr.
@@ -199,6 +203,29 @@ class BridgeHealth {
          failureKind: failureKind,
          readbackCause: readbackCause,
          retrying: retrying,
+       );
+
+  /// The app's own loopback PCM listener could not bind its port.
+  ///
+  /// Another process listening on the same port must not make this instance
+  /// look healthy: the helper can only play what this listener accepts, so
+  /// the bridge stays failed until the listener binds and recovers. The copy
+  /// is kind-projected from the ARB catalog and never carries a retry suffix.
+  const BridgeHealth.tcpBindFailed({
+    bool retrying = true,
+    BridgeAxisState engineAxis = BridgeAxisState.unknown,
+    BridgeAxisState tcpAxis = BridgeAxisState.unknown,
+    BridgeAxisState readbackAxis = BridgeAxisState.unknown,
+  }) : this._(
+         state: BridgeState.failed,
+         failureKind: BridgeFailureKind.tcpBind,
+         retrying: retrying,
+         engineAxis: engineAxis,
+         tcpAxis: tcpAxis,
+         readbackAxis: readbackAxis,
+         sourceDetailKind: _HealthDetailKind.tcpBindFailed,
+         sourceReasonKind: _HealthReasonKind.tcpBindFailed,
+         sourceNextStepKind: _HealthNextStepKind.tcpBindFailed,
        );
 
   final BridgeState state;
@@ -448,7 +475,8 @@ bool _detailIncludesRetrying(_HealthDetailKind kind) => switch (kind) {
   _HealthDetailKind.engineStartFailed ||
   _HealthDetailKind.engineRestartFailed ||
   _HealthDetailKind.spawnFailed ||
-  _HealthDetailKind.helperExited => true,
+  _HealthDetailKind.helperExited ||
+  _HealthDetailKind.tcpBindFailed => true,
   _ => false,
 };
 
@@ -470,6 +498,7 @@ String _localizedDetail(
   _HealthDetailKind.notBundled => l.healthDetailNotBundled,
   _HealthDetailKind.helperExited => l.healthDetailHelperExited,
   _HealthDetailKind.tcpConnectFailed => l.healthDetailTcpConnectFailed,
+  _HealthDetailKind.tcpBindFailed => l.healthDetailTcpBindFailed,
   _HealthDetailKind.monitorIssue => l.healthDetailMonitorIssue,
   _HealthDetailKind.readbackOk => l.healthDetailReadbackOk,
   _HealthDetailKind.monitorInterrupted => l.healthDetailMonitorInterrupted,
@@ -485,6 +514,7 @@ String _localizedReason(AppLocalizations l, _HealthReasonKind kind) =>
       _HealthReasonKind.monitorInterrupted => l.healthDetailMonitorInterrupted,
       _HealthReasonKind.outputSilent => l.healthDetailOutputSilent,
       _HealthReasonKind.permission => l.healthMicPermissionReason,
+      _HealthReasonKind.tcpBindFailed => l.healthReasonTcpBindFailed,
     };
 
 String _localizedNextStep(AppLocalizations l, _HealthNextStepKind kind) =>
@@ -497,6 +527,7 @@ String _localizedNextStep(AppLocalizations l, _HealthNextStepKind kind) =>
       _HealthNextStepKind.reinstallApp => l.healthNextStepReinstallApp,
       _HealthNextStepKind.logFallback => l.homeBridgeNoticeFallback,
       _HealthNextStepKind.permission => l.healthMicPermissionNextStep,
+      _HealthNextStepKind.tcpBindFailed => l.healthNextStepTcpBindFailed,
     };
 
 _HealthReasonKind? _reasonKindForCause(ReadbackCause cause) => switch (cause) {

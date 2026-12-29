@@ -2613,12 +2613,14 @@
   "healthNextStepReinstallDriver": "重装驱动后重试",
   "healthNextStepCheckPort": "确认 17890 端口空闲后重试",
   "healthNextStepReleasePort": "释放 17890 端口再试",
+  "healthNextStepTcpBindFailed": "释放 17890 端口后重试",
   "healthNextStepCheckMic": "检查麦克风权限后重试",
   "healthNextStepWaitAutoRecover": "等待桥接自动恢复，或查看桥接日志",
   "healthNextStepReinstallApp": "重新安装 App",
   "healthReasonEngineNotReady": "音频引擎未就绪",
   "healthReasonTcpNotReady": "音频通道尚未接通",
   "healthReasonReadbackNotReady": "回读检测未就绪",
+  "healthReasonTcpBindFailed": "无法监听 17890 端口，正在重试",
   "healthDetailDriverMissing": "未找到虚拟声卡 {name}，请检查驱动",
   "@healthDetailDriverMissing": {
     "placeholders": {
@@ -2642,6 +2644,7 @@
   "healthDetailNotBundled": "未找到内置桥接程序，请重新安装 App",
   "healthDetailHelperExited": "桥接进程已退出，正在重试",
   "healthDetailTcpConnectFailed": "无法连接 App 的音频通道，请检查端口是否被占用",
+  "healthDetailTcpBindFailed": "无法监听 App 的音频端口 17890，正在自动重试",
   "healthDetailMonitorIssue": "回读检测未就绪，请检查麦克风权限",
   "healthDetailReadbackOk": "回读正常",
   "healthDetailMonitorInterrupted": "回读检测中断，正在恢复",

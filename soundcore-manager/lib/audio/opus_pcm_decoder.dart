@@ -11,7 +11,19 @@ import 'ogg_opus.dart';
 /// padding is stripped before libopus. Output defaults to **48 kHz mono** to
 /// match the fixed 48 kHz / PCM16 / mono audio path.
 class OpusPcmDecoder {
-  OpusPcmDecoder({this.outputSampleRate = 48000, this.channels = 1});
+  OpusPcmDecoder({
+    this.outputSampleRate = 48000,
+    this.channels = 1,
+    @visibleForTesting this.decoderFactory,
+  });
+
+  /// Test seam: creates the native decoder instead of [OpusDecoder.create].
+  ///
+  /// Host test runs have no libopus, and a stateful fake makes decoder-state
+  /// residue observable; production leaves this null.
+  @visibleForTesting
+  final OpusDecoder? Function({required int sampleRate, required int channels})?
+  decoderFactory;
 
   /// Decoder / PCM sample rate (8000 / 12000 / 16000 / 24000 / 48000).
   final int outputSampleRate;
@@ -21,6 +33,8 @@ class OpusPcmDecoder {
   bool _initFailed = false;
   int _framesOk = 0;
   int _framesFail = 0;
+  int _failureRestarts = 0;
+  int _resetCount = 0;
 
   /// Samples per 20 ms channel at [outputSampleRate].
   int get samplesPerFrame =>
@@ -31,12 +45,45 @@ class OpusPcmDecoder {
   int get framesDecoded => _framesOk;
   int get framesFailed => _framesFail;
 
+  /// Number of decode failures that dropped the native decoder instance.
+  ///
+  /// Monotonic for the lifetime of this object: never cleared by [reset] or
+  /// [dispose].
+  int get failureRestarts => _failureRestarts;
+
+  /// Number of [reset] calls, monotonic for the lifetime of this object.
+  int get resetCount => _resetCount;
+
+  /// Reads the libopus version without letting a missing symbol fail startup.
+  ///
+  /// With an injected [decoderFactory] the native decoder exists while
+  /// `getVersion()` may still throw on a host without libopus; that must not
+  /// latch [_initFailed] after a successful creation.
+  String _nativeVersion() {
+    try {
+      return OpusDecoder.getVersion();
+    } catch (_) {
+      return 'unknown';
+    }
+  }
+
+  /// Drops the native decoder after a decode failure so the next frame
+  /// restarts from a clean libopus state.
+  void _dropNativeDecoder() {
+    final d = _decoder;
+    _decoder = null;
+    try {
+      d?.dispose();
+    } catch (_) {}
+    _failureRestarts++;
+  }
+
   /// Ensure native decoder exists. Returns false if libopus unavailable.
   bool ensureStarted() {
     if (isReady) return true;
     if (_initFailed) return false;
     try {
-      _decoder = OpusDecoder.create(
+      _decoder = (decoderFactory ?? OpusDecoder.create)(
         sampleRate: outputSampleRate,
         channels: channels,
       );
@@ -47,7 +94,7 @@ class OpusPcmDecoder {
       }
       debugPrint(
         '[OpusPcm] ready rate=$outputSampleRate ch=$channels '
-        'frameSamples=$samplesPerFrame opus=${OpusDecoder.getVersion()}',
+        'frameSamples=$samplesPerFrame opus=${_nativeVersion()}',
       );
       return true;
     } catch (e) {
@@ -70,6 +117,7 @@ class OpusPcmDecoder {
       final pcm = _decoder!.decode(packet, maxSamples);
       if (pcm == null || pcm.isEmpty) {
         _framesFail++;
+        _dropNativeDecoder();
         return null;
       }
       _framesOk++;
@@ -79,6 +127,7 @@ class OpusPcmDecoder {
       if (_framesFail <= 5 || _framesFail % 50 == 0) {
         debugPrint('[OpusPcm] decode fail #$_framesFail: $e');
       }
+      _dropNativeDecoder();
       return null;
     }
   }
@@ -110,16 +159,23 @@ class OpusPcmDecoder {
   }
 
   void reset() {
-    _decoder?.dispose();
+    final d = _decoder;
     _decoder = null;
+    try {
+      d?.dispose();
+    } catch (_) {}
     _initFailed = false;
     _framesOk = 0;
     _framesFail = 0;
+    _resetCount++;
   }
 
   void dispose() {
-    _decoder?.dispose();
+    final d = _decoder;
     _decoder = null;
+    try {
+      d?.dispose();
+    } catch (_) {}
   }
 
   /// Strip trailing zero padding used in fixed 160-B transport slices.

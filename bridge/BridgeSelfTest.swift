@@ -987,6 +987,414 @@ func runSelfTest() -> Bool {
         )
     }
 
+    // --- NoHearPulseTracker: intermittent short utterances vs. readback ---
+    do {
+        func pulseDate(_ ms: Int) -> Date {
+            t0.addingTimeInterval(Double(ms) / 1000.0)
+        }
+
+        struct PulseSimResult {
+            var continuousHits: Int
+            var trackerFires: Int
+            var firstFireMs: Int?
+        }
+
+        // 20 ms PCM cadence over one minute. Loud chunks follow the schedule()
+        // rule; watchdog ticks run at the requested rate and phase. A loud chunk
+        // at a tick's instant is applied before the tick. With a readback delay
+        // the latest heard chunk feeds the predicates; a recent readback resets
+        // the tracker and skips both predicates like the allowed branch does.
+        func simulatePulses(
+            loudMs: Int,
+            quietMs: Int,
+            rate: Double,
+            phaseMs: Int,
+            readbackDelayMs: Int?
+        ) -> PulseSimResult {
+            let durationMs = 60000
+            let cadenceMs = 20
+            let steps = durationMs / cadenceMs
+            let periodMs = max(1, loudMs + quietMs)
+            let periodSteps = periodMs / cadenceMs
+            let loudSteps = loudMs / cadenceMs
+            let tickPeriodMs = Int((1000.0 / rate).rounded())
+            var ticks: [Int] = []
+            var tick = 0
+            while phaseMs + tick * tickPeriodMs < durationMs {
+                ticks.append(phaseMs + tick * tickPeriodMs)
+                tick += 1
+            }
+            var tickIndex = 0
+            var lastLoudOutAt = Date.distantPast
+            var loudRunStartAt = Date.distantPast
+            var lastRealHeardAt = Date.distantPast
+            var pendingHeardMs: [Int] = []
+            var heardIndex = 0
+            var pulseTracker = NoHearPulseTracker()
+            var continuousHits = 0
+            var fireTimesMs: [Int] = []
+            for i in 0..<steps {
+                let nowMs = i * cadenceMs
+                let now = pulseDate(nowMs)
+                if loudSteps > 0 && (i % periodSteps) < loudSteps {
+                    if lastLoudOutAt == Date.distantPast
+                        || now.timeIntervalSince(lastLoudOutAt) > noHearLoudWindowSeconds {
+                        loudRunStartAt = now
+                    }
+                    lastLoudOutAt = now
+                    if let delay = readbackDelayMs {
+                        pendingHeardMs.append(nowMs + delay)
+                    }
+                }
+                while tickIndex < ticks.count && ticks[tickIndex] <= nowMs {
+                    let tickMs = ticks[tickIndex]
+                    tickIndex += 1
+                    if readbackDelayMs != nil {
+                        while heardIndex < pendingHeardMs.count
+                            && pendingHeardMs[heardIndex] <= tickMs {
+                            let heardAt = pulseDate(pendingHeardMs[heardIndex])
+                            if lastRealHeardAt == Date.distantPast || heardAt > lastRealHeardAt {
+                                lastRealHeardAt = heardAt
+                            }
+                            heardIndex += 1
+                        }
+                    }
+                    let tickNow = pulseDate(tickMs)
+                    if tickNow.timeIntervalSince(lastRealHeardAt) < 0.5 {
+                        pulseTracker.reset()
+                        continue
+                    }
+                    if noHearShouldFire(
+                        now: tickNow,
+                        lastHeardAt: lastRealHeardAt,
+                        lastLoudOutAt: lastLoudOutAt,
+                        loudRunStartAt: loudRunStartAt
+                    ) {
+                        continuousHits += 1
+                    }
+                    if pulseTracker.observe(
+                        now: tickNow,
+                        loudRunStartAt: loudRunStartAt,
+                        lastLoudOutAt: lastLoudOutAt,
+                        lastRealHeardAt: lastRealHeardAt
+                    ) {
+                        fireTimesMs.append(tickMs)
+                    }
+                }
+            }
+            return PulseSimResult(
+                continuousHits: continuousHits,
+                trackerFires: fireTimesMs.count,
+                firstFireMs: fireTimesMs.first
+            )
+        }
+
+        // 20 ms PCM cadence with healthy readback for the first healthyMs and
+        // none afterwards for deadMs. The loud schedule, tick cadence, recent
+        // readback reset and predicates follow the production watchdog rules;
+        // a chunk scheduled at or after healthyMs is never heard back.
+        func simulatePulsesStoppingReadback(
+            loudMs: Int,
+            quietMs: Int,
+            healthyMs: Int,
+            deadMs: Int,
+            readbackDelayMs: Int,
+            rate: Double,
+            phaseMs: Int
+        ) -> PulseSimResult {
+            let durationMs = healthyMs + deadMs
+            let cadenceMs = 20
+            let steps = durationMs / cadenceMs
+            let periodMs = max(1, loudMs + quietMs)
+            let periodSteps = periodMs / cadenceMs
+            let loudSteps = loudMs / cadenceMs
+            let tickPeriodMs = Int((1000.0 / rate).rounded())
+            var ticks: [Int] = []
+            var tick = 0
+            while phaseMs + tick * tickPeriodMs < durationMs {
+                ticks.append(phaseMs + tick * tickPeriodMs)
+                tick += 1
+            }
+            var tickIndex = 0
+            var lastLoudOutAt = Date.distantPast
+            var loudRunStartAt = Date.distantPast
+            var lastRealHeardAt = Date.distantPast
+            var pendingHeardMs: [Int] = []
+            var heardIndex = 0
+            var pulseTracker = NoHearPulseTracker()
+            var continuousHits = 0
+            var fireTimesMs: [Int] = []
+            for i in 0..<steps {
+                let nowMs = i * cadenceMs
+                let now = pulseDate(nowMs)
+                if loudSteps > 0 && (i % periodSteps) < loudSteps {
+                    if lastLoudOutAt == Date.distantPast
+                        || now.timeIntervalSince(lastLoudOutAt) > noHearLoudWindowSeconds {
+                        loudRunStartAt = now
+                    }
+                    lastLoudOutAt = now
+                    if nowMs < healthyMs {
+                        pendingHeardMs.append(nowMs + readbackDelayMs)
+                    }
+                }
+                while tickIndex < ticks.count && ticks[tickIndex] <= nowMs {
+                    let tickMs = ticks[tickIndex]
+                    tickIndex += 1
+                    while heardIndex < pendingHeardMs.count
+                        && pendingHeardMs[heardIndex] <= tickMs {
+                        let heardAt = pulseDate(pendingHeardMs[heardIndex])
+                        if lastRealHeardAt == Date.distantPast || heardAt > lastRealHeardAt {
+                            lastRealHeardAt = heardAt
+                        }
+                        heardIndex += 1
+                    }
+                    let tickNow = pulseDate(tickMs)
+                    if tickNow.timeIntervalSince(lastRealHeardAt) < 0.5 {
+                        pulseTracker.reset()
+                        continue
+                    }
+                    if noHearShouldFire(
+                        now: tickNow,
+                        lastHeardAt: lastRealHeardAt,
+                        lastLoudOutAt: lastLoudOutAt,
+                        loudRunStartAt: loudRunStartAt
+                    ) {
+                        continuousHits += 1
+                    }
+                    if pulseTracker.observe(
+                        now: tickNow,
+                        loudRunStartAt: loudRunStartAt,
+                        lastLoudOutAt: lastLoudOutAt,
+                        lastRealHeardAt: lastRealHeardAt
+                    ) {
+                        fireTimesMs.append(tickMs)
+                    }
+                }
+            }
+            return PulseSimResult(
+                continuousHits: continuousHits,
+                trackerFires: fireTimesMs.count,
+                firstFireMs: fireTimesMs.first
+            )
+        }
+
+        struct PulseTickState {
+            var tickMs: Int
+            var fired: Bool
+            var missedCount: Int
+            var pendingRunStart: Date?
+            var lastFinalizedRunStart: Date?
+            var missedPulseStarts: [Date]
+        }
+
+        func runPulseTicks(
+            pulses: [Int],
+            loudMs: Int = 400,
+            ticks: [Int],
+            heardAt: (Int) -> Date,
+            startingTracker: NoHearPulseTracker = NoHearPulseTracker()
+        ) -> (states: [PulseTickState], tracker: NoHearPulseTracker) {
+            var lastLoudOutAt = Date.distantPast
+            var loudRunStartAt = Date.distantPast
+            var pulseTracker = startingTracker
+            var states: [PulseTickState] = []
+            var chunks: [Int] = []
+            for start in pulses {
+                var chunk = start
+                while chunk < start + loudMs {
+                    chunks.append(chunk)
+                    chunk += 20
+                }
+            }
+            chunks.sort()
+            var chunkIndex = 0
+            for tickMs in ticks {
+                while chunkIndex < chunks.count && chunks[chunkIndex] <= tickMs {
+                    let now = pulseDate(chunks[chunkIndex])
+                    chunkIndex += 1
+                    if lastLoudOutAt == Date.distantPast
+                        || now.timeIntervalSince(lastLoudOutAt) > noHearLoudWindowSeconds {
+                        loudRunStartAt = now
+                    }
+                    lastLoudOutAt = now
+                }
+                let tickNow = pulseDate(tickMs)
+                let fired = pulseTracker.observe(
+                    now: tickNow,
+                    loudRunStartAt: loudRunStartAt,
+                    lastLoudOutAt: lastLoudOutAt,
+                    lastRealHeardAt: heardAt(tickMs)
+                )
+                states.append(PulseTickState(
+                    tickMs: tickMs,
+                    fired: fired,
+                    missedCount: pulseTracker.missedCount,
+                    pendingRunStart: pulseTracker.pendingRunStart,
+                    lastFinalizedRunStart: pulseTracker.lastFinalizedRunStart,
+                    missedPulseStarts: pulseTracker.missedPulseStarts
+                ))
+            }
+            return (states, pulseTracker)
+        }
+
+        expect(
+            closeEnough(noHearLoudWindowSeconds, 0.7)
+                && closeEnough(noHearGraceSeconds, 1.5)
+                && closeEnough(noHearRecentReadbackSeconds, 0.5)
+                && closeEnough(noHearPulseWindowSeconds, 30.0)
+                && noHearPulseThreshold == 6,
+            "missed-pulse constants keep their pinned values"
+        )
+        expect(
+            NoHearPulseTracker() == NoHearPulseTracker()
+                && NoHearPulseTracker().missedCount == 0
+                && NoHearPulseTracker().pendingRunStart == nil
+                && NoHearPulseTracker().lastFinalizedRunStart == nil,
+            "a new pulse tracker starts empty"
+        )
+
+        let intermittent = simulatePulses(
+            loudMs: 400, quietMs: 1600, rate: 1.0, phaseMs: 0, readbackDelayMs: nil
+        )
+        expect(
+            intermittent.trackerFires == 4 && intermittent.firstFireMs == 12000
+                && intermittent.continuousHits == 0,
+            "400 ms utterances for one minute fire the missed-pulse tracker four times"
+        )
+        let healthyPhase0 = simulatePulses(
+            loudMs: 400, quietMs: 1600, rate: 1.0, phaseMs: 0, readbackDelayMs: 320
+        )
+        expect(
+            healthyPhase0.trackerFires == 0 && healthyPhase0.continuousHits == 0,
+            "healthy 320 ms readback never fires the missed-pulse tracker (phase 0)"
+        )
+        let healthyPhaseHalf = simulatePulses(
+            loudMs: 400, quietMs: 1600, rate: 1.0, phaseMs: 500, readbackDelayMs: 320
+        )
+        expect(
+            healthyPhaseHalf.trackerFires == 0 && healthyPhaseHalf.continuousHits == 0,
+            "healthy 320 ms readback never fires the missed-pulse tracker (phase 0.5)"
+        )
+        let silence = simulatePulses(
+            loudMs: 0, quietMs: 2000, rate: 1.0, phaseMs: 0, readbackDelayMs: nil
+        )
+        expect(
+            silence.trackerFires == 0 && silence.continuousHits == 0,
+            "pure silence never fires the continuous predicate or the tracker"
+        )
+        let continuous = simulatePulses(
+            loudMs: 1600, quietMs: 400, rate: 1.0, phaseMs: 0, readbackDelayMs: nil
+        )
+        expect(
+            continuous.continuousHits == 58 && continuous.trackerFires == 0,
+            "continuous speech keeps 58 continuous hits without tracker fires"
+        )
+
+        let heardPulse = runPulseTicks(
+            pulses: [0, 2000, 4000, 6000, 8000, 12000],
+            ticks: Array(stride(from: 1000, through: 20000, by: 1000)),
+            heardAt: { tickMs in tickMs >= 13000 ? pulseDate(12500) : Date.distantPast }
+        ).states
+        let heardAt11 = heardPulse.first { $0.tickMs == 11000 }
+        let heardAt12 = heardPulse.first { $0.tickMs == 12000 }
+        let heardAt13 = heardPulse.first { $0.tickMs == 13000 }
+        expect(
+            heardAt11?.missedCount == 5 && heardAt12?.missedCount == 5
+                && heardAt12?.fired == false && heardAt13?.fired == false
+                && heardAt13?.missedCount == 0 && heardAt13?.pendingRunStart == pulseDate(12000)
+                && heardPulse.allSatisfy { !$0.fired }
+                && heardPulse.filter { $0.tickMs >= 13000 }.allSatisfy { $0.missedCount == 0 },
+            "a heard pulse clears five accumulated misses on the observe that sees it"
+        )
+
+        let windowed = runPulseTicks(
+            pulses: [0, 2000, 4000, 6000, 8000, 39400],
+            ticks: Array(stride(from: 1000, through: 60000, by: 1000)),
+            heardAt: { _ in Date.distantPast }
+        ).states
+        expect(
+            windowed.allSatisfy { !$0.fired }
+                && windowed.first { $0.tickMs == 10000 }?.missedCount == 5
+                && (windowed.map { $0.missedCount }.max() ?? 0) == 5
+                && windowed.last?.missedCount == 1,
+            "five missed pulses, 31 s of quiet and one more do not fire"
+        )
+
+        let singleRun = runPulseTicks(
+            pulses: [0],
+            ticks: Array(stride(from: 0, through: 11000, by: 1000)),
+            heardAt: { _ in Date.distantPast }
+        ).states
+        expect(
+            singleRun.allSatisfy { !$0.fired }
+                && singleRun.map { $0.missedCount } == [0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+                && singleRun.first { $0.tickMs == 2000 }?.lastFinalizedRunStart == pulseDate(0)
+                && singleRun.last?.missedPulseStarts == [pulseDate(0)],
+            "a single loud run is finalized once and never recaptured over ten ticks"
+        )
+
+        let beforeReset = runPulseTicks(
+            pulses: [0, 2000, 4000, 6000, 8000, 10000],
+            ticks: Array(stride(from: 1000, through: 10000, by: 1000)),
+            heardAt: { _ in Date.distantPast }
+        )
+        var resetTracker = beforeReset.tracker
+        let hadState = resetTracker.missedCount == 5
+            && resetTracker.pendingRunStart == pulseDate(10000)
+            && resetTracker.lastFinalizedRunStart == pulseDate(8000)
+        resetTracker.reset()
+        expect(
+            hadState && resetTracker == NoHearPulseTracker()
+                && resetTracker.missedCount == 0
+                && resetTracker.missedPulseStarts.isEmpty
+                && resetTracker.pendingRunStart == nil
+                && resetTracker.lastFinalizedRunStart == nil,
+            "reset restores the pulse tracker to its initial state"
+        )
+        let afterReset = runPulseTicks(
+            pulses: [20000],
+            ticks: [21000, 22000, 23000, 24000],
+            heardAt: { _ in Date.distantPast },
+            startingTracker: resetTracker
+        ).states
+        expect(
+            afterReset.allSatisfy { !$0.fired }
+                && afterReset.last?.missedCount == 1
+                && afterReset.last?.lastFinalizedRunStart == pulseDate(20000),
+            "one missed pulse after reset does not fire"
+        )
+
+        // A pulse that was heard back must not pin the tracker: a heard run
+        // followed by eight unheard 400 ms runs with the readback time frozen
+        // still accumulates and fires exactly once.
+        let heardThenMissed = runPulseTicks(
+            pulses: [2000, 4000, 6000, 8000, 10000, 12000, 14000, 16000, 18000],
+            ticks: Array(stride(from: 1000, through: 20000, by: 1000)),
+            heardAt: { tickMs in tickMs >= 3000 ? pulseDate(2400) : Date.distantPast }
+        ).states
+        let heardAt3000 = heardThenMissed.first { $0.tickMs == 3000 }
+        expect(
+            heardThenMissed.filter { $0.fired }.map { $0.tickMs } == [16000]
+                && heardAt3000?.fired == false
+                && heardAt3000?.missedCount == 0
+                && heardAt3000?.pendingRunStart == pulseDate(2000),
+            "a heard pulse followed by eight unheard 400 ms runs fires exactly once"
+        )
+
+        // Healthy readback for 12 s followed by a dead device: 400 ms
+        // utterances at 1 Hz phase 0.5 must still fire inside the bounded
+        // window after the readback stops.
+        let healthyThenDead = simulatePulsesStoppingReadback(
+            loudMs: 400, quietMs: 1600, healthyMs: 12000, deadMs: 60000,
+            readbackDelayMs: 320, rate: 1.0, phaseMs: 500
+        )
+        expect(
+            healthyThenDead.firstFireMs.map { $0 > 12000 && $0 <= 12000 + 13000 } == true
+                && healthyThenDead.continuousHits == 0,
+            "healthy readback for 12 s then dead 400 ms pulses fire within 13 s of the stop"
+        )
+    }
+
     // --- Parent watchdog: getppid() works under App Sandbox EPERM ---
     expect(
         evaluateParentWatchdog(

@@ -132,49 +132,105 @@ swift_version_ok() {
   helper_version_ge "$version" 6 3
 }
 
-checkout_status_matches_patch() { # <dir> <patch>
-  local dir="$1" patch="$2" expected actual status
-  expected="$(git -C "$dir" apply --numstat "$patch" 2>/dev/null | awk '{print $3}' | LC_ALL=C sort -u)" || return 1
-  [ -n "$expected" ] || return 1
-  status="$(git -C "$dir" status --porcelain --untracked-files=all 2>/dev/null)" || return 1
-  if printf '%s\n' "$status" | awk 'NF && substr($0, 1, 2) != " M" { exit 1 }'; then
-    :
-  else
-    return 1
-  fi
-  actual="$(printf '%s\n' "$status" | awk 'NF { print substr($0, 4) }' | LC_ALL=C sort -u)"
-  [ "$actual" = "$expected" ]
+checkout_git() { # <tmp-dir> <checkout-dir> <git-args...>
+  local tmp="$1" dir="$2"
+  shift 2
+  GIT_OBJECT_DIRECTORY="$tmp/objects" \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$dir/.git/objects" \
+  GIT_INDEX_FILE="$tmp/index" \
+  GIT_OPTIONAL_LOCKS=0 \
+  git -C "$dir" "$@"
 }
 
-ensure_pinned_checkout() { # <dir> <url> <tag> <commit> <patch> <applied-marker>
-  local dir="$1" url="$2" tag="$3" commit="$4" patch="$5" marker="$6" head
-  [ -f "$patch" ] || { echo "missing patch file: $patch" >&2; return 1; }
-  if [ -d "$dir/.git" ]; then
-    head="$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)"
-    if [ "$head" = "$commit" ]; then
-      if grep -qF -- "$marker" "$dir/Package.swift" 2>/dev/null \
-         && git -C "$dir" apply --reverse --check "$patch" >/dev/null 2>&1 \
-         && checkout_status_matches_patch "$dir" "$patch"; then
-        return 0
-      fi
-      echo "cached checkout $dir failed patch/status validation; re-cloning" >&2
-      if git -C "$dir" apply --check "$patch" >/dev/null 2>&1; then
-        if ! ( cd "$dir" && git apply "$patch" ); then
-          echo "failed to apply patch: $patch" >&2
-          return 1
-        fi
-        if ! grep -qF -- "$marker" "$dir/Package.swift"; then
-          echo "patch marker '$marker' missing after applying $patch" >&2
-          return 1
-        fi
-        return 0
-      fi
-      echo "cached checkout $dir does not match the pinned patch; re-cloning" >&2
-    else
-      echo "cached checkout $dir commit ${head:-<none>} != pinned $commit; re-cloning" >&2
+checkout_expected_tree() { # <dir> <patch>
+  local dir="$1" patch="$2" tmp top real tree rc
+  [ -e "$dir/.git" ] || return 1
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/checkout-expected-tree.XXXXXX")" || return 1
+  if ! mkdir -p "$tmp/objects"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  top="$(checkout_git "$tmp" "$dir" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  real="$(cd "$dir" && pwd -P)" || real=""
+  if [ -z "$top" ] || [ -z "$real" ] || [ "$(cd "$top" && pwd -P)" != "$real" ]; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  rc=0
+  checkout_git "$tmp" "$dir" read-tree HEAD >/dev/null 2>&1 || rc=1
+  if [ "$rc" -eq 0 ]; then
+    checkout_git "$tmp" "$dir" apply --cached "$patch" >/dev/null 2>&1 || rc=1
+  fi
+  tree=""
+  if [ "$rc" -eq 0 ]; then
+    tree="$(checkout_git "$tmp" "$dir" write-tree 2>/dev/null)" || rc=1
+  fi
+  rm -rf "$tmp"
+  if [ "$rc" -ne 0 ] || [ -z "$tree" ]; then
+    return 1
+  fi
+  printf '%s\n' "$tree"
+  return 0
+}
+
+checkout_is_exact() { # <dir> <commit> <patch>
+  local dir="$1" commit="$2" patch="$3" tmp top real head tree rc others
+  [ -e "$dir/.git" ] || return 1
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/checkout-exact.XXXXXX")" || return 1
+  if ! mkdir -p "$tmp/objects"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  top="$(checkout_git "$tmp" "$dir" rev-parse --show-toplevel 2>/dev/null)" || top=""
+  real="$(cd "$dir" && pwd -P)" || real=""
+  if [ -z "$top" ] || [ -z "$real" ] || [ "$(cd "$top" && pwd -P)" != "$real" ]; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  head="$(checkout_git "$tmp" "$dir" rev-parse HEAD 2>/dev/null)" || head=""
+  if [ "$head" != "$commit" ]; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  rc=0
+  checkout_git "$tmp" "$dir" read-tree HEAD >/dev/null 2>&1 || rc=1
+  if [ "$rc" -eq 0 ]; then
+    checkout_git "$tmp" "$dir" apply --cached "$patch" >/dev/null 2>&1 || rc=1
+  fi
+  tree=""
+  if [ "$rc" -eq 0 ]; then
+    tree="$(checkout_git "$tmp" "$dir" write-tree 2>/dev/null)" || rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    checkout_git "$tmp" "$dir" diff --quiet --no-ext-diff --no-textconv "$tree" -- >/dev/null 2>&1 || rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    others="$(checkout_git "$tmp" "$dir" ls-files --others 2>/dev/null)" || rc=1
+    if [ -n "$others" ]; then
+      rc=1
     fi
   fi
-  rm -rf "$dir"
+  rm -rf "$tmp"
+  return "$rc"
+}
+
+checkout_is_pristine() { # <dir> <commit> <patch>
+  local dir="$1" commit="$2" patch="$3" head others top real
+  [ -e "$dir/.git" ] || return 1
+  head="$(GIT_OPTIONAL_LOCKS=0 git -C "$dir" rev-parse HEAD 2>/dev/null)" || return 1
+  [ "$head" = "$commit" ] || return 1
+  top="$(GIT_OPTIONAL_LOCKS=0 git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  real="$(cd "$dir" && pwd -P)" || return 1
+  [ "$(cd "$top" && pwd -P)" = "$real" ] || return 1
+  GIT_OPTIONAL_LOCKS=0 git -C "$dir" diff --quiet HEAD -- || return 1
+  others="$(GIT_OPTIONAL_LOCKS=0 git -C "$dir" ls-files --others 2>/dev/null)" || return 1
+  [ -z "$others" ] || return 1
+  GIT_OPTIONAL_LOCKS=0 git -C "$dir" apply --check "$patch" >/dev/null 2>&1 || return 1
+  return 0
+}
+
+clone_pinned_checkout() { # <dir> <url> <tag> <commit> <patch> <marker>
+  local dir="$1" url="$2" tag="$3" commit="$4" patch="$5" marker="$6" head
   mkdir -p "$(dirname "$dir")" || return 1
   if ! env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
       GIT_CONFIG_COUNT=2 \
@@ -185,19 +241,159 @@ ensure_pinned_checkout() { # <dir> <url> <tag> <commit> <patch> <applied-marker>
     echo "git clone failed: $url (tag $tag)" >&2
     return 1
   fi
-  head="$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)"
+  head="$(GIT_OPTIONAL_LOCKS=0 git -C "$dir" rev-parse HEAD 2>/dev/null || true)"
   if [ "$head" != "$commit" ]; then
+    rm -rf "$dir"
     echo "pinned commit mismatch for $dir: got ${head:-<none>} expected $commit" >&2
     return 1
   fi
   if ! ( cd "$dir" && git apply "$patch" ); then
-    echo "failed to apply patch: $patch" >&2
+    rm -rf "$dir"
+    echo "failed to apply patch $patch to $dir" >&2
     return 1
   fi
   if ! grep -qF -- "$marker" "$dir/Package.swift"; then
-    echo "patch marker '$marker' missing after applying $patch" >&2
+    rm -rf "$dir"
+    echo "patch marker '$marker' missing after applying $patch to $dir" >&2
     return 1
   fi
+  if ! checkout_is_exact "$dir" "$commit" "$patch"; then
+    rm -rf "$dir"
+    echo "checkout $dir still differs from the expected tree after applying $patch" >&2
+    return 1
+  fi
+  return 0
+}
+
+ensure_pinned_checkout() { # <dir> <url> <tag> <commit> <patch> <applied-marker>
+  local dir="$1" url="$2" tag="$3" commit="$4" patch="$5" marker="$6" clean_root
+  [ -f "$patch" ] || { echo "missing patch file: $patch" >&2; return 1; }
+  CHECKOUT_DRIFTED=0
+  CHECKOUT_USED_DIR="$dir"
+  if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+    if ! clone_pinned_checkout "$dir" "$url" "$tag" "$commit" "$patch" "$marker"; then
+      rm -rf "$dir"
+      return 1
+    fi
+    CHECKOUT_DRIFTED=0
+    CHECKOUT_USED_DIR="$dir"
+    return 0
+  fi
+  if checkout_is_exact "$dir" "$commit" "$patch"; then
+    CHECKOUT_DRIFTED=0
+    CHECKOUT_USED_DIR="$dir"
+    return 0
+  fi
+  if checkout_is_pristine "$dir" "$commit" "$patch"; then
+    if grep -qF -- "$marker" "$dir/Package.swift" 2>/dev/null; then
+      echo "patch marker '$marker' is already present in $dir before applying $patch" >&2
+      return 1
+    fi
+    if ! ( cd "$dir" && git apply "$patch" ); then
+      echo "failed to apply patch $patch to $dir" >&2
+      return 1
+    fi
+    if ! grep -qF -- "$marker" "$dir/Package.swift"; then
+      echo "patch marker '$marker' missing after applying $patch to $dir" >&2
+      return 1
+    fi
+    if ! checkout_is_exact "$dir" "$commit" "$patch"; then
+      echo "checkout $dir still differs from the expected tree after applying $patch" >&2
+      return 1
+    fi
+    CHECKOUT_DRIFTED=0
+    CHECKOUT_USED_DIR="$dir"
+    return 0
+  fi
+  clean_root="$(dirname "$dir")/clean/pkg/.build/$(basename "$dir")"
+  rm -rf "$clean_root"
+  if ! clone_pinned_checkout "$clean_root" "$url" "$tag" "$commit" "$patch" "$marker"; then
+    rm -rf "$clean_root"
+    return 1
+  fi
+  echo "cached checkout $dir does not match the pinned commit and patch; keeping it and using clean checkout $clean_root" >&2
+  CHECKOUT_DRIFTED=1
+  CHECKOUT_USED_DIR="$clean_root"
+  return 0
+}
+
+prepare_clean_package_mirror() { # <work> <package-source-dir> <name> <commit> <patch> [...]
+  local work="$1" pkg_src="$2"
+  shift 2
+  local root mirror cache name commit patch
+  if [ $(( $# % 3 )) -ne 0 ]; then
+    echo "clean package mirror: package arguments must be name/commit/patch triples" >&2
+    return 1
+  fi
+  root="$work/clean/pkg"
+  if ! mkdir -p "$root/.build"; then
+    echo "clean package mirror: cannot create $root/.build" >&2
+    return 1
+  fi
+  while [ "$#" -gt 0 ]; do
+    if [ "$#" -lt 3 ]; then
+      echo "clean package mirror: incomplete package arguments" >&2
+      return 1
+    fi
+    name="$1"
+    commit="$2"
+    patch="$3"
+    shift 3
+    cache="$work/$name"
+    mirror="$root/.build/$name"
+    if [ -e "$mirror" ] || [ -L "$mirror" ]; then
+      if checkout_is_exact "$mirror" "$commit" "$patch"; then
+        echo "clean package mirror: keeping exact clean checkout $mirror" >&2
+        continue
+      fi
+      if ! rm -rf "$mirror"; then
+        echo "clean package mirror: cannot remove stale clean checkout $mirror" >&2
+        return 1
+      fi
+      echo "clean package mirror: replaced stale clean checkout $mirror" >&2
+    fi
+    if [ ! -e "$cache/.git" ] || ! checkout_is_exact "$cache" "$commit" "$patch"; then
+      echo "clean package mirror: source checkout $cache is not exact for $name" >&2
+      return 1
+    fi
+    if ! cp -R "$cache" "$mirror"; then
+      echo "clean package mirror: cannot copy $cache to $mirror" >&2
+      return 1
+    fi
+    if ! checkout_is_exact "$mirror" "$commit" "$patch"; then
+      echo "clean package mirror: copied checkout $mirror is not exact" >&2
+      return 1
+    fi
+  done
+  if ! cp "$pkg_src/Package.swift" "$root/Package.swift"; then
+    echo "clean package mirror: cannot copy $pkg_src/Package.swift" >&2
+    return 1
+  fi
+  if [ -f "$pkg_src/Package.resolved" ]; then
+    if ! cp "$pkg_src/Package.resolved" "$root/Package.resolved"; then
+      echo "clean package mirror: cannot copy $pkg_src/Package.resolved" >&2
+      return 1
+    fi
+  fi
+  if ! rm -rf "$root/Sources"; then
+    echo "clean package mirror: cannot remove $root/Sources" >&2
+    return 1
+  fi
+  if ! cp -R "$pkg_src/Sources" "$root/Sources"; then
+    echo "clean package mirror: cannot copy $pkg_src/Sources" >&2
+    return 1
+  fi
+  if [ -e "$root/.build/Cmlx.xcframework" ] || [ -L "$root/.build/Cmlx.xcframework" ]; then
+    if ! rm -rf "$root/.build/Cmlx.xcframework"; then
+      echo "clean package mirror: cannot remove stale $root/.build/Cmlx.xcframework" >&2
+      return 1
+    fi
+  fi
+  if ! ln -s ../../../Cmlx.xcframework "$root/.build/Cmlx.xcframework"; then
+    echo "clean package mirror: cannot link $root/.build/Cmlx.xcframework" >&2
+    return 1
+  fi
+  printf '%s\n' "$root"
   return 0
 }
 
@@ -907,6 +1103,7 @@ install_staged_outputs() { # <stage-dir> <out-dir>
 main() {
   local out_dir="" verify_dir="" mode="build"
   local root engine work patches_dir mlx_patch audio_patch bin_dir bin_src fw_src span fw_bin
+  local mlx_dir drifted pkg
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --out)
@@ -977,25 +1174,38 @@ main() {
   ensure_pinned_checkout "$work/mlx-swift" "$MLX_SWIFT_URL" "$MLX_SWIFT_TAG" \
     "$MLX_SWIFT_COMMIT" "$mlx_patch" "$MLX_SWIFT_PATCH_MARKER" \
     || fail "could not prepare pinned mlx-swift $MLX_SWIFT_TAG ($MLX_SWIFT_COMMIT)"
-  grep -qF "$CMLX_SHA256" "$work/mlx-swift/Package.swift" \
+  mlx_dir="$CHECKOUT_USED_DIR"
+  drifted="$CHECKOUT_DRIFTED"
+  grep -qF "$CMLX_SHA256" "$mlx_dir/Package.swift" \
     || fail "patched mlx-swift manifest does not record the pinned Cmlx checksum"
-  grep -qF 'Target.binaryTarget(' "$work/mlx-swift/Package.swift" \
+  grep -qF 'Target.binaryTarget(' "$mlx_dir/Package.swift" \
     || fail "patched mlx-swift manifest does not define Cmlx as a binaryTarget"
-  if grep -qF "$MLX_SWIFT_REMOTE_CMLX_URL" "$work/mlx-swift/Package.swift"; then
+  if grep -qF "$MLX_SWIFT_REMOTE_CMLX_URL" "$mlx_dir/Package.swift"; then
     fail "patched mlx-swift manifest still references the remote Cmlx archive"
   fi
   ensure_pinned_checkout "$work/mlx-audio-swift" "$MLX_AUDIO_URL" "$MLX_AUDIO_TAG" \
     "$MLX_AUDIO_COMMIT" "$audio_patch" "$MLX_AUDIO_PATCH_MARKER" \
     || fail "could not prepare pinned mlx-audio-swift $MLX_AUDIO_TAG ($MLX_AUDIO_COMMIT)"
+  if [ "$CHECKOUT_DRIFTED" = "1" ]; then
+    drifted=1
+  fi
 
   step "Fetching and verifying official prebuilt $CMLX_ZIP_NAME ($CMLX_VERSION)"
   prepare_cmlx_xcframework "$work" "$CMLX_URL" "$CMLX_SHA256" \
     || fail "could not fetch, verify or extract $CMLX_ZIP_NAME"
 
+  pkg="$engine"
+  if [ "$drifted" = "1" ]; then
+    pkg="$(prepare_clean_package_mirror "$work" "$engine" \
+      mlx-swift "$MLX_SWIFT_COMMIT" "$mlx_patch" \
+      mlx-audio-swift "$MLX_AUDIO_COMMIT" "$audio_patch")" \
+      || fail "could not prepare clean package mirror in ${work#"$root"/}/clean/pkg"
+  fi
+
   step "Building pcm2text (release, resolved lockfile)"
-  swift build -c release --package-path "$engine" --scratch-path "$work/spm" \
+  swift build -c release --package-path "$pkg" --scratch-path "$work/spm" \
     --force-resolved-versions || fail "swift build failed"
-  bin_dir="$(swift build -c release --package-path "$engine" --scratch-path "$work/spm" --show-bin-path)" \
+  bin_dir="$(swift build -c release --package-path "$pkg" --scratch-path "$work/spm" --show-bin-path)" \
     || fail "swift build --show-bin-path failed"
   [ -n "$bin_dir" ] || fail "swift build --show-bin-path returned an empty path"
   bin_src="$bin_dir/pcm2text"

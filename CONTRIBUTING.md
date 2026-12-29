@@ -34,8 +34,8 @@
 不需要 Apple Developer 账号；App 与驱动均为 ad-hoc 签名，pkg 未签名、未公证。完整构建步骤见 [docs/install-from-source.md](docs/install-from-source.md)。
 
 **GitHub Actions**：
-- 日常 CI（`.github/workflows/ci.yml`）：`hygiene`（Ubuntu 静态门禁 + shellcheck）、`changes`（路径分流）、`flutter`（`gen-l10n` 新鲜度 + `flutter analyze` + `flutter test --concurrency=3`）、`native`（仅改原生/桥接/引擎/驱动时运行：桥接、引擎测试与构建、驱动宿主测试）。原生 `RunnerTests` 需要 GUI 会话，不进 CI，手动运行见 [docs/contributing/verification.md](docs/contributing/verification.md)。
-- 未签名发布（`.github/workflows/release.yml`）：仅手动 `workflow_dispatch`，`build`（只读）构建并校验全部 14 项资产，`upload-draft`（仅写 Draft）上传到 Draft Release，由维护者人工复核后手动 Publish，详见 [docs/RELEASING.md](docs/RELEASING.md)。
+- 日常 CI（`.github/workflows/ci.yml`）：`hygiene`（Ubuntu 静态门禁 + shellcheck）、`changes`（路径分流）、`flutter`（`gen-l10n` 新鲜度 + `flutter analyze` + `flutter test --concurrency=3`）、`app-build`（`macOS app compile`，仅改 `soundcore-manager/macos/**` 或 `.github/workflows/ci.yml` 时（以及 `workflow_dispatch`）运行：未签名 Debug 构建 + `xcodebuild build-for-testing`，只编译 App 与 `RunnerTests` 测试包，不运行任何 XCTest）、`native`（仅改原生/桥接/引擎/驱动时运行：桥接、引擎测试与构建、驱动宿主测试）。CI 只编译 `RunnerTests` 测试包、不运行 XCTest；需要 GUI 会话的 `RunnerTests`（XCTest）由维护者手动运行，命令与 `HOME` 隔离见 [docs/contributing/verification.md](docs/contributing/verification.md)。`app-build` job 与 release 工作流的 `ci-gate` 门禁都尚未在 GitHub runner 上实际运行：编译命令只在本地执行过（未执行 XCTest），门禁脚本只用假 `gh` 夹具测试过。
+- 未签名发布（`.github/workflows/release.yml`）：仅手动 `workflow_dispatch`，`ci-gate`（只读，`permissions: contents: read` + `actions: read`）要求冻结提交上有一次完成的成功 `macOS CI` 运行（由 `push` 或手动 `workflow_dispatch` 触发，`pull_request` 运行不算），且四个必需 job（`static hygiene and licenses`、`flutter analyze and test`、`bridge, engine and driver tests`、`macOS app compile`）的结论全部为 `success`，被路径过滤 `skipped` 的 job 永不算通过；`build`（只读，`needs: ci-gate`）构建并校验全部 14 项资产，`upload-draft`（仅写 Draft）上传到 Draft Release，由维护者人工复核后手动 Publish，详见 [docs/RELEASING.md](docs/RELEASING.md)。
 
 ## 3. 仓库结构
 
@@ -140,13 +140,17 @@ bash packaging/build-engine.sh                  # 仅构建 Swift MLX pcm2text�
 不提权。
 
 维护者合并前的全量门禁：CI 的 `flutter` job（`flutter analyze` + 全新 `TMPDIR` 下全量
-`flutter test --concurrency=3`）、`native` job（桥接编译/`--self-test`/`bridge/tests/run-*.sh`、
-`engine/tests/run.sh`、`build-engine.sh` 与 `check-helper-arch.sh`、驱动宿主测试）、`hygiene`
-job（`packaging/verify.sh --require-shellcheck`）。这些只证明离线的软件逻辑与打包契约，不证明
-原生 RunnerTests、真机、真实音频或 macOS 14/15 兼容性。桥接离线测试可单独运行
+`flutter test --concurrency=3`）、`app-build` job（`macOS app compile`，仅改
+`soundcore-manager/macos/**` 或 `.github/workflows/ci.yml` 时（以及 `workflow_dispatch`）运行：未签名 Debug 构建 +
+`xcodebuild build-for-testing`，只编译 App 与 `RunnerTests` 测试包，不运行任何 XCTest；新
+runner 首次运行需要网络下载 Flutter artifacts、pub 依赖与 CocoaPods）、`native` job（桥接编译/
+`--self-test`/`bridge/tests/run-*.sh`、`engine/tests/run.sh`、`build-engine.sh` 与
+`check-helper-arch.sh`、驱动宿主测试）、`hygiene` job（`packaging/verify.sh --require-shellcheck`）。
+这些只证明软件逻辑、未签名编译与打包契约；CI 只编译 `RunnerTests` 测试包、不运行 XCTest，
+也不证明真机、真实音频或 macOS 14/15 兼容性。桥接离线测试可单独运行
 `for t in bridge/tests/run-*.sh; do bash "$t"; done`，驱动宿主测试为
-`bash blackhole-src/BlackHoleTests/run-host-tests.sh`；原生 RunnerTests 需登录的 GUI 会话，手动
-命令与 `HOME` 隔离见 [docs/contributing/verification.md](docs/contributing/verification.md)。每类
+`bash blackhole-src/BlackHoleTests/run-host-tests.sh`；需要 GUI 会话的原生 RunnerTests（XCTest）
+由维护者手动运行，命令与 `HOME` 隔离见 [docs/contributing/verification.md](docs/contributing/verification.md)。每类
 改动该跑哪个门禁、什么才算绿、什么必须记为 blocked，见
 [docs/contributing/verification.md](docs/contributing/verification.md)。
 
@@ -202,7 +206,10 @@ job（`packaging/verify.sh --require-shellcheck`）。这些只证明离线的�
     删除或改写上游 MIT / GPL 声明，或把 BlackHole 的代码改标为 MIT。仓库提供可选的未签名
     二进制 Release 流程（见 `docs/RELEASING.md`）：只能由 GitHub Actions 从冻结 tag/SHA
     构建、先上传到 Draft 并人工复核发布，不新增 Apple Developer ID 签名 / 公证步骤，不得
-    把 ad-hoc/未签名资产描述为已签名或已公证。依赖树保持全 OSI 许可：
+    把 ad-hoc/未签名资产描述为已签名或已公证。发布还要求冻结提交上有一次成功的 `macOS CI`
+    运行（由 `push` 或手动 `workflow_dispatch` 触发，`pull_request` 运行不算），其中每个
+    必需 job 的结论都是 `success`，被路径过滤跳过的 job 永不算通过，详见
+    `docs/RELEASING.md`。依赖树保持全 OSI 许可：
     当前依赖树中的全部软件依赖均采用 OSI 认可的开源许可，不含自定义许可、非商业许可或来源许可限制的组件。
     该句只陈述当前软件依赖树（`soundcore-manager/pubspec.lock`、`engine/Package.resolved`、
     `LICENSES/pub-dependencies.tsv` 与 `LICENSES/native-dependencies.tsv`）；本地转写 helper
@@ -260,7 +267,7 @@ job（`packaging/verify.sh --require-shellcheck`）。这些只证明离线的�
   `bash packaging/ci/check-helper-arch.sh <helper>`，它要求 `pcm2text` 仅含 arm64 且拒绝
   x86_64）；涉及 `engine/` 或本地模型目录 / 下载器时运行 `bash engine/tests/run.sh` 与
   相关 `flutter test`；
-- 涉及原生菜单栏、窗口或退出流程时，RunnerTests 通过（本机有 GUI 会话时手动运行，不进 CI）；
+- 涉及原生菜单栏、窗口或退出流程时，RunnerTests 通过（CI 的 `app-build` job 只编译 `RunnerTests` 测试包、不运行 XCTest，需要本机 GUI 会话手动运行，见 [docs/contributing/verification.md](docs/contributing/verification.md)）；
 - 涉及打包/驱动脚本时，实际运行对应脚本并说明**没有安装**；涉及 CI 或打包辅助脚本时，
   至少运行 `bash packaging/verify.sh --require-shellcheck`（构建产物另跑
   `bash packaging/verify.sh --deployable`），涉及 Flutter 工具测试/源码卫生时跑
@@ -286,7 +293,7 @@ App 与 helper）当前没有常驻硬件。当前开发与离线验证环境为
 2. 从 `main` 切分支，一个 PR 只做一件事，避免顺带重构。
 3. 按 `.github/pull_request_template.md` 填写：摘要、变更类型、测试证据、真机项、许可与
    保密检查。
-4. 维护者评审，并在本地跑全量门禁与（必要时）真机项；同时核对 PR 的 `hygiene`、`flutter` 与（涉及原生改动时）`native` job 结果（原生 RunnerTests 与真机项不进 CI，由维护者在本地 / 部署机验收）；可能需要你补测试或缩小范围。
+4. 维护者评审，并在本地跑全量门禁与（必要时）真机项；同时核对 PR 的 `hygiene`、`flutter`、`app-build`（`macOS app compile`，改动 `soundcore-manager/macos/**` 或 `.github/workflows/ci.yml` 时运行）与（涉及原生改动时）`native` job 结果（CI 只编译 `RunnerTests` 测试包、不运行 XCTest；RunnerTests 的 XCTest 与真机项由维护者在本地 / 部署机验收）；可能需要你补测试或缩小范围。
 5. 合并与发布由维护者完成。仓库没有 CLA 流程，也不需要 DCO 签署。
 
 ## 9. 许可与贡献授权

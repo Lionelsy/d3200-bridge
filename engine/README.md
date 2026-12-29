@@ -99,6 +99,43 @@ Notes:
 - Model weights are not part of this repository or the executable. Model
   directories are supplied at runtime via `--model`.
 
+### Checkout validation and drift handling
+
+`engine/build-helper.sh` does not trust cached checkouts under `engine/.build`.
+Before building it computes the expected tree for each local package from the
+pinned commit plus its patch (`patches/mlx-swift-0.33.1-prebuilt-cmlx.patch`,
+`patches/mlx-audio-swift-v0.2.2-local-mlx-swift.patch`) with an isolated Git
+environment (`GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
+`GIT_INDEX_FILE`, `GIT_OPTIONAL_LOCKS=0`), then compares each checkout exactly
+(`checkout_is_exact`): the directory must be its own Git worktree root, `HEAD`
+must equal the pinned commit, `git diff --quiet --no-ext-diff --no-textconv
+<expected-tree>` must be clean, and `git ls-files --others` must be empty
+(untracked and ignored files both count). The cases are:
+
+- missing checkout: clone the pinned tag/commit, apply the patch, and require
+  the exact tree afterwards;
+- exact checkout: reuse the cache silently;
+- pristine checkout at the pinned commit without the patch: apply the patch in
+  place, verify the patch marker, and require the exact tree afterwards;
+- anything else (drift): leave the developer directory byte-for-byte untouched
+  (never deleted, never patched), clone a fresh exact checkout under
+  `engine/.build/clean/pkg/.build/<name>`, print a message naming both
+  directories, and continue with the clean checkout.
+
+When either checkout drifted, the helper builds through a clean package mirror
+prepared at `engine/.build/clean/pkg`: it reuses an exact clean checkout or
+replaces a stale one, copies only from an exact checkout (failing closed
+otherwise), copies `Package.swift`, `Package.resolved`, and `Sources/` from
+`engine/`, and links `.build/Cmlx.xcframework` relatively to
+`../../../Cmlx.xcframework`. The release build then runs `swift build -c release
+--package-path engine/.build/clean/pkg --scratch-path engine/.build/spm
+--force-resolved-versions` instead of the source package directory; with no
+drift it builds `--package-path engine` as before. The offline cases are in
+`engine/tests/build-helper-checkout-tests.sh` (run by `engine/tests/run.sh`):
+exact reuse, missing clone, pristine patch in place, every drift class keeping
+the developer directory unchanged, clean mirror reuse and stale replacement,
+and source-anchor checks on `main()`.
+
 ## Command line
 
 ```text

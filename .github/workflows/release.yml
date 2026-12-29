@@ -4,7 +4,15 @@
 # existing vMAJOR.MINOR.PATCH tag pointing at source_sha, the dispatched ref
 # commit must also be source_sha, and the tag must match pubspec.yaml.
 #
-# build (macos-26, contents: read):
+# ci-gate (ubuntu-24.04, contents: read + actions: read):
+#   validates the inputs, then runs packaging/ci/verify-ci-runs.sh to require
+#   one completed successful "macOS CI" run on source_sha in which every
+#   required job (hygiene, flutter, native and the macOS app compile job)
+#   concluded success. A job skipped by the path filter never counts, so the
+#   frozen commit must be dispatched to macOS CI first. The new CI job and
+#   this gate have not run on GitHub runners yet.
+#
+# build (macos-26, needs: ci-gate, contents: read):
 #   packaging/verify.sh -> cached SwiftPM/Cmlx build of the helper + driver +
 #   build-installer.sh --build-app -> packaging/verify.sh --deployable ->
 #   release-assets.sh stage/verify -> upload release-candidate artifact.
@@ -42,8 +50,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-gate:
+    name: verify macOS CI on frozen source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Validate inputs
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          case "$RELEASE_TAG$SOURCE_SHA" in *$'\n'*|*$'\r'*) echo "inputs must be single-line" >&2; exit 1 ;; esac
+          printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          printf '%s' "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$'
+
+      - name: Check out frozen source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - name: Require one complete successful macOS CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          bash packaging/ci/verify-ci-runs.sh "$SOURCE_SHA" ci.yml \
+            --require "static hygiene and licenses" \
+            --require "flutter analyze and test" \
+            --require "bridge, engine and driver tests" \
+            --require "macOS app compile"
+
   build:
     name: build unsigned macOS candidate
+    needs: ci-gate
     runs-on: macos-26
     timeout-minutes: 120
     permissions:

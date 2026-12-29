@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../audio/audio_profile.dart';
+import '../audio/pcm_tap.dart';
 import '../state/app_settings_store.dart';
 import 'bridge_health.dart';
 import 'bridge_health_notify.dart';
@@ -253,6 +254,94 @@ class BridgeService {
 
   ValueListenable<BridgeHealth> get health => _health;
 
+  /// The app's own PCM listener state, attached from the production entry
+  /// point before [start].
+  ///
+  /// Its bind outcome is a health precondition: while the listener is not
+  /// ready no helper may run, and helper lines cannot make health look ready.
+  /// A null source keeps the helper-only behaviour.
+  ValueListenable<PcmTapState>? _pcmSource;
+  VoidCallback? _pcmSourceListener;
+  bool _sourceHold = false;
+  int _spawnGeneration = 0;
+
+  /// Attaches the listener state that gates the helper.
+  ///
+  /// Replaces any previous source and evaluates the new source's current
+  /// state synchronously, so an already-failed bind is published without
+  /// waiting for a later change.
+  void attachPcmSource(ValueListenable<PcmTapState> source) {
+    if (_shuttingDown) return;
+    final previous = _pcmSource;
+    final previousListener = _pcmSourceListener;
+    if (previous != null && previousListener != null) {
+      previous.removeListener(previousListener);
+    }
+    _pcmSource = source;
+    _pcmSourceListener = _onPcmSourceChanged;
+    source.addListener(_onPcmSourceChanged);
+    _applyPcmSourceState();
+  }
+
+  void _onPcmSourceChanged() => _applyPcmSourceState();
+
+  bool get _sourceReady {
+    final source = _pcmSource;
+    if (source == null) return true;
+    final state = source.value;
+    return state == PcmTapState.listening || state == PcmTapState.skipped;
+  }
+
+  bool get _maySpawn => !_shuttingDown && _sourceReady;
+
+  BridgeHealth _sourceHoldHealth() =>
+      _pcmSource?.value == PcmTapState.failed
+      ? const BridgeHealth.tcpBindFailed()
+      : const BridgeHealth.starting();
+
+  /// Reacts to the listener state: holds the helper while it is not ready and
+  /// restarts it once the listener binds again.
+  void _applyPcmSourceState() {
+    if (_shuttingDown || !_started) return;
+    if (_sourceReady) {
+      if (!_sourceHold) return;
+      _sourceHold = false;
+      _setHealth(const BridgeHealth.starting());
+      _failures = 0;
+      _requestSpawn();
+      return;
+    }
+    _sourceHold = true;
+    _spawnGeneration++;
+    _retry?.cancel();
+    _retry = null;
+    final process = _process;
+    _process = null;
+    if (process != null) {
+      _log('[Bridge] listener not bound; stopping helper');
+      try {
+        process.kill(ProcessSignal.sigterm);
+      } catch (_) {
+        // Already gone.
+      }
+      unawaited(
+        process.exitCode
+            .timeout(const Duration(milliseconds: 300))
+            .then<void>(
+              (_) {},
+              onError: (Object _) {
+                try {
+                  process.kill(ProcessSignal.sigkill);
+                } catch (_) {
+                  // Already gone.
+                }
+              },
+            ),
+      );
+    }
+    _setHealth(_sourceHoldHealth());
+  }
+
   Process? _process;
   Timer? _retry;
   int _failures = 0;
@@ -392,6 +481,9 @@ class BridgeService {
   void _setHealth(BridgeHealth next) {
     if (_health.value == next) return;
     _health.value = next;
+    // Every real transition, helper- or listener-driven, reaches the alert
+    // policy exactly once.
+    _healthNotifier?.observe(next);
   }
 
   /// Every app- and helper-originated log line flows through here; unrelated
@@ -399,10 +491,12 @@ class BridgeService {
   /// [nextBridgeHealth] adds the cross-line context a single line cannot carry
   /// (driver failure + retry exit, microphone-permission degraded ready).
   void _observeHealth(String line) {
+    // While the attached listener is not ready, helper lines are still logged
+    // but must not replace the published bind/starting health.
+    if (_pcmSource != null && !_sourceReady) return;
     final next = nextBridgeHealth(_health.value, line);
     if (next == _health.value) return;
     _setHealth(next);
-    _healthNotifier?.observe(next);
   }
 
   /// Feeds one helper stderr line through the health interpreter.
@@ -419,6 +513,11 @@ class BridgeService {
     // state back to 「启动中」.
     if (_started) return;
     _started = true;
+    if (_pcmSource != null && !_sourceReady) {
+      _sourceHold = true;
+      _setHealth(_sourceHoldHealth());
+      return;
+    }
     _setHealth(const BridgeHealth.starting());
     _requestSpawn();
   }
@@ -428,13 +527,14 @@ class BridgeService {
   /// Called synchronously from [start] and the retry timer so the missing
   /// helper branch still fails before any await.
   void _requestSpawn() {
+    if (!_maySpawn) return;
     final attempt = _spawn();
     _spawnInFlight = attempt;
     unawaited(
       attempt
           .catchError((Object error) {
             _log('[Bridge] start failed: $error');
-            if (!_shuttingDown) _scheduleRetry();
+            if (_maySpawn) _scheduleRetry();
           })
           .whenComplete(() {
             if (identical(_spawnInFlight, attempt)) _spawnInFlight = null;
@@ -514,7 +614,9 @@ class BridgeService {
   }
 
   Future<void> _spawn() async {
-    if (_shuttingDown) return;
+    if (!_maySpawn) return;
+    final generation = _spawnGeneration;
+    bool stale() => !_maySpawn || generation != _spawnGeneration;
     final launcher = _testLauncher;
     final helper = launcher == null ? _helperPath() : null;
     if (launcher == null && helper == null) {
@@ -523,13 +625,14 @@ class BridgeService {
     }
     try {
       await _writeProfile();
-      if (_shuttingDown) return;
+      if (stale()) return;
       _log('[Bridge] profile=${profile.id}');
       final attempt = ++_spawnAttempt;
       _startupTimeline?.noteHelperSpawn();
       final Process process;
       if (launcher != null) {
         // Test seam: never injects a real parent PID or helper arguments.
+        if (stale()) return;
         process = await launcher();
       } else {
         // Read the idle-sleep preference once per spawn, after the bundled
@@ -541,7 +644,7 @@ class BridgeService {
         } catch (_) {
           monitorIdleSleep = false;
         }
-        if (_shuttingDown) return;
+        if (stale()) return;
         final parentPid = pid;
         _log('[Bridge] helper args parent-pid=$parentPid');
         process = await Process.start(
@@ -554,11 +657,15 @@ class BridgeService {
           ),
         );
       }
-      if (_shuttingDown) {
-        // stop() ran while Process.start was in flight; never leave an
-        // unsupervised helper behind. A child that ignores SIGTERM gets a
-        // bounded fallback SIGKILL so it cannot linger after shutdown.
-        _log('[Bridge] helper started during shutdown; killing');
+      if (stale()) {
+        // stop() ran or the listener was held while the launch was in flight;
+        // never leave an unsupervised helper behind. A child that ignores
+        // SIGTERM gets a bounded fallback SIGKILL so it cannot linger.
+        _log(
+          _shuttingDown
+              ? '[Bridge] helper started during shutdown; killing'
+              : '[Bridge] listener not bound; stopping helper',
+        );
         try {
           process.kill(ProcessSignal.sigterm);
         } catch (_) {
@@ -611,25 +718,30 @@ class BridgeService {
           _log('[Bridge] stderr decode error: ${error.runtimeType}');
         },
       );
-      unawaited(process.exitCode.then(_onExit));
+      unawaited(process.exitCode.then((code) => _onExit(process, code)));
     } catch (error) {
+      // A launch superseded by a listener hold and recovery is inert: the
+      // replacement helper owns the bridge. While no helper may run (held or
+      // shutting down) the failure is still logged, without retrying.
+      if (generation != _spawnGeneration && _maySpawn) return;
       _log('[Bridge] start failed: $error');
-      if (!_shuttingDown) _scheduleRetry();
+      if (_maySpawn && generation == _spawnGeneration) _scheduleRetry();
     }
   }
 
-  void _onExit(int code) {
+  void _onExit(Process process, int code) {
+    if (!identical(_process, process)) return;
     if (_shuttingDown) return;
     _process = null;
     final uptime = _helperUptime.elapsed;
     _helperUptime.stop();
     if (uptime >= _stableRun) _failures = 0;
     _log('[Bridge] helper exited (code $code) after ${uptime.inSeconds}s');
-    _scheduleRetry();
+    if (_maySpawn) _scheduleRetry();
   }
 
   void _scheduleRetry() {
-    if (_shuttingDown) return;
+    if (!_maySpawn) return;
     _retry?.cancel();
     final shift = _failures > 5 ? 5 : _failures;
     _failures++;

@@ -3,21 +3,30 @@
 #
 #   bash packaging/verify.sh [--require-shellcheck]   static gate, macOS/Ubuntu, <5s
 #   bash packaging/verify.sh --deployable             verify a built dist/ on macOS
+#   bash packaging/verify.sh --driver-scripts <absolute dir> [label]
+#                                                     check unpacked driver scripts (macOS)
 #
 # Static mode checks the open-source license boundary (including
 # LICENSES/pub-dependencies.tsv vs pubspec.lock and the OSI license allowlist),
 # public-tree hygiene (private paths, home paths, e-mails, secrets, weights,
 # large files via packaging/hygiene-allowlist.txt, Chinese literals outside
 # lib/l10n, app_en.arb quotes/CJK, killall coreaudiod placement), product
-# identity/version sync, and shellcheck -S warning over packaging/*.sh and
-# packaging/ci/*.sh (optional unless --require-shellcheck is passed).
+# identity/version sync, and shellcheck -S warning over packaging/*.sh,
+# packaging/ci/*.sh, packaging/driver-scripts/preinstall and
+# packaging/driver-scripts/postinstall (optional unless --require-shellcheck
+# is passed).
 #
-# --deployable checks the built dist/ set: installer pkg, driver pkg, Release
-# app (bundle ID, versions, entitlements, arm64/minos 14.0 helpers, markers,
-# sidecars), D3200Mic.driver, final-only installer identities, manifest,
-# SHA256SUMS, uninstall/notes consistency and payload equality.
+# --deployable checks the built dist/ set (macOS): installer pkg, driver pkg,
+# Release app (bundle ID, versions, entitlements, arm64/minos 14.0 helpers,
+# markers, sidecars), D3200Mic.driver, final-only installer identities, manifest,
+# SHA256SUMS, uninstall/notes consistency and payload equality; both driver
+# packages also mount Scripts/preinstall and Scripts/postinstall, which must be
+# regular executable files byte-identical to the repository sources.
 #
-# Both modes are read-only: no installs, no sudo, no HAL changes, no helper/app start.
+# --driver-scripts runs the same unpacked-scripts check on one expanded
+# component directory (macOS only); the optional label prefixes its ok/FAIL lines.
+#
+# All modes are read-only: no installs, no sudo, no HAL changes, no helper/app start.
 
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,17 +38,59 @@ PRODUCT_ENV="$ROOT/packaging/product.env"
 
 MODE=static
 REQUIRE_SHELLCHECK=0
-for arg in "$@"; do
-  case "$arg" in
-    --deployable) MODE=deployable ;;
+SCRIPTS_DIR=""
+SCRIPTS_LABEL="driver-scripts"
+SCRIPTS_LABEL_SET=0
+USAGE="usage: $0 [--require-shellcheck] | $0 --deployable | $0 --driver-scripts <absolute dir> [label]"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --deployable)
+      if [ "$MODE" != static ]; then echo "conflicting or duplicate mode flags" >&2; exit 2; fi
+      MODE=deployable
+      ;;
+    --driver-scripts)
+      if [ "$MODE" != static ]; then echo "conflicting or duplicate mode flags" >&2; exit 2; fi
+      if [ $# -lt 2 ]; then echo "--driver-scripts requires an absolute component directory" >&2; exit 2; fi
+      MODE=driver-scripts
+      SCRIPTS_DIR="$2"
+      shift
+      ;;
     --require-shellcheck) REQUIRE_SHELLCHECK=1 ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
-    *) echo "usage: $0 [--require-shellcheck] | $0 --deployable" >&2; exit 2 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    -*)
+      echo "$USAGE" >&2
+      exit 2
+      ;;
+    *)
+      if [ "$MODE" = driver-scripts ] && [ "$SCRIPTS_LABEL_SET" -eq 0 ]; then
+        SCRIPTS_LABEL="$1"
+        SCRIPTS_LABEL_SET=1
+      else
+        echo "unexpected argument: $1" >&2
+        echo "$USAGE" >&2
+        exit 2
+      fi
+      ;;
   esac
+  shift
 done
 if [ "$MODE" = deployable ] && [ "$REQUIRE_SHELLCHECK" -eq 1 ]; then
   echo "--require-shellcheck is only valid in static mode" >&2
   exit 2
+fi
+if [ "$MODE" = driver-scripts ] && [ "$REQUIRE_SHELLCHECK" -eq 1 ]; then
+  echo "--require-shellcheck is only valid in static mode" >&2
+  exit 2
+fi
+if [ "$MODE" = driver-scripts ]; then
+  case "$SCRIPTS_DIR" in
+    /*) ;;
+    *) echo "--driver-scripts requires an absolute directory: $SCRIPTS_DIR" >&2; exit 2 ;;
+  esac
+  if [ ! -d "$SCRIPTS_DIR" ]; then
+    echo "--driver-scripts target is not a directory: $SCRIPTS_DIR" >&2
+    exit 2
+  fi
 fi
 
 PASS=0
@@ -557,7 +608,7 @@ check_identity_and_shellcheck() {
   section "shellcheck"
   if command -v shellcheck >/dev/null 2>&1; then
     local sc_fail=0 sc_count=0 sc_file
-    for sc_file in packaging/*.sh packaging/ci/*.sh; do
+    for sc_file in packaging/*.sh packaging/ci/*.sh packaging/driver-scripts/preinstall packaging/driver-scripts/postinstall; do
       [ -f "$sc_file" ] || continue
       sc_count=$((sc_count + 1))
       if ! shellcheck --shell=bash --severity=warning -- "$sc_file"; then
@@ -719,6 +770,48 @@ check_driver() { # <driver-dir>
   markers "$exe" "driver" forbidden 'Anker Mic'
 }
 
+check_driver_scripts() { # <expanded component dir> <label>
+  local comp="$1" label="$2" name info src script src_mode script_mode
+  info="$comp/PackageInfo"
+  for name in preinstall postinstall; do
+    src="$ROOT/packaging/driver-scripts/$name"
+    script="$comp/Scripts/$name"
+    if [ -f "$info" ] && grep -Eq "<${name}[[:space:]]+file=\"\\./${name}\"" "$info" 2>/dev/null; then
+      ok "$label $name: PackageInfo mounts ./$name"
+    else
+      bad "$label $name: PackageInfo does not mount ./$name"
+    fi
+    if [ -d "$comp/Scripts" ] && [ ! -L "$comp/Scripts" ]; then
+      ok "$label $name: Scripts directory present"
+    else
+      bad "$label $name: Scripts directory is missing or a symlink"
+    fi
+    if [ -f "$script" ] && [ ! -L "$script" ]; then
+      ok "$label $name: Scripts/$name is a regular file"
+    else
+      bad "$label $name: Scripts/$name is missing, not a regular file, or a symlink"
+      continue
+    fi
+    if [ -x "$script" ]; then
+      ok "$label $name: Scripts/$name is executable"
+    else
+      bad "$label $name: Scripts/$name is not executable"
+    fi
+    src_mode="$(stat -f '%Lp' "$src" 2>/dev/null)"
+    script_mode="$(stat -f '%Lp' "$script" 2>/dev/null)"
+    if [ -n "$src_mode" ] && [ "$script_mode" = "$src_mode" ]; then
+      ok "$label $name: Scripts/$name mode $script_mode matches source"
+    else
+      bad "$label $name: Scripts/$name mode '${script_mode:-unknown}' differs from source '${src_mode:-unknown}'"
+    fi
+    if cmp -s "$script" "$src"; then
+      ok "$label $name: Scripts/$name matches repository source"
+    else
+      bad "$label $name: Scripts/$name differs from repository source"
+    fi
+  done
+}
+
 check_driver_pkg() { # <pkg> <label>
   local pkg="$1" l="$2" exp distxml ids forbidden bad_id="" comp info id bin
   [ -f "$pkg" ] || { bad "$l missing: ${pkg#"$ROOT"/}"; return; }
@@ -772,6 +865,7 @@ check_driver_pkg() { # <pkg> <label>
     bad "$l payload missing HAL/$DRIVER_NAME executable"
   fi
   [ -s "$comp/Payload/Library/Audio/Plug-Ins/HAL/$DRIVER_NAME/Contents/Resources/NOTICE" ] && ok "$l payload includes NOTICE" || bad "$l payload missing NOTICE"
+  check_driver_scripts "$comp" "$l"
   rm -rf "$exp"
 }
 
@@ -828,13 +922,14 @@ check_one_click() { # <pkg>
       fi
     done
   fi
+  check_driver_scripts "$exp/x/driver.pkg" "installer driver.pkg"
   rm -rf "$exp"
 }
 
 check_deployable() {
   local f d tool required built_at
   section "deployable artifacts"
-  for tool in pkgutil plutil lipo vtool codesign strings nm otool cmp shasum; do
+  for tool in pkgutil plutil lipo vtool codesign strings nm otool cmp shasum stat; do
     if ! command -v "$tool" >/dev/null 2>&1; then echo "deployable mode requires macOS build tools; missing: $tool" >&2; exit 2; fi
   done
   if ! parse_version; then bad "soundcore-manager/pubspec.yaml has no parseable version"; return; fi
@@ -874,7 +969,16 @@ check_deployable() {
   check_one_click "$DIST/$INSTALLER_NAME"
 }
 
-if [ "$MODE" = deployable ]; then check_deployable; else check_static; fi
+if [ "$MODE" = deployable ]; then
+  check_deployable
+elif [ "$MODE" = driver-scripts ]; then
+  for tool in stat grep cmp; do
+    if ! command -v "$tool" >/dev/null 2>&1; then echo "driver-scripts mode requires macOS tools; missing: $tool" >&2; exit 2; fi
+  done
+  check_driver_scripts "$SCRIPTS_DIR" "$SCRIPTS_LABEL"
+else
+  check_static
+fi
 printf '\nverify: %d ok, %d failed\n' "$PASS" "$FAIL"
 if [ "$FAIL" -ne 0 ]; then echo "RESULT: FAIL"; exit 1; fi
 echo "RESULT: PASS"

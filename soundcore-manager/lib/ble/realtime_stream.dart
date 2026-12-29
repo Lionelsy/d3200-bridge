@@ -21,6 +21,16 @@ part 'realtime_stream/session_start.dart';
 part 'realtime_stream/packet_session.dart';
 part 'realtime_stream/finalize_lifecycle.dart';
 
+/// Whether a successful realtime sink open starts a new recording or appends
+/// to a paused session of the same take.
+enum RealtimeSessionStart { fresh, continuation }
+
+/// Reports each successful realtime sink open to the owner.
+///
+/// The owner resets decoder state on [RealtimeSessionStart.fresh] and keeps
+/// it continuous on [RealtimeSessionStart.continuation].
+typedef RealtimeSessionOpened = void Function(RealtimeSessionStart start);
+
 /// Automatic realtime audio pull over BLE (Feishu `acquireRealtimeAudioData`).
 ///
 /// Does **not** use SoftAP. Feishu sends `startTransportAudioFile` with
@@ -31,6 +41,7 @@ class RealtimeBleStream {
     required this.write,
     required this.crypto,
     this.onDecryptedFrame,
+    this.onSessionOpened,
     this.writeGuarded,
     this.headBoundaryTimeout = const Duration(seconds: 1),
   }) {
@@ -55,6 +66,13 @@ class RealtimeBleStream {
 
   /// Invoked for each decrypted 160-B Opus frame (realtime ASR hook).
   final void Function(Uint8List frame)? onDecryptedFrame;
+
+  /// Invoked once per successful sink open with the session-start decision.
+  ///
+  /// Runs synchronously inside the open, before any frame of the session can
+  /// leave through [onDecryptedFrame]. Kept open sinks and in-place re-arms
+  /// report nothing.
+  final RealtimeSessionOpened? onSessionOpened;
 
   /// How long a takeover-started session waits for the `1A/07` head before it
   /// falls back to accepting plaintext slices as `integritySuspect`.
@@ -1021,6 +1039,13 @@ class RealtimeBleStream {
     _fileTakeTokens[fileId] = takeToken;
     // Invalidate the tail of any finalize that is still closing an older sink.
     _sessionEpoch++;
+    // Report the decision synchronously: the owner uses it to reset decoder
+    // state before the first frame of a new recording can reach it.
+    onSessionOpened?.call(
+      _resumedSession
+          ? RealtimeSessionStart.continuation
+          : RealtimeSessionStart.fresh,
+    );
     // `add` never throws: a failed async open (missing directory) or a
     // disk-full write surfaces on `done`. Watch it once per opened sink — a
     // resume that keeps this same sink must not attach a second listener.

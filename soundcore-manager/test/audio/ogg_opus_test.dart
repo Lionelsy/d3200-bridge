@@ -173,19 +173,28 @@ void main() {
     expect(ogg.length, greaterThan(200));
   });
 
-  test('ensurePlayable on sample file if present', () async {
-    final path =
-        '${Platform.environment['HOME']}/Library/Containers/io.github.lionelsy.d3200bridge/Data/Documents/AnkerRecorder/exports/1783822462.opus';
-    final f = File(path);
-    if (!await f.exists()) {
-      markTestSkipped('sample export absent: $path');
-      return;
-    }
-    final playable = await OggOpus.ensurePlayable(path);
-    expect(playable.endsWith('.ogg'), isTrue);
-    final bytes = await File(playable).readAsBytes();
+  test('ensurePlayable muxes a synthetic raw export into a complete sidecar', () async {
+    final dir = _tempDir();
+    const frames = 10;
+    final raw = _rawFrames(frames);
+    final src = File('${dir.path}/take.opus')..writeAsBytesSync(raw);
+    final before = src.readAsBytesSync();
+    final playable = await OggOpus.ensurePlayable(src.path);
+    expect(playable, '${dir.path}/take.ogg');
+    final bytes = File(playable).readAsBytesSync();
     expect(OggOpus.isOgg(bytes), isTrue);
     expect(bytes.length, greaterThan(1000));
+    expect(bytes, equals(OggOpus.muxRawFrames(raw)));
+    expect(_isComplete(bytes), isTrue);
+    expect(_lastPageGranule(bytes), frames * OggOpus.samplesPerFrame);
+    expect(src.readAsBytesSync(), before);
+    expect(src.lengthSync(), raw.length);
+    final sidecar = File(playable);
+    final sentinel = DateTime.now().add(const Duration(minutes: 7));
+    sidecar.setLastModifiedSync(sentinel);
+    expect(await OggOpus.ensurePlayable(src.path), sidecar.path);
+    expect(sidecar.statSync().modified, sentinel);
+    expect(sidecar.readAsBytesSync(), bytes);
   });
 
   group('ensurePlayable', () {

@@ -131,4 +131,7 @@ echo "Built ${OUT#"$ROOT"/}"
 echo "Running Swift offline suites"
 PCM2TEXT_ENGINE_ROOT="$ROOT/engine" "$OUT" "$@"
 
+echo "Running checkout validation tests"
+bash "$ROOT/engine/tests/build-helper-checkout-tests.sh"
+
 echo "All engine offline tests passed"

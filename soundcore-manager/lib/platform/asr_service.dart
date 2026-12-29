@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../audio/pcm_tap.dart';
 import '../l10n/app_l10n.dart';
 import '../state/recording.dart';
 import '../state/asr_profile_store.dart';

@@ -286,9 +286,21 @@ class RecorderController extends ChangeNotifier {
     /// Test seam: replaces the export provenance index. Production owns one
     /// persisted under `Support/AnkerRecorder/export_provenance.json`.
     @visibleForTesting ExportProvenanceIndex? exportProvenance,
+
+    /// Test seam: replaces the app's PCM listener. Production owns one bound
+    /// to the loopback port the bridge helper connects to; its listener state
+    /// gates bridge health and the in-app loopback clients.
+    @visibleForTesting PcmTap? pcmTap,
+
+    /// Test seam: replaces the tap PCM decoder used for live frame decoding.
+    /// Production leaves this null and decodes live frames at 48 kHz.
+    @visibleForTesting OpusPcmDecoder? pcmTapDecoder,
   }) : _ble = ble ?? BleService(),
        _now = clock ?? DateTime.now,
        _player = playbackPlayer ?? AudioPlayer(),
+       _pcmTap = pcmTap ?? PcmTap(),
+       _pcmTapDecoder =
+           pcmTapDecoder ?? OpusPcmDecoder(outputSampleRate: 48000),
        _exportProvenance =
            exportProvenance ?? ExportProvenanceIndex(enabled: loadPersistedState),
        _ownsExportProvenance = exportProvenance == null,
@@ -689,6 +701,7 @@ class RecorderController extends ChangeNotifier {
       writeGuarded: _writeStreamingGuarded,
       crypto: _crypto,
       onDecryptedFrame: _onRealtimeOpusFrame,
+      onSessionOpened: _onTapSessionOpened,
     );
     unawaited(_pcmTap.start());
     _blePull =
@@ -3160,6 +3173,14 @@ class RecorderController extends ChangeNotifier {
     }
   }
 
+  /// Resets the tap PCM decoder before a new recording's first frame arrives.
+  ///
+  /// A continuation of the same session (pause/resume) keeps the libopus state
+  /// continuous; a fresh session must not inherit state from the last take.
+  void _onTapSessionOpened(RealtimeSessionStart start) {
+    if (start == RealtimeSessionStart.fresh) _pcmTapDecoder.reset();
+  }
+
   @visibleForTesting
   void handleRealtimeOpusFrameForTesting(Uint8List frame) =>
       _onRealtimeOpusFrame(frame);
@@ -4024,6 +4045,10 @@ class RecorderController extends ChangeNotifier {
     bridgeHealth = health;
     notifyListeners();
   }
+
+  /// The app's own PCM listener state, attached to the bridge service in
+  /// `main.dart` so a bind failure gates bridge health.
+  ValueListenable<PcmTapState> get pcmTapState => _pcmTap.state;
 
   /// System default input as the native probe last reported it.
   ///
@@ -5694,8 +5719,8 @@ class RecorderController extends ChangeNotifier {
 
   RealtimeStreamState realtimeState = const RealtimeStreamState();
 
-  final OpusPcmDecoder _pcmTapDecoder = OpusPcmDecoder(outputSampleRate: 48000);
-  final PcmTap _pcmTap = PcmTap();
+  final OpusPcmDecoder _pcmTapDecoder;
+  final PcmTap _pcmTap;
   int _tapCalls = 0;
 
   /// Narrow 10 Hz live input level (48 kHz PCM16 mono, 100 ms windows).

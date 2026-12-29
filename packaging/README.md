@@ -53,14 +53,16 @@
 bash packaging/verify.sh                        # 静态门禁（macOS/Ubuntu，<5s）
 bash packaging/verify.sh --require-shellcheck   # 同时要求 shellcheck -S warning 通过
 bash packaging/verify.sh --deployable           # 已构建 dist/ 的完整可部署验收（安装前必跑）
+bash packaging/verify.sh --driver-scripts <展开的绝对路径组件目录> [label]  # 只检查解包后的驱动安装脚本（macOS）
 ```
 
-`verify.sh` 是唯一验证入口，分两种只读模式（不安装、不用 `sudo`、不触碰 HAL、不启动 helper 或 App）：
+`verify.sh` 是唯一验证入口，分三种只读模式（不安装、不用 `sudo`、不触碰 HAL、不启动 helper 或 App）：
 
-- **静态（默认，macOS/Ubuntu）**：开源许可边界（`LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`blackhole-src/LICENSE`、`LICENSES/pub-dependencies.tsv`、`LICENSES/swift-asn1-NOTICE.txt`、`LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt`、`LICENSES/SHA256SUMS`）、`pubspec.lock` 全部包与 `pub-dependencies.tsv` 一致且许可族属于 OSI 白名单；公开树卫生（私有路径/主目录路径/邮箱/凭据/模型权重/>1 MiB 文件经 `hygiene-allowlist.txt`，`lib/l10n/` 外无新增中文字面量、`app_en.arb` 无直引号与非白名单 CJK、`killall coreaudiod` 位置）；产品身份与版本同步（`product.env`、`pubspec.yaml`、`Info.plist`、`AppInfo.xcconfig`、`BlackHole.c`）；本机有 shellcheck 或传 `--require-shellcheck` 时运行 `shellcheck -S warning packaging/*.sh packaging/ci/*.sh`。
-- **`--deployable`（macOS，需要已有 `dist/`）**：安装包 `D3200Bridge-Installer.pkg`、`D3200Mic-Driver.pkg`、`dist/r4/D3200Mic.driver` 与 Release App；App bundle ID/版本/entitlements（含 `network.server` 与 `device.audio-input`、无 `get-task-allow`）；主可执行文件、`App.framework` AOT、`FlutterMacOS.framework` 的架构/minos 与标记；内嵌 `pcm2blackhole` 与 `pcm2text`（arm64-only、minos 14.0、`check-helper-arch.sh`、标记、`pcm2text-libs/` 闭合 sidecar 与无 XKCP 符号/字符串）；驱动身份/版本/资源；manifest 精确字段；`SHA256SUMS`、`uninstall.sh`、`INSTALL-NOTES.txt`；安装包与驱动包 PackageInfo/Distribution 只写最终身份、仅 arm64 与 macOS 14.0，payload 与 `dist/` 二进制一致。
+- **静态（默认，macOS/Ubuntu）**：开源许可边界（`LICENSE`、`NOTICE`、`THIRD-PARTY.md`、`blackhole-src/LICENSE`、`LICENSES/pub-dependencies.tsv`、`LICENSES/swift-asn1-NOTICE.txt`、`LICENSES/mlx-swift-ACKNOWLEDGMENTS.txt`、`LICENSES/SHA256SUMS`）、`pubspec.lock` 全部包与 `pub-dependencies.tsv` 一致且许可族属于 OSI 白名单；公开树卫生（私有路径/主目录路径/邮箱/凭据/模型权重/>1 MiB 文件经 `hygiene-allowlist.txt`，`lib/l10n/` 外无新增中文字面量、`app_en.arb` 无直引号与非白名单 CJK、`killall coreaudiod` 位置）；产品身份与版本同步（`product.env`、`pubspec.yaml`、`Info.plist`、`AppInfo.xcconfig`、`BlackHole.c`）；本机有 shellcheck 或传 `--require-shellcheck` 时运行 `shellcheck -S warning packaging/*.sh packaging/ci/*.sh packaging/driver-scripts/preinstall packaging/driver-scripts/postinstall`。
+- **`--deployable`（macOS，需要已有 `dist/`）**：安装包 `D3200Bridge-Installer.pkg`、`D3200Mic-Driver.pkg`、`dist/r4/D3200Mic.driver` 与 Release App；App bundle ID/版本/entitlements（含 `network.server` 与 `device.audio-input`、无 `get-task-allow`）；主可执行文件、`App.framework` AOT、`FlutterMacOS.framework` 的架构/minos 与标记；内嵌 `pcm2blackhole` 与 `pcm2text`（arm64-only、minos 14.0、`check-helper-arch.sh`、标记、`pcm2text-libs/` 闭合 sidecar 与无 XKCP 符号/字符串）；驱动身份/版本/资源；manifest 精确字段；`SHA256SUMS`、`uninstall.sh`、`INSTALL-NOTES.txt`；安装包与驱动包 PackageInfo/Distribution 只写最终身份、仅 arm64 与 macOS 14.0，payload 与 `dist/` 二进制一致；独立驱动包与一键包内嵌的 `driver.pkg` 还解包检查 `Scripts/preinstall` 与 `Scripts/postinstall`：`PackageInfo` 确实挂载它们，`Scripts/` 不是符号链接，两个脚本是普通可执行文件、权限位与仓库源一致且与 `packaging/driver-scripts/` 逐字节相同（只检查，从不执行；旧 `dist/` 的脚本过期会让 `--deployable` 失败，需重编安装包）。
+- **`--driver-scripts <展开的绝对路径组件目录> [label]`（仅 macOS）**：对单个已解包组件目录运行同一套驱动安装脚本检查（需要 `stat` / `grep` / `cmp`），默认 label 为 `driver-scripts`；用法错误、目录不是绝对路径或缺少 macOS 工具时退出 2，结果以 `verify: N ok, M failed` 与 `RESULT: PASS|FAIL` 结束。
 
-核心脚本：`build-driver.sh`、`build-engine.sh`、`build-installer.sh`、`embed-debug-helper.sh`、`check-embedded-helper.sh`、`uninstall.sh`、`checksums.sh`、`verify.sh`、`product.env`、`hygiene-allowlist.txt`、`install-notes.txt`、`driver-scripts/*`、`driver/`、`ci/check-helper-arch.sh`、`ci/release-assets.sh`、`ci/release-notes-template.md`。日常 CI（`.github/workflows/ci.yml` 的 `hygiene` / `flutter` / `native` job）与本地 Flutter 测试（`soundcore-manager/test/`）、`engine/tests/run.sh`、`bridge/tests/run-*.sh`、驱动宿主测试见 [../docs/contributing/verification.md](../docs/contributing/verification.md)。
+核心脚本：`build-driver.sh`、`build-engine.sh`、`build-installer.sh`、`embed-debug-helper.sh`、`check-embedded-helper.sh`、`uninstall.sh`、`checksums.sh`、`verify.sh`、`product.env`、`hygiene-allowlist.txt`、`install-notes.txt`、`driver-scripts/*`、`driver/`、`ci/check-helper-arch.sh`、`ci/release-assets.sh`、`ci/verify-ci-runs.sh`、`ci/release-notes-template.md`。日常 CI（`.github/workflows/ci.yml` 的 `hygiene` / `flutter` / `app-build`（`macOS app compile`）/ `native` job）、Release 工作流的 `ci-gate` 门禁（`ci/verify-ci-runs.sh`）与本地 Flutter 测试（`soundcore-manager/test/`）、`engine/tests/run.sh`、`bridge/tests/run-*.sh`、驱动宿主测试见 [../docs/contributing/verification.md](../docs/contributing/verification.md)；其中 `app-build` job 与 `ci-gate` 门禁尚未在 GitHub runner 上实际运行，本地测试通过不代表工作流已实跑。
 
 ## 部署机验收、soak 与回滚
 
@@ -81,6 +83,8 @@ sudo ./packaging/uninstall.sh --legacy   # 另删两个历史驱动（文件名 
 ```
 
 脚本先列出待删路径并要求输入 `yes`，ID 匹配才删；不删 `BlackHole2ch.driver` 与 App，只有实际删除才重载 CoreAudio。完全移除时再手动删除 App 容器与收据（见 INSTALL）。
+
+驱动包的安装脚本 `packaging/driver-scripts/preinstall` 在写入 payload 前分两阶段、fail-closed 且可回滚地清理旧驱动：第一阶段在改动任何东西之前校验架构（arm64）、macOS ≥ 14、`HAL_DIR`（绝对路径、非符号链接、可读；目录不存在时直接以 0 退出）以及三个固定路径（已安装的 `D3200Mic.driver` 必须带 `io.github.lionelsy.d3200mic.driver`；两个历史遗留只按 `soundcoreWork.driver` / `com.soundcore.work.driver` 与 `AnkerMic.driver` / `com.anker.ankermic.driver` 两对精确路径 + bundle ID 判定，symlink、非 bundle、`Info.plist` 不可读或 ID 不符、遗留 bundle 旁残留 `.d3200bridge-removing` 暂存项都会拒绝安装）；全部通过后才把遗留 bundle 以同目录原子 rename 暂存，在第一次删除前预检暂存树无 `uchg` / `schg` 不可变标志且目录对所有者可写，随后逐个 `/bin/rm -R`，任一移动、预检或删除失败都会把已暂存目录移回原处并以非零退出（安装中止），只有真正删除成功的 bundle 输出 `removed legacy`。`postinstall` 在安装后执行 `/usr/bin/killall coreaudiod` 重载 CoreAudio（失败只告警，仍以 0 退出）。
 
 ## 署名与许可
 

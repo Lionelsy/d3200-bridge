@@ -321,10 +321,12 @@ Future<int> _allocatePort() async {
 /// [build] overrides the constructor so a test can inject a probe interval,
 /// log sink or backlog reader; it runs on every allocation attempt.
 ///
-/// [PcmTap.start] swallows bind failures (it only logs them), so the only way
-/// to notice that another process took the port between [_allocatePort] and
-/// the bind is the `enabled` flag. Retrying a few times closes that window
-/// without ever falling back to a fixed port.
+/// [PcmTap.start] does not throw on a bind failure (it records the error, enters
+/// the failed state and retries on its own), so the way to notice here that
+/// another process took the port between [_allocatePort] and the bind is the
+/// `enabled` flag. Retrying a few times closes that window without ever
+/// falling back to a fixed port; a failed attempt is disposed first so its
+/// retry timer cannot outlive the test.
 Future<_BoundTap> _startTap({PcmTap Function(int port)? build}) async {
   Object? lastFailure;
   for (var attempt = 0; attempt < 5; attempt++) {

@@ -3961,6 +3961,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get healthNextStepReleasePort => 'Free port 17890 and try again';
 
   @override
+  String get healthNextStepTcpBindFailed => 'Free port 17890 and retry';
+
+  @override
   String get healthNextStepCheckMic =>
       'Check microphone permission and try again';
 
@@ -3979,6 +3982,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get healthReasonReadbackNotReady => 'Readback not ready';
+
+  @override
+  String get healthReasonTcpBindFailed =>
+      'Cannot listen on port 17890; retrying';
 
   @override
   String healthDetailDriverMissing(String name) {
@@ -4015,6 +4022,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get healthDetailTcpConnectFailed =>
       'Couldn’t connect to the app’s audio channel. Check whether the port is in use.';
+
+  @override
+  String get healthDetailTcpBindFailed =>
+      'Cannot listen on the app’s audio port 17890; retrying automatically';
 
   @override
   String get healthDetailMonitorIssue =>

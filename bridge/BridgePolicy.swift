@@ -389,6 +389,82 @@ func noHearShouldFire(
     return loudAgo < noHearLoudWindowSeconds && silentAgo > noHearGraceSeconds
 }
 
+/// Bounded window in which missed short utterances accumulate before the
+/// watchdog recovers the engine.
+let noHearPulseWindowSeconds: TimeInterval = 30.0
+/// Number of missed short utterances inside the window that triggers recovery.
+let noHearPulseThreshold: Int = 6
+
+/// Accumulates loud runs that should have been read back but were not.
+///
+/// The continuous no-hear predicate only sees a long loud run followed by
+/// silence. Intermittent short utterances separated by pauses longer than
+/// `noHearLoudWindowSeconds` never keep it alive, yet every one of them is
+/// audio the device failed to deliver. A run is captured once while pending,
+/// finalized when a newer run starts or the loud window elapses, and counted
+/// as missed only when no genuine readback at or after its start has been
+/// heard. A real readback clears the accumulation at once. Firing clears only
+/// the missed starts, so the finalized marker keeps the run that triggered it
+/// from being counted again.
+struct NoHearPulseTracker: Equatable {
+    private(set) var missedPulseStarts: [Date] = []
+    private(set) var pendingRunStart: Date?
+    private(set) var lastFinalizedRunStart: Date?
+    var missedCount: Int { missedPulseStarts.count }
+
+    /// Drops every stored field back to its initial state.
+    mutating func reset() {
+        missedPulseStarts = []
+        pendingRunStart = nil
+        lastFinalizedRunStart = nil
+    }
+
+    /// Feeds one watchdog tick. Returns true when enough missed pulses
+    /// accumulated inside the window to request recovery.
+    mutating func observe(
+        now: Date,
+        loudRunStartAt: Date,
+        lastLoudOutAt: Date,
+        lastRealHeardAt: Date
+    ) -> Bool {
+        // A pulse start is always a real Date. Distant-past run markers mean
+        // the stream has not produced a loud chunk since the last reset, so a
+        // pending run must neither be captured nor counted as missed.
+        if loudRunStartAt == Date.distantPast || lastLoudOutAt == Date.distantPast {
+            pendingRunStart = nil
+            return false
+        }
+        if let pending = pendingRunStart,
+           loudRunStartAt != pending
+               || now.timeIntervalSince(lastLoudOutAt) > noHearLoudWindowSeconds {
+            pendingRunStart = nil
+            lastFinalizedRunStart = pending
+            if lastRealHeardAt < pending {
+                missedPulseStarts.append(pending)
+            }
+        }
+        var starts = missedPulseStarts
+        if let pending = pendingRunStart {
+            starts.append(pending)
+        }
+        if let oldest = starts.min(), lastRealHeardAt >= oldest {
+            missedPulseStarts.removeAll()
+            return false
+        }
+        if pendingRunStart == nil && loudRunStartAt != lastFinalizedRunStart {
+            pendingRunStart = loudRunStartAt
+        }
+        missedPulseStarts.removeAll {
+            now.timeIntervalSince($0) > noHearPulseWindowSeconds
+        }
+        if missedPulseStarts.count >= noHearPulseThreshold {
+            missedPulseStarts.removeAll()
+            return true
+        }
+        return false
+    }
+}
+
 /// True when a readback-monitor input format can be handed to `installTap`.
 ///
 /// A device that is mid-reload, gone or being reconfigured reports a zero (and

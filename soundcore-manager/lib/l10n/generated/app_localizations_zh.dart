@@ -3554,6 +3554,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get healthNextStepReleasePort => '释放 17890 端口再试';
 
   @override
+  String get healthNextStepTcpBindFailed => '释放 17890 端口后重试';
+
+  @override
   String get healthNextStepCheckMic => '检查麦克风权限后重试';
 
   @override
@@ -3570,6 +3573,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get healthReasonReadbackNotReady => '回读检测未就绪';
+
+  @override
+  String get healthReasonTcpBindFailed => '无法监听 17890 端口，正在重试';
 
   @override
   String healthDetailDriverMissing(String name) {
@@ -3601,6 +3607,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get healthDetailTcpConnectFailed => '无法连接 App 的音频通道，请检查端口是否被占用';
+
+  @override
+  String get healthDetailTcpBindFailed => '无法监听 App 的音频端口 17890，正在自动重试';
 
   @override
   String get healthDetailMonitorIssue => '回读检测未就绪，请检查麦克风权限';

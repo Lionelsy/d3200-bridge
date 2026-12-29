@@ -5,6 +5,17 @@ import 'package:flutter/foundation.dart';
 
 import '../platform/app_log.dart';
 
+/// Listener lifecycle of a [PcmTap]'s loopback server.
+///
+/// [idle] before [PcmTap.start] and after [PcmTap.dispose]; [binding] while
+/// the first bind attempt is in flight; [listening] once a server socket is
+/// accepting clients; [skipped] when the default port is skipped under the
+/// test runner; [failed] after a failed bind, including every retry while the
+/// tap stays alive (a retry never re-enters [binding]). This instance's own
+/// state is the health precondition: another process listening on the same
+/// port must not make this instance look ready.
+enum PcmTapState { idle, binding, listening, skipped, failed }
+
 /// Exposes decoded realtime PCM16 LE (48 kHz mono) over a loopback TCP socket.
 ///
 /// A tiny macOS audio bridge connects to this socket and plays the PCM into
@@ -63,6 +74,23 @@ class PcmTap {
   ServerSocket? _server;
   final Set<Socket> _clients = <Socket>{};
 
+  final ValueNotifier<PcmTapState> _state = ValueNotifier<PcmTapState>(
+    PcmTapState.idle,
+  );
+  bool _started = false;
+  bool _disposed = false;
+  Object? _lastError;
+  int _consecutiveFailures = 0;
+  Timer? _retry;
+
+  // Static ownership of the default loopback port. In-app loopback clients
+  // consult it, so a foreign listener on the port cannot make this instance
+  // look healthy; only the most recently started default-port tap owns it.
+  static PcmTap? _slotOwner;
+  static PcmTapState _slotState = PcmTapState.idle;
+  static bool _slotClosed = false;
+  static PcmTapState? _slotOverride;
+
   /// Per-client backlog accounting, registered on accept and cleared in
   /// [_dropClient]/[dispose] so eviction and cleanup share one path.
   final Map<Socket, _ClientBacklog> _backlogs = <Socket, _ClientBacklog>{};
@@ -107,6 +135,79 @@ class PcmTap {
   bool get enabled => _server != null;
   int get clientCount => _clients.length;
 
+  /// Lifecycle state of this listener.
+  ///
+  /// Backed by a notifier that [dispose] never disposes, so late readers keep
+  /// seeing [PcmTapState.idle] instead of touching a disposed notifier.
+  ValueListenable<PcmTapState> get state => _state;
+
+  /// Error of the most recent failed bind attempt, or null before the first
+  /// failure and after a later success. [dispose] keeps the last error.
+  Object? get lastError => _lastError;
+
+  /// First retry delay after a failed bind; doubles per consecutive failure
+  /// until [retryMaxDelay].
+  static const Duration retryBaseDelay = Duration(milliseconds: 500);
+
+  /// Upper bound on the retry delay, so a long-lived tap never backs off to
+  /// minutes when the port becomes free later.
+  static const Duration retryMaxDelay = Duration(seconds: 5);
+
+  /// Retry delay after [failures] consecutive failed bind attempts (1-based):
+  /// 500 ms, 1 s, 2 s, 4 s, then 5 s for every later failure. Counts below
+  /// one are treated as the first failure.
+  @visibleForTesting
+  static Duration retryDelayFor(int failures) {
+    final count = failures < 1 ? 1 : failures;
+    final shift = (count - 1) > 20 ? 20 : count - 1;
+    final delay = retryBaseDelay * (1 << shift);
+    return delay > retryMaxDelay ? retryMaxDelay : delay;
+  }
+
+  /// Whether an in-app loopback client may open a new connection to [port].
+  ///
+  /// Only [defaultPort] is gated: any other port is always allowed. On the
+  /// default port the answer comes from this instance's listener slot (or a
+  /// test override), never from whatever else may be listening on the port,
+  /// so a foreign listener can never make this app look healthy. A closed
+  /// slot after the owner's [dispose] stays closed until another default-port
+  /// tap starts.
+  static bool clientMayConnect(int port) {
+    if (port != defaultPort) return true;
+    final override = _slotOverride;
+    if (override != null) {
+      return override != PcmTapState.binding && override != PcmTapState.failed;
+    }
+    if (_slotOwner != null) {
+      return _slotState != PcmTapState.binding &&
+          _slotState != PcmTapState.failed;
+    }
+    if (_slotClosed) return false;
+    return true;
+  }
+
+  /// Owner-slot state for tests; the override is not applied.
+  @visibleForTesting
+  static PcmTapState get debugDefaultPortSlotStateForTesting =>
+      _slotOwner == null ? PcmTapState.idle : _slotState;
+
+  /// Forces the default-port answer for tests. Consulted before the owner
+  /// slot and the closed flag.
+  @visibleForTesting
+  static void debugSetDefaultPortStateForTesting(PcmTapState state) {
+    _slotOverride = state;
+  }
+
+  /// Clears the test override and restores the initial slot (no owner, idle,
+  /// not closed).
+  @visibleForTesting
+  static void debugResetDefaultPortStateForTesting() {
+    _slotOverride = null;
+    _slotOwner = null;
+    _slotState = PcmTapState.idle;
+    _slotClosed = false;
+  }
+
   @visibleForTesting
   static int decodeSoNWrite(Uint8List value) {
     if (value.length < 4) return 0;
@@ -122,21 +223,52 @@ class PcmTap {
       !slowClientLogOnly && strikes >= slowClientStrikeLimit;
 
   Future<void> start() async {
-    if (_server != null) return;
+    if (_disposed || _started) return;
+    // `_started` flips before the first await, so a second start() while
+    // binding, listening, failed-with-retry or skipped can never open a
+    // second bind or arm a second timer.
+    _started = true;
     // Never bind the production port from a unit test: `flutter test` sets
     // FLUTTER_TEST=true, and a binding left over from a test would collide with
     // the running app/bridge. Explicit test ports (17891, 17892, ...) still
     // bind normally.
     if (port == defaultPort && Platform.environment['FLUTTER_TEST'] == 'true') {
+      _claimDefaultPortSlot(PcmTapState.skipped);
+      _state.value = PcmTapState.skipped;
       debugPrint('[PcmTap] skipped bind on $port under FLUTTER_TEST');
       return;
     }
+    // Default-port taps own the slot from their first attempt onward; other
+    // ports never write it.
+    _claimDefaultPortSlot(PcmTapState.binding);
+    _consecutiveFailures = 0;
+    _state.value = PcmTapState.binding;
+    await _bindAttempt();
+  }
+
+  /// Runs one bind attempt and settles the listener state for its outcome.
+  ///
+  /// Shared by the first attempt of [start] and every retry timer, so a
+  /// retry never re-enters [PcmTapState.binding] and a first-attempt success
+  /// is indistinguishable from a recovered one except for the recovery log.
+  Future<void> _bindAttempt() async {
     try {
       final server = await ServerSocket.bind(
         InternetAddress.loopbackIPv4,
         port,
         shared: false,
       );
+      if (_disposed) {
+        // dispose() ran while this bind was in flight: a late listener must
+        // never be stored, listened to, published or logged.
+        try {
+          await server.close();
+        } catch (_) {}
+        return;
+      }
+      final failedBefore = _consecutiveFailures;
+      _consecutiveFailures = 0;
+      _lastError = null;
       _server = server;
       server.listen((socket) {
         if (!identical(_server, server)) {
@@ -181,9 +313,60 @@ class PcmTap {
         );
       }, onError: (Object e) => _logError('[PcmTap] accept error', e));
       debugPrint('[PcmTap] listening on 127.0.0.1:$port');
+      if (failedBefore > 0) {
+        _log(
+          '[PcmTap] bind recovered on $port after $failedBefore failed attempts',
+        );
+      }
+      _state.value = PcmTapState.listening;
+      _publishDefaultPortSlot(PcmTapState.listening);
     } catch (e) {
-      _logError('[PcmTap] bind failed on $port', e);
+      if (_disposed) return;
+      _lastError = e;
+      _consecutiveFailures++;
+      final failures = _consecutiveFailures;
+      // Sample the bind-failure log on the 1, 2, 3, 12, 24, 36, ... failure
+      // schedule so a port stuck for a long time cannot flood the durable log
+      // while the first attempts stay visible.
+      if (failures == 1 ||
+          failures == 2 ||
+          failures == 3 ||
+          failures % 12 == 0) {
+        _logError('[PcmTap] bind failed on $port', e);
+      }
+      _state.value = PcmTapState.failed;
+      _publishDefaultPortSlot(PcmTapState.failed);
+      _retry?.cancel();
+      _retry = Timer(retryDelayFor(failures), () {
+        _retry = null;
+        if (_disposed) return;
+        unawaited(_bindAttempt());
+      });
     }
+  }
+
+  /// Makes this tap the owner of the default-port slot.
+  void _claimDefaultPortSlot(PcmTapState state) {
+    if (port != defaultPort) return;
+    _slotOwner = this;
+    _slotState = state;
+    _slotClosed = false;
+  }
+
+  /// Updates the slot for this tap's own transitions; an owner that was
+  /// superseded by a newer default-port tap is ignored.
+  void _publishDefaultPortSlot(PcmTapState state) {
+    if (port != defaultPort || !identical(_slotOwner, this)) return;
+    _slotState = state;
+  }
+
+  /// Closes the slot when the current owner is disposed; a previous owner's
+  /// dispose never touches a slot another tap has since claimed.
+  void _releaseDefaultPortSlot() {
+    if (port != defaultPort || !identical(_slotOwner, this)) return;
+    _slotOwner = null;
+    _slotState = PcmTapState.idle;
+    _slotClosed = true;
   }
 
   void _send(Socket socket, Uint8List pcm) {
@@ -343,6 +526,16 @@ class PcmTap {
   }
 
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _state.value = PcmTapState.idle;
+    _retry?.cancel();
+    _retry = null;
+    // The owner's dispose closes the default-port slot so in-app clients stop
+    // reconnecting to a port this instance no longer listens on; a tap that
+    // never started, or one superseded by a newer default-port tap, leaves
+    // the slot untouched.
+    _releaseDefaultPortSlot();
     _backlogTimer?.cancel();
     _backlogTimer = null;
     _backlogs.clear();

@@ -5,11 +5,18 @@
 #   public-tree hygiene, l10n source hygiene, identity/version sync).
 # * changes: lightweight git-diff path filter. Flutter runs for
 #   soundcore-manager/** or this workflow on pushes, on every PR, and on
-#   workflow_dispatch. Native runs only for bridge/**, engine/**,
-#   blackhole-src/**, packaging/build-*.sh, packaging/ci/check-helper-arch.sh
-#   or this workflow changes, plus workflow_dispatch.
+#   workflow_dispatch. The macOS app compile runs for soundcore-manager/macos/**
+#   or this workflow changes (pushes, pull requests and workflow_dispatch).
+#   Native runs only for bridge/**, engine/**, blackhole-src/**,
+#   packaging/build-*.sh, packaging/ci/check-helper-arch.sh or this workflow
+#   changes, plus workflow_dispatch.
 # * flutter (macos-26): pub get --enforce-lockfile, generated l10n freshness,
 #   analyze and flutter test --concurrency=3 in a fresh TMPDIR.
+# * app-build (macos-26): unsigned Debug build of the macOS app plus
+#   xcodebuild build-for-testing. RunnerTests are compiled, never executed,
+#   because the menu-bar XCTests need a GUI session. The job needs network on
+#   a fresh runner (Flutter artifacts, pub get, CocoaPods check) and has not
+#   run on GitHub runners yet; its commands were only run locally.
 # * native (macos-26): bridge compile/self-test/runners, engine offline tests,
 #   cached Swift MLX helper build + check-helper-arch.sh + smoke checks, and
 #   driver host tests. Native menu-bar XCTests need a GUI session and stay
@@ -40,6 +47,7 @@ jobs:
     outputs:
       flutter: ${{ steps.filter.outputs.flutter }}
       native: ${{ steps.filter.outputs.native }}
+      app: ${{ steps.filter.outputs.app }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,9 +67,11 @@ jobs:
           set -euo pipefail
           flutter=false
           native=false
+          app=false
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             flutter=true
             native=true
+            app=true
           else
             if [ "$EVENT_NAME" = "pull_request" ]; then
               flutter=true
@@ -73,9 +83,9 @@ jobs:
             fi
             if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ] \
               && git cat-file -e "$base^{commit}" 2>/dev/null; then
-              changed="$(git diff --name-only "$base..$head")"
+              changed="$(git diff --name-only --no-renames "$base..$head")"
             elif [ "$(git rev-list --count "$head" 2>/dev/null || echo 0)" -gt 1 ]; then
-              changed="$(git diff --name-only "$head~1..$head")"
+              changed="$(git diff --name-only --no-renames "$head~1..$head")"
             else
               changed="$(git ls-tree -r --name-only "$head")"
             fi
@@ -86,9 +96,13 @@ jobs:
               && grep -Eq '^(soundcore-manager/|\.github/workflows/ci\.yml$)' <<< "$changed"; then
               flutter=true
             fi
+            if grep -Eq '^(soundcore-manager/macos/|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+              app=true
+            fi
           fi
           echo "flutter=$flutter" >> "$GITHUB_OUTPUT"
           echo "native=$native" >> "$GITHUB_OUTPUT"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
 
   hygiene:
     name: static hygiene and licenses
@@ -176,6 +190,59 @@ jobs:
             find "$TMPDIR/AnkerRecorder" -maxdepth 3 >&2 || true
             exit 1
           fi
+
+  app-build:
+    name: macOS app compile
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Flutter 3.50.0
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: "3.50.0"
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        working-directory: soundcore-manager
+        run: flutter pub get --enforce-lockfile
+
+      - name: flutter build macos --debug (unsigned)
+        working-directory: soundcore-manager
+        env:
+          FLUTTER_XCODE_CODE_SIGNING_ALLOWED: "NO"
+        run: flutter build macos --debug --no-pub
+
+      - name: xcodebuild build-for-testing (unsigned)
+        working-directory: soundcore-manager
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing \
+            -workspace macos/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$PWD/build/macos" \
+            OBJROOT="$PWD/build/macos/Build/Intermediates.noindex" \
+            SYMROOT="$PWD/build/macos/Build/Products" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Assert the debug app and test bundles exist
+        working-directory: soundcore-manager
+        run: |
+          set -euo pipefail
+          test -x "build/macos/Build/Products/Debug/D3200 Bridge.app/Contents/MacOS/D3200 Bridge"
+          test -x "build/macos/Build/Products/Debug/D3200 Bridge.app/Contents/PlugIns/RunnerTests.xctest/Contents/MacOS/RunnerTests"
 
   native:
     name: bridge, engine and driver tests

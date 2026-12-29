@@ -133,6 +133,16 @@ class _TakeSession implements _TakeSessionHandle {
 
   Future<void> _connectAudio() async {
     if (_finished || _stopping) return;
+    if (!PcmTap.clientMayConnect(pcmPort)) {
+      // Never reach a foreign listener on the default port; keep the
+      // reconnect ladder while this instance's own listener is not bound.
+      _audioAttempts++;
+      if (_audioAttempts == 1) {
+        log('[ASR] app PCM listener not bound; waiting');
+      }
+      _scheduleAudioReconnect();
+      return;
+    }
     try {
       final socket = await Socket.connect(
         InternetAddress.loopbackIPv4,

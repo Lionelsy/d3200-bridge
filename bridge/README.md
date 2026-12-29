@@ -16,7 +16,7 @@ soundcore Work --BLE--> macOS App --PCM 48k/16bit/mono--> 127.0.0.1:17890
 - `--parent-pid <pid>`：父进程消失时 helper 自行退出，避免占用虚拟设备。
 - `--profile far|shirt|close|off`：初始声场模式；`off` 旁路 DSP。`--profile-file <path>` 监听 JSON 所在目录的写入/改名/删除事件（约 50 ms 合并、≤15 s 兜底轮询）热切换声场，不重启桥接；写入方须用同目录临时文件 + rename 原子替换。
 - `--monitor-idle-sleep`：可选；App 默认传入（配置键 `monitorSleepWhenIdle` 默认开启，可在设置 → 诊断关闭）。空闲 20 s 后暂停回读监听并释放 `AVAudioEngine`，来音频时重建唤醒，唤醒失败则本进程余下时间禁用休眠；独立运行默认不传，保持常开。
-- `--self-test`：不依赖 CoreAudio 的逻辑自检。
+- `--self-test`：不依赖 CoreAudio 的逻辑自检（含队列、休眠、预卷、DSP facade 与漏读脉冲追踪器）。
 
 ## 构建与调试
 
@@ -50,12 +50,16 @@ ffmpeg -f avfoundation -i ":soundcore Work" -t 3 /tmp/scw.wav && ffmpeg -i /tmp/
 
 桥接另开一路输入流读回声卡内容；AVAudioEngine 报 `isRunning=true`、渲染进度也在走但实际无声时，会自动重启播放引擎，仍无效则连同监控引擎一起重建。**不要删除或弱化这段恢复逻辑。** App 沙箱必须有麦克风权限，否则 monitor 读不到回声会周期性误判重启。
 
+连续检测（`noHearShouldFire`）只看连续响亮输出；间歇短句（如 400 ms 响亮 + 1.6 s 停顿）由同一 1 Hz 检查里的 `NoHearPulseTracker` 补上：响亮段开始时记为待定，在新响亮段开始或 0.7 s 无新响亮块时确认，只有该段开始后没有真实回读才计一次漏读，30 s 窗口内累计 6 次即走与 `outputSilent` / `monitorTapStale` 相同的恢复路径（同一 `noHearRestarts` 计数、同一 `output silent at device` 日志行、第二次 `rebindMonitor()` 与 `requestRestart()`）；真实回读会立即清空已累计的漏读。连续判定、常量（0.7 s / 1.5 s / 0.5 s）、tap 缓冲（4096）与所有阈值不变；真机上的间歇短句行为仍需部署机验收。
+
 启用 `--monitor-idle-sleep` 且空闲休眠时记录 `[Bridge] monitor sleeping`，唤醒成功重新输出 `monitor listening on`；唤醒失败/超时记录 `monitor wake failed; sleep disabled for this helper` 或 `monitor wake timed out; sleep disabled for this helper`，并回到常开。休眠期间设备变化会做有界自检（`monitor idle self-check: readback ok|no tap callback`）。该模式时序仍需真机验收。
 
 ## 离线自测与 soak
 
 - `bridge/tests/run-dsp-equivalence-tests.sh`：对照 `bridge/tests/dsp/` 参考实现逐样本验证声场 DSP（含 240 例步进扫描），并验证 soak/start-bridge 脚本行为。
 - `bridge/tests/run-queue-boundary-tests.sh`：提取生产队列状态机，覆盖静音空闲后的突发积压、320 ms 边界、drop/verify/恢复/重启与 `--self-test`。
+- `bridge/tests/run-watchdog-pulse-tests.sh`：漏读脉冲恢复的离线回归——编译真实 `NoHearPulseTracker` 验证 400 ms 响亮 / 1600 ms 停顿在多种 tick 频率与相位下可靠触发、健康回读与纯静音不触发、30 s 窗口与 6 次阈值、真实回读立即清零与 reset，并断言 `bridge/main.swift` / `bridge/BridgePolicy.swift` 的源码锚点（`probeLock` 下的访问与各重置点、每 tick 至多一次 `observe`，以及连续判定、常量、tap 缓冲与阈值未变）。
+- `bridge/tests/run-watchdog-pulse-after-readback-tests.sh`：真实回读之后的漏读累积——先有健康回读、再出现未被读回的短句时仍能在有界窗口内触发恢复；被读回过的响亮段不得把追踪器钉住导致之后永远早退；并含健康回读一分钟不触发与从未读回时矩阵值不变的负对照。
 - `bridge/tests/main.swift` 与 `bridge/tests/dsp/`：可直接编译的 DSP/resampler 行为探针。
 - 30 分钟 soak（部署机手动）：先退出 App、终端有麦克风权限、ffmpeg 支持 `-readrate`/`-readrate_initial_burst`，`./soak-30m.sh --check` 通过后运行 `./soak-30m.sh`。运行中每 5 s 采样队列与日志，三段输入含 300 s 的 1.0006× 漂移窗口，热切换 profile 验证目录事件；结论四态 `RESULT: ACCEPTED`（唯一验收态）、`SHORT SOAK PASSED`（`--duration < 1800` smoke）、`BENCH ONLY`（`--force`）、`FAILED`。`--verify-log DIR` 可离线回放 run log；日志末尾写 `run-meta: elapsed=... audio_seconds=...`，`qcounts` 记录队列样本。部署机验收、看门狗与回滚摘要见 [../packaging/README.md](../packaging/README.md#部署机验收soak-与回滚)。
 - 没有在部署机跑过的 soak 或真机检查不能声称“已验证”。
@@ -65,7 +69,7 @@ ffmpeg -f avfoundation -i ":soundcore Work" -t 3 /tmp/scw.wav && ffmpeg -i /tmp/
 | 现象 | 处理 |
 |---|---|
 | 声卡电平没波动 | 查 App 容器 `Library/Logs/soundcore-bridge.log`；`no-hear` 表示曾断流并恢复；确认设备正在录音；仍无声则重启 App |
-| `[PcmTap] bind failed` / 端口被占用 | `lsof -nP -iTCP:17890` 结束占用进程 |
+| `[PcmTap] bind failed` / 端口被占用 | App 会按 500 ms → 5 s 有界退避自动重试，恢复后记录 `[PcmTap] bind recovered`；监听就绪前桥接保持停止（`[Bridge] listener not bound; stopping helper`）。也可用 `lsof -nP -iTCP:17890` 结束占用进程 |
 | Typeless 收不到声音 | 确认输入选 `soundcore Work`（虚拟麦克风）且桥接进程存活 |
 | `device not found: soundcore Work` | 驱动未装好、CoreAudio 未重载或安装后未重启 App；重装 `D3200Mic-Driver.pkg`；旧驱动按 [../packaging/driver/DEPRECATED.md](../packaging/driver/DEPRECATED.md) 的 bundle 文件名 + ID 判定，不按显示名 |
 | 连接录音豆失败 | 关闭手机蓝牙/飞书；必要时解绑重试 |

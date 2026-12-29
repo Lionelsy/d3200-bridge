@@ -123,6 +123,7 @@ Future<void> main() async {
   // Attach before start: the first helper stderr lines are the bridge.*
   // segments, and the attempt counter starts at spawn 1.
   BridgeService.instance.attachStartupTimeline(startup);
+  bridge.attachPcmSource(controller.pcmTapState);
   bridge.start();
   // Push the current state, then keep following the helper: failure lines
   // (missing driver, engine start, exit) must reach the settings page and the

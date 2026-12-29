@@ -6311,6 +6311,12 @@ abstract class AppLocalizations {
   /// **'释放 17890 端口再试'**
   String get healthNextStepReleasePort;
 
+  /// No description provided for @healthNextStepTcpBindFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'释放 17890 端口后重试'**
+  String get healthNextStepTcpBindFailed;
+
   /// No description provided for @healthNextStepCheckMic.
   ///
   /// In zh, this message translates to:
@@ -6346,6 +6352,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'回读检测未就绪'**
   String get healthReasonReadbackNotReady;
+
+  /// No description provided for @healthReasonTcpBindFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法监听 17890 端口，正在重试'**
+  String get healthReasonTcpBindFailed;
 
   /// No description provided for @healthDetailDriverMissing.
   ///
@@ -6400,6 +6412,12 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'无法连接 App 的音频通道，请检查端口是否被占用'**
   String get healthDetailTcpConnectFailed;
+
+  /// No description provided for @healthDetailTcpBindFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法监听 App 的音频端口 17890，正在自动重试'**
+  String get healthDetailTcpBindFailed;
 
   /// No description provided for @healthDetailMonitorIssue.
   ///
