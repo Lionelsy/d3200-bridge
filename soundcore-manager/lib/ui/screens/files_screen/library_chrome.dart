@@ -214,11 +214,6 @@ class _SelectionToolbar extends StatelessWidget {
     this.showDownloadMenu = false,
     this.onBleDownload,
     this.bleDownloadDisabledReason,
-    this.batchKind,
-    this.batchProgress,
-    this.batchActive = false,
-    this.batchCancelRequested = false,
-    this.onCancelBatch,
   });
   final int count;
   final String saveLabel;
@@ -243,23 +238,6 @@ class _SelectionToolbar extends StatelessWidget {
   /// explains why next to the label.
   final VoidCallback? onBleDownload;
   final String? bleDownloadDisabledReason;
-
-  /// Explicit batch kind for the progress strip during the preparing phase
-  /// before the first [BatchProgress] is published.
-  final BatchProgressKind? batchKind;
-
-  /// Non-null while a serial batch owns the toolbar.
-  final BatchProgress? batchProgress;
-
-  /// True from the moment a serial batch starts, including the preparation
-  /// window before the first [BatchProgress] is published.
-  final bool batchActive;
-
-  /// True after the user asked to stop the batch; the current item (or the
-  /// preparation step) still runs before the loop exits.
-  final bool batchCancelRequested;
-
-  final VoidCallback? onCancelBatch;
 
   Widget _progress(bool reduceMotion, Color accent) => SizedBox.square(
     dimension: 20,
@@ -367,19 +345,6 @@ class _SelectionToolbar extends StatelessWidget {
               minimumSize: const Size.square(AppLayout.selectionBarHeight),
               visualDensity: VisualDensity.standard,
             );
-      final progress = batchProgress;
-      final resolvedKind =
-          progress?.kind ??
-          batchKind ??
-          (showTranscribe
-              ? BatchProgressKind.localTranscribe
-              : BatchProgressKind.bleDownload);
-      final isLocalTranscribe =
-          resolvedKind == BatchProgressKind.localTranscribe;
-      // `batchActive` covers the preparation window before the first item
-      // publishes a [BatchProgress]; without it the whole window had no
-      // visible stop entry.
-      final showsBatchProgress = batchActive || progress != null;
       Widget toolbarRow() => Container(
         key: const ValueKey('recording-selection-toolbar'),
         padding: const EdgeInsets.only(left: AppSpacing.sm),
@@ -578,107 +543,7 @@ class _SelectionToolbar extends StatelessWidget {
         ),
       );
 
-      Widget batchStrip() {
-        // No [BatchProgress] yet: the batch is still preparing before its first
-        // item publishes progress. Keep a stop entry and a static label instead
-        // of showing nothing.
-        final preparing = progress == null;
-        final stopping = batchCancelRequested;
-        final title = isLocalTranscribe
-            ? (preparing
-                  ? (stopping
-                        ? l.libraryBatchTranscribeStopping
-                        : l.libraryBatchTranscribePreparing)
-                  : stopping
-                  ? l.libraryBatchTranscribeStoppingCurrentItem
-                  : l.libraryBatchTranscribing(
-                      progress.index,
-                      progress.total,
-                      progress.label,
-                    ))
-            : (preparing
-                  ? (stopping
-                        ? l.libraryBatchStopping
-                        : l.libraryBatchPreparing)
-                  : stopping
-                  ? l.libraryBatchStoppingCurrentItem
-                  : l.libraryBatchDownloading(
-                      progress.index,
-                      progress.total,
-                      progress.label,
-                    ));
-        final progressValue = progress == null
-            ? null
-            : progress.total > 0
-            ? progress.index / progress.total
-            : null;
-        return Padding(
-          key: isLocalTranscribe
-              ? const ValueKey('local-transcribe-progress')
-              : const ValueKey('device-download-progress'),
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Tooltip(
-                      message: title,
-                      excludeFromSemantics: true,
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppType.secondary.copyWith(
-                          color: context.appColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    if (!preparing) ...[
-                      const SizedBox(height: 4),
-                      if (!reduceMotion || progressValue != null)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(1),
-                          child: LinearProgressIndicator(
-                            minHeight: 2,
-                            value: progressValue,
-                            backgroundColor: context.appColors.border,
-                            color: context.appColors.accent,
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              TextButton(
-                key: isLocalTranscribe
-                    ? const ValueKey('local-transcribe-stop')
-                    : const ValueKey('device-download-stop'),
-                onPressed: preparing
-                    ? (stopping ? null : onCancelBatch)
-                    : (progress.canCancel && !stopping)
-                    ? onCancelBatch
-                    : null,
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(44, 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                ),
-                child: Text(l.libraryStop),
-              ),
-            ],
-          ),
-        );
-      }
-
-      if (!showsBatchProgress) return toolbarRow();
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [toolbarRow(), batchStrip()],
-      );
+      return toolbarRow();
     },
   );
 }
@@ -846,11 +711,11 @@ class _StorageOverviewCard extends StatelessWidget {
       final pending = summary.pendingDeletes > 0 ? summary.pendingLabel : null;
       final summaryLine = pending == null
           ? l.libraryStorageSummaryCompact(
-              summary.deviceLabel,
+              summary.deviceLabelFor(l),
               summary.localLabel,
             )
           : l.libraryStorageSummaryCompactPending(
-              summary.deviceLabel,
+              summary.deviceLabelFor(l),
               summary.localLabel,
               pending,
             );
@@ -986,7 +851,7 @@ class _StorageOverviewCard extends StatelessWidget {
           runSpacing: AppSpacing.xxs,
           children: [
             _text(
-              l.libraryStorageDevice(summary.deviceLabel),
+              l.libraryStorageDevice(summary.deviceLabelFor(l)),
               context.appColors.textMuted,
             ),
             _text(
@@ -1130,6 +995,7 @@ class _RecordingSearchBar extends StatefulWidget {
     this.selecting = false,
     this.onToggleSelecting,
     this.selectKey,
+    this.batchTaskActive = false,
   });
 
   final Key fieldKey;
@@ -1152,6 +1018,10 @@ class _RecordingSearchBar extends StatefulWidget {
   final bool selecting;
   final VoidCallback? onToggleSelecting;
   final Key? selectKey;
+
+  /// Whether a batch task is running on this tab. While selecting, the exit
+  /// tooltip then tells the user that leaving selection keeps the task going.
+  final bool batchTaskActive;
 
   @override
   State<_RecordingSearchBar> createState() => _RecordingSearchBarState();
@@ -1206,6 +1076,128 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
     final hasQuery = widget.controller.text.isNotEmpty;
     final statusLabel = _sortStatusLabel(widget.sort, l);
     final showSortLabel = MediaQuery.textScalerOf(context).scale(13) <= 18;
+
+    // Select / done capsule geometry: the pill grows with the label's line
+    // height at large text scales, and the hit target follows the pill height
+    // (never below 40 pt). The 2 pt focus ring is painted inside the box so
+    // focus never moves the layout.
+    final capsuleLineHeight =
+        MediaQuery.textScalerOf(context).scale(13) * 18 / 13;
+    final capsulePillHeight = math.max(28.0, capsuleLineHeight + 8);
+    final capsuleHitHeight = math.max(40.0, capsulePillHeight);
+    final capsuleColors = context.appColors;
+    final capsuleStyle =
+        TextButton.styleFrom(
+          minimumSize: Size(52, capsuleHitHeight),
+          maximumSize: Size(double.infinity, capsuleHitHeight),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.standard,
+          alignment: Alignment.center,
+          shape: RoundedRectangleBorder(
+            borderRadius: AppRadius.selectCapsuleBorder,
+          ),
+          textStyle: AppType.button,
+        ).copyWith(
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.disabled)) {
+              // textSecondary on accentSoft is 4.24:1 in dark mode, so the
+              // disabled selecting pill uses textBody instead.
+              return widget.selecting
+                  ? capsuleColors.textBody
+                  : capsuleColors.textSecondary;
+            }
+            if (states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.pressed)) {
+              return capsuleColors.accentHover;
+            }
+            return capsuleColors.accent;
+          }),
+          overlayColor: WidgetStateProperty.resolveWith((states) {
+            if (widget.selecting) return Colors.transparent;
+            if (states.contains(WidgetState.pressed)) {
+              return capsuleColors.accentHover.withValues(
+                alpha: AppOpacity.pressed,
+              );
+            }
+            if (states.contains(WidgetState.hovered)) {
+              return capsuleColors.accentHover.withValues(
+                alpha: AppOpacity.hover,
+              );
+            }
+            return Colors.transparent;
+          }),
+          backgroundBuilder: (context, states, child) {
+            final focused = states.contains(WidgetState.focused);
+            final hovered = states.contains(WidgetState.hovered);
+            final pressed = states.contains(WidgetState.pressed);
+            final label = child ?? const SizedBox.shrink();
+            if (widget.selecting) {
+              final fill = Color.alphaBlend(
+                capsuleColors.accentHover.withValues(
+                  alpha: pressed
+                      ? AppOpacity.pressed
+                      : hovered
+                      ? AppOpacity.hover
+                      : 0,
+                ),
+                capsuleColors.accentSoft,
+              );
+              return Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: 52,
+                    minHeight: capsulePillHeight,
+                  ),
+                  child: DecoratedBox(
+                    key: const ValueKey('select-capsule-pill'),
+                    decoration: BoxDecoration(
+                      color: fill,
+                      borderRadius: AppRadius.selectCapsuleBorder,
+                      border: focused
+                          ? Border.all(color: capsuleColors.focus, width: 2)
+                          : null,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Center(
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: label,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+            return Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 52, minHeight: 28),
+                child: DecoratedBox(
+                  key: const ValueKey('select-capsule-focus-ring'),
+                  decoration: BoxDecoration(
+                    borderRadius: AppRadius.selectCapsuleBorder,
+                    border: focused
+                        ? Border.all(color: capsuleColors.focus, width: 2)
+                        : null,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: label,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
 
     Widget fieldBody() => Row(
       children: [
@@ -1370,23 +1362,22 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
             ),
             if (widget.selectKey != null ||
                 widget.onToggleSelecting != null) ...[
-              const SizedBox(width: AppSpacing.xs),
-              // §8.1 explicit entry: 40 pt hit target, 12 pt secondary label.
-              // The text may grow with the text scale; the search field keeps
-              // the remaining width and stays usable down to 320 / 2.0×.
-              SizedBox(
-                height: 40,
+              const SizedBox(width: AppSpacing.sm),
+              // Select / done capsule: a 28 pt pill (13 / 18 w500 label)
+              // inside a 40 pt hit target, Accent text when idle and an
+              // accentSoft pill while selecting. The label may grow with the
+              // text scale; the search field keeps the remaining width and
+              // stays usable down to 320 / 2.0×.
+              Tooltip(
+                message: widget.selecting
+                    ? (widget.batchTaskActive
+                          ? l.libraryExitSelectionTaskContinues
+                          : l.libraryExitSelection)
+                    : l.librarySelect,
                 child: TextButton(
                   key: widget.selectKey,
                   onPressed: widget.onToggleSelecting,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(0, 40),
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: AppType.metaAction.copyWith(
-                      color: context.appColors.textSecondary,
-                    ),
-                  ),
+                  style: capsuleStyle,
                   child: Text(
                     widget.selecting ? l.libraryDone : l.librarySelect,
                     maxLines: 1,

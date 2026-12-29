@@ -292,7 +292,6 @@
   "libraryDeleteDeviceBatchBody": "This deletes device recordings: total {count}; not saved locally and unrecoverable after deletion: {missingLocal}; already saved locally and unaffected: {local}.",
   "libraryDeleteDeviceBatchBodyHidden": "This deletes device recordings: total {count}; not saved locally and unrecoverable after deletion: {missingLocal}; already saved locally and unaffected: {local}.\nHidden by the current search: {hiddenCount} selected (still included).",
   "libraryDeletedDeviceCount": "Deleted device recordings: {count}",
-  "libraryDeletedDevicePartial": "Deleted: {deleted}; unconfirmed: {unconfirmed}",
   "libraryRetryUnconfirmed": "Retry unconfirmed",
   "libraryAllSelectedHaveLocalCopy": "All selected recordings already have complete local copies",
   "libraryBleDownloadDialogTitle": "Download one by one over Bluetooth",
@@ -1619,20 +1618,6 @@
   "libraryBatchTranscribePreparing": "Preparing batch transcription…",
   "libraryBatchTranscribeStopping": "Stopping batch transcription…",
   "libraryBatchTranscribeStoppingCurrentItem": "Stopping… (cancelling current item)",
-  "libraryBatchTranscribing": "Transcribing {index}/{total}… {label}",
-  "@libraryBatchTranscribing": {
-    "placeholders": {
-      "index": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      },
-      "label": {
-        "type": "String"
-      }
-    }
-  },
   "libraryBatchTranscribeDialogTitle": "Batch transcribe",
   "libraryBatchTranscribeDialogBodyMixed": "Of {total} selected recordings, {existing} already have transcripts and {missing} do not.",
   "@libraryBatchTranscribeDialogBodyMixed": {
@@ -1939,5 +1924,87 @@
   "wifiResultViewLocal": "View local recordings",
   "wifiSheetRetryExport": "Try export again",
   "errorExportOwnershipUnconfirmed": "Could not confirm who owns the exported files. Check your local library first.",
-  "errorExportMissingOrUnusable": "Files could not be saved locally. Export again."
+  "errorExportMissingOrUnusable": "Files could not be saved locally. Export again.",
+  "batchTaskDeviceDeletePreparing": "Preparing to delete device recordings…",
+  "batchTaskDeviceDeleteRunning": "Deleting device recordings",
+  "batchTaskDeviceDeleteVerifying": "Verifying the device recording list…",
+  "batchTaskItemSemantics": "Processing item {index} of {total}",
+  "@batchTaskItemSemantics": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "batchTaskDeviceDeleteSucceeded": "{count, plural, =1{Deleted 1 device recording} other{Deleted {count} device recordings}}",
+  "@batchTaskDeviceDeleteSucceeded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "batchTaskDeviceDeletePartial": "Deleted {deleted}; {unconfirmed} not yet confirmed",
+  "@batchTaskDeviceDeletePartial": {
+    "placeholders": {
+      "deleted": {
+        "type": "int"
+      },
+      "unconfirmed": {
+        "type": "int"
+      }
+    }
+  },
+  "batchTaskDeviceDeletePartialHint": "Unconfirmed recordings kept",
+  "batchTaskDeviceDeleteFailed": "Couldn’t delete device recordings",
+  "batchTaskDeviceDeleteFailedLink": "Device not connected or the link dropped; the result is unknown",
+  "batchTaskDeviceDeleteFailedLocked": "A recording is still saving or its state is unknown. Try again later.",
+  "batchTaskDeviceDeleteFailedUnconfirmed": "The device did not confirm the deletion; the recordings are still on it",
+  "batchTaskDeviceDeleteFailedBusy": "The device is busy; nothing was deleted. Try again later.",
+  "batchTaskLocalDeletePreparing": "Preparing to delete local recordings…",
+  "batchTaskLocalDeleteRunning": "Deleting local recordings",
+  "batchTaskLocalDeleteFailed": "{count, plural, =1{Couldn’t delete 1 recording} other{Couldn’t delete {count} recordings}}",
+  "@batchTaskLocalDeleteFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "batchTaskDownloadingLabel": "Downloading… {label}",
+  "@batchTaskDownloadingLabel": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "batchTaskTranscribingLabel": "Transcribing… {label}",
+  "@batchTaskTranscribingLabel": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryExitSelection": "Exit selection",
+  "libraryExitSelectionTaskContinues": "Exit selection; the task will continue",
+  "libraryStorageUpdating": "updating…",
+  "detailCopySegment": "Copy this segment",
+  "detailCopied": "Copied",
+  "detailCopyFailed": "Copy failed. Try again.",
+  "detailCopySegmentSemantics": "Copy segment {index}, time {time}",
+  "@detailCopySegmentSemantics": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  }
 }

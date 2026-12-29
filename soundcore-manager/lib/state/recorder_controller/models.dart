@@ -261,6 +261,113 @@ class BatchProgress {
   final bool canCancel;
 }
 
+/// Which batch operation a [BatchTaskSnapshot] describes.
+enum BatchTaskKind { deviceDelete, localDelete, bleDownload, localTranscribe }
+
+/// `preparing` and `verifying` are active phases; the three outcome phases are
+/// terminal.
+enum BatchTaskPhase {
+  preparing,
+  running,
+  verifying,
+  succeeded,
+  partial,
+  failed,
+}
+
+/// Controller-published batch task. Delete kinds publish only active phases;
+/// download / transcribe publish `running` from [BatchProgress] and `preparing`
+/// while their run flag is set before the first progress.
+class BatchTaskSnapshot {
+  const BatchTaskSnapshot({
+    required this.kind,
+    required this.phase,
+    this.index = 0,
+    this.total = 0,
+    this.label,
+    this.cancelRequested = false,
+  });
+
+  final BatchTaskKind kind;
+  final BatchTaskPhase phase;
+
+  /// 1-based item being processed while running; 0 otherwise.
+  final int index;
+  final int total;
+  final String? label;
+  final bool cancelRequested;
+
+  bool get isActive =>
+      phase == BatchTaskPhase.preparing ||
+      phase == BatchTaskPhase.running ||
+      phase == BatchTaskPhase.verifying;
+
+  bool get isTerminal => !isActive;
+
+  /// Only bleDownload and localTranscribe own an abort contract.
+  bool get canCancel =>
+      kind == BatchTaskKind.bleDownload ||
+      kind == BatchTaskKind.localTranscribe;
+
+  /// null = indeterminate. running: delete kinds `(index - 1) / total` (the
+  /// in-flight item never counts as deleted); download / transcribe
+  /// `index / total`; every other phase null. Clamped to 0..1.
+  double? get fraction {
+    if (phase != BatchTaskPhase.running || total <= 0) return null;
+    final deleteKind =
+        kind == BatchTaskKind.deviceDelete || kind == BatchTaskKind.localDelete;
+    return (deleteKind ? (index - 1) / total : index / total)
+        .clamp(0.0, 1.0)
+        .toDouble();
+  }
+
+  /// Omitting [label] keeps the previous label.
+  BatchTaskSnapshot copyWith({
+    BatchTaskKind? kind,
+    BatchTaskPhase? phase,
+    int? index,
+    int? total,
+    String? label,
+    bool? cancelRequested,
+  }) => BatchTaskSnapshot(
+    kind: kind ?? this.kind,
+    phase: phase ?? this.phase,
+    index: index ?? this.index,
+    total: total ?? this.total,
+    label: label ?? this.label,
+    cancelRequested: cancelRequested ?? this.cancelRequested,
+  );
+
+  /// [BatchProgress] → `running` snapshot; null stays null.
+  static BatchTaskSnapshot? fromProgress(BatchProgress? p) {
+    if (p == null) return null;
+    return BatchTaskSnapshot(
+      kind: p.kind == BatchProgressKind.bleDownload
+          ? BatchTaskKind.bleDownload
+          : BatchTaskKind.localTranscribe,
+      phase: BatchTaskPhase.running,
+      index: p.index,
+      total: p.total,
+      label: p.label,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchTaskSnapshot &&
+          other.kind == kind &&
+          other.phase == phase &&
+          other.index == index &&
+          other.total == total &&
+          other.label == label &&
+          other.cancelRequested == cancelRequested;
+
+  @override
+  int get hashCode =>
+      Object.hash(kind, phase, index, total, label, cancelRequested);
+}
+
 /// Immutable byte progress of the BLE pull that currently owns
 /// [RecorderController.activeBleDownloadFileId].
 ///

@@ -61,6 +61,7 @@ class StorageSummary {
     required this.pendingDeletes,
     required this.autoDeleteEnabled,
     this.wav = WavStorageBreakdown.empty,
+    this.deviceRefreshing = false,
   });
 
   final int? deviceUsedKb;
@@ -71,6 +72,11 @@ class StorageSummary {
   final bool autoDeleteEnabled;
   final WavStorageBreakdown wav;
 
+  /// Whether a post-delete storage refresh is still waiting for fresh device
+  /// info; the storage line shows an explicit updating label instead of the
+  /// stale capacity figure.
+  final bool deviceRefreshing;
+
   /// `1.2 GB / 8.0 GB`, or `—` when the device inventory is unknown.
   String get deviceLabel {
     final used = deviceUsedKb;
@@ -80,6 +86,11 @@ class StorageSummary {
     final boundedUsed = used.clamp(0, boundedTotal);
     return '${_formatKb(boundedUsed)} / ${_formatKb(boundedTotal)}';
   }
+
+  /// [deviceLabel] unless a post-delete refresh is pending, in which case the
+  /// localized updating copy is shown.
+  String deviceLabelFor(AppLocalizations l) =>
+      deviceRefreshing ? l.libraryStorageUpdating : deviceLabel;
 
   /// `12 个 · 45.6 MB`, in [AppL10n.current].
   String get localLabel => localLabelFor(AppL10n.current);

@@ -42,6 +42,9 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
   /// strip can say「正在重新读取设备列表…」without the controller's failure flag
   /// flickering off at the entry of a retry.
   bool _retryingDevice = false;
+  BatchTaskView? _taskView;
+  Set<int> _deleteRetryIds = const <int>{};
+  int _taskEpoch = 0;
   final FocusNode _listFocusNode = FocusNode(
     debugLabel: 'device-recordings-list',
   );
@@ -167,6 +170,56 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
     }
   }
 
+  /// Outcome of the tab-owned state, with an active controller task of an owned
+  /// kind overlaid ahead of it.
+  BatchTaskView? _taskFor(RecorderController c) {
+    final view = resolveBatchTaskView(
+      owned: _taskView,
+      controllerTask: c.batchTask,
+      kinds: const <BatchTaskKind>{
+        BatchTaskKind.deviceDelete,
+        BatchTaskKind.bleDownload,
+      },
+      runEpoch: _taskEpoch,
+    );
+    if (view == null) return null;
+    if (view.kind == BatchTaskKind.deviceDelete && view.isTerminal) {
+      final liveIds = c.files.map((file) => file.fileId).toSet();
+      return view.copyWith(
+        canRetry: c.connected && _deleteRetryIds.any(liveIds.contains),
+      );
+    }
+    return view.copyWith(canRetry: false);
+  }
+
+  /// Drops the tab-owned strip state and its retry snapshot.
+  void _clearTask() {
+    if (!mounted) return;
+    setState(() {
+      _taskView = null;
+      _deleteRetryIds = const <int>{};
+    });
+  }
+
+  Widget _buildStrip(RecorderController controller, BatchTaskView task) {
+    final isDelete = task.kind == BatchTaskKind.deviceDelete;
+    return BatchTaskStrip(
+      key: ValueKey(
+        isDelete ? 'device-delete-task-strip' : 'device-download-progress',
+      ),
+      view: task,
+      onStop: task.kind == BatchTaskKind.bleDownload
+          ? controller.cancelBleBatchDownload
+          : null,
+      onRetry: task.canRetry && task.isTerminal && isDelete
+          ? () =>
+                _runBatchDelete(context, controller, retryIds: _deleteRetryIds)
+          : null,
+      onDismiss: _clearTask,
+      onAutoDismiss: task.isTerminal ? _clearTask : null,
+    );
+  }
+
   Future<void> _deleteSelected(
     BuildContext context,
     RecorderController controller, {
@@ -213,51 +266,104 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
     await _runBatchDelete(context, controller);
   }
 
-  /// Runs the already-confirmed batch delete and offers a targeted retry.
+  /// Runs the already-confirmed batch delete and keeps its result in the
+  /// pinned strip.
   ///
   /// The controller only removes confirmed ids from the selection, so a
   /// partial failure leaves the unconfirmed rows selected for this action.
   ///
-  /// [fileIds] is the failure snapshot handed to 「重试未确认项」. It is
-  /// intersected with the live selection so rows checked after the SnackBar
-  /// appeared are never deleted without their own confirmation. A null value
-  /// means the first call, which uses the controller's current selection.
+  /// [retryIds] is the failure snapshot kept from the previous run. It is
+  /// intersected with the device rows that still exist, so rows checked after
+  /// the outcome appeared are never deleted by a retry. A null value means the
+  /// first call, which uses the controller's current selection.
   Future<void> _runBatchDelete(
     BuildContext context,
     RecorderController controller, {
-    Iterable<int>? fileIds,
+    Set<int>? retryIds,
   }) async {
-    final requested = fileIds
-        ?.where(controller.selectedFileIds.contains)
-        .toList(growable: false);
-    if (requested != null && requested.isEmpty) return;
-    final outcome = requested == null
-        ? await controller.deleteSelectedDeviceFilesConfirmed()
-        : await controller.deleteDeviceFilesConfirmed(requested);
-    if (!context.mounted) return;
-    final failedIds = List<int>.of(outcome.failed)..sort();
-    final unconfirmed = failedIds.length;
-    final messenger = ScaffoldMessenger.of(context);
-    final l = context.l10n;
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          unconfirmed == 0
-              ? l.libraryDeletedDeviceCount(outcome.deleted)
-              : l.libraryDeletedDevicePartial(outcome.deleted, unconfirmed),
-        ),
-        action: unconfirmed == 0
-            ? null
-            : SnackBarAction(
-                label: l.libraryRetryUnconfirmed,
-                onPressed: () {
-                  if (!context.mounted) return;
-                  _runBatchDelete(context, controller, fileIds: failedIds);
-                },
-              ),
-      ),
-    );
+    if (!mounted) return;
+    List<int>? requested;
+    if (retryIds != null) {
+      final liveIds = controller.files.map((file) => file.fileId).toSet();
+      requested = retryIds.where(liveIds.contains).toList(growable: false);
+      if (requested.isEmpty) {
+        setState(() {
+          _taskView = null;
+          _deleteRetryIds = const <int>{};
+        });
+        return;
+      }
+    }
+    final epoch = ++_taskEpoch;
+    setState(() {
+      _taskView = BatchTaskView.preparing(
+        BatchTaskKind.deviceDelete,
+        runEpoch: epoch,
+      );
+      _deleteRetryIds = const <int>{};
+    });
+    final DeviceDeleteBatchOutcome outcome;
+    try {
+      outcome = requested == null
+          ? await controller.deleteSelectedDeviceFilesConfirmed()
+          : await controller.deleteDeviceFilesConfirmed(requested);
+    } catch (error) {
+      logAppError('device batch delete', error);
+      if (mounted && context.mounted && epoch == _taskEpoch) {
+        setState(() {
+          _taskView = null;
+          _deleteRetryIds = const <int>{};
+        });
+      }
+      return;
+    }
+    if (outcome.deleted > 0 && controller.connected) {
+      unawaited(controller.refreshDeviceStorageAfterDelete());
+    }
+    if (!mounted || !context.mounted || epoch != _taskEpoch) return;
+    final summary = summarizeDeviceDeleteBatch(outcome);
+    switch (summary.outcomeClass) {
+      case BatchOutcomeClass.nothingToDo:
+        setState(() {
+          _taskView = null;
+          _deleteRetryIds = const <int>{};
+        });
+      case BatchOutcomeClass.succeeded:
+        setState(() {
+          _taskView = BatchTaskView(
+            kind: BatchTaskKind.deviceDelete,
+            phase: BatchTaskPhase.succeeded,
+            runEpoch: epoch,
+            deleted: summary.deleted,
+          );
+          _deleteRetryIds = const <int>{};
+        });
+      case BatchOutcomeClass.partial:
+        setState(() {
+          _taskView = BatchTaskView(
+            kind: BatchTaskKind.deviceDelete,
+            phase: BatchTaskPhase.partial,
+            runEpoch: epoch,
+            deleted: summary.deleted,
+            failed: summary.unconfirmed,
+            canRetry: true,
+          );
+          _deleteRetryIds = outcome.failed.toSet();
+        });
+      case BatchOutcomeClass.failed:
+        setState(() {
+          _taskView = BatchTaskView(
+            kind: BatchTaskKind.deviceDelete,
+            phase: BatchTaskPhase.failed,
+            runEpoch: epoch,
+            deleted: summary.deleted,
+            failed: summary.unconfirmed,
+            failure: summary.dominantFailure,
+            canRetry: true,
+          );
+          _deleteRetryIds = outcome.failed.toSet();
+        });
+    }
   }
 
   /// Confirm and run the serial BLE download for the current selection.
@@ -333,6 +439,22 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
       if (confirmed != true || !context.mounted) return;
     }
 
+    if (!mounted) return;
+    // A finished strip must not linger beside the new download: once the
+    // controller publishes, its active snapshot drives the strip from here.
+    // A task this tab is still showing owns the strip instead. The retry
+    // SnackBar outlives its batch, so it can be tapped while a device delete
+    // runs; the controller then refuses the download and the delete keeps its
+    // result. A task of the local tab does not count: it never owned this
+    // strip, and keeping a finished one under it would bring it back later.
+    final showing = _taskFor(controller);
+    if (showing == null || !showing.isActive) {
+      setState(() {
+        _taskView = null;
+        _deleteRetryIds = const <int>{};
+        _taskEpoch++;
+      });
+    }
     final outcome = await controller.downloadFilesOverBle(ids);
     if (!context.mounted) return;
     final pending = outcome.remainingIds;
@@ -536,6 +658,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
     super.build(context);
     final c = context.watch<RecorderController>();
     final l = context.l10n;
+    final task = _taskFor(c);
     final refreshSuppressed = _refreshSuppressed(c);
     // One bounded local-copy read per build: the same view answers the
     // download-all button (count + lock reason), the selection save count and
@@ -689,6 +812,7 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
         focusNode: widget.searchFocusNode,
         sort: widget.sort,
         selecting: c.selecting,
+        batchTaskActive: task?.isActive ?? false,
         // §D9: the field must never leave selection mode unreachable. While
         // a transfer owns the link, 「完成」still exits an existing
         // selection; only *entering* selection is closed.
@@ -732,17 +856,11 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                   onViewLocalRecordings: widget.onShowLocalTab,
                 ),
           showDownloadMenu: true,
+          deleting: deleting,
           onBleDownload: bleDownloadBlockedReason == null
               ? () => _downloadSelectedOverBle(context, c)
               : null,
           bleDownloadDisabledReason: bleDownloadBlockedReason,
-          batchKind: BatchProgressKind.bleDownload,
-          batchProgress: c.batchProgress?.kind == BatchProgressKind.bleDownload
-              ? c.batchProgress
-              : null,
-          batchActive: c.bleBatchDownloadActive,
-          batchCancelRequested: c.bleBatchDownloadCancelRequested,
-          onCancelBatch: c.cancelBleBatchDownload,
           onDelete:
               batchExportBlocked ||
                   selectedLocked ||
@@ -810,13 +928,27 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
             AppLayout.deviceRowHeight +
             (textScaler.scale(13) - 13).clamp(0.0, double.infinity) * 2;
         final rowsReserve = deviceRowReserve * 2 + 1;
+        // The pinned strip claims its measured height plus the slot padding
+        // from the viewport before the header and list budgets are split. A
+        // tall strip clamps to the viewport and scrolls inside its slot.
+        final stripNatural = task == null
+            ? 0.0
+            : BatchTaskStrip.heightFor(
+                    context,
+                    task,
+                    maxWidth: constraints.maxWidth,
+                  ) +
+                  2 * AppSpacing.xs;
+        final stripBlock = constraints.maxHeight.isFinite
+            ? math.min(stripNatural, constraints.maxHeight)
+            : stripNatural;
+        final available = constraints.maxHeight.isFinite
+            ? math.max(0.0, constraints.maxHeight - stripBlock)
+            : double.infinity;
         final deviceHeaderMaxHeight = constraints.maxHeight.isFinite
             ? math.min(
-                constraints.maxHeight,
-                math.max(
-                  minHeaderViewport,
-                  constraints.maxHeight - rowsReserve,
-                ),
+                available,
+                math.max(minHeaderViewport, available - rowsReserve),
               )
             : minHeaderViewport + rowsReserve;
         return Column(
@@ -833,6 +965,16 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                 ),
               ),
             ),
+            if (task != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(0.0, stripBlock - 2 * AppSpacing.xs),
+                  ),
+                  child: SingleChildScrollView(child: _buildStrip(c, task)),
+                ),
+              ),
             Expanded(
               child: Focus(
                 focusNode: _listFocusNode,

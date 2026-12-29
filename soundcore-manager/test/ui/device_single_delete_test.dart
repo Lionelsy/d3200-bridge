@@ -399,7 +399,7 @@ void main() {
         find.byKey(const ValueKey('recording-selection-toolbar')),
         findsOneWidget,
       );
-      for (final tooltip in const ['删除所选', '下载所选', '取消选择']) {
+      for (final tooltip in const ['删除中…', '下载所选', '取消选择']) {
         expect(
           tester.widget<IconButton>(deleteButton(tooltip)).onPressed,
           isNull,

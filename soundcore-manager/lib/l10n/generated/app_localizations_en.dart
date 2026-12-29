@@ -1077,11 +1077,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String libraryDeletedDevicePartial(int deleted, int unconfirmed) {
-    return 'Deleted: $deleted; unconfirmed: $unconfirmed';
-  }
-
-  @override
   String get libraryRetryUnconfirmed => 'Retry unconfirmed';
 
   @override
@@ -5928,11 +5923,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Stopping… (cancelling current item)';
 
   @override
-  String libraryBatchTranscribing(int index, int total, String label) {
-    return 'Transcribing $index/$total… $label';
-  }
-
-  @override
   String get libraryBatchTranscribeDialogTitle => 'Batch transcribe';
 
   @override
@@ -6298,4 +6288,110 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get errorExportMissingOrUnusable =>
       'Files could not be saved locally. Export again.';
+
+  @override
+  String get batchTaskDeviceDeletePreparing =>
+      'Preparing to delete device recordings…';
+
+  @override
+  String get batchTaskDeviceDeleteRunning => 'Deleting device recordings';
+
+  @override
+  String get batchTaskDeviceDeleteVerifying =>
+      'Verifying the device recording list…';
+
+  @override
+  String batchTaskItemSemantics(int index, int total) {
+    return 'Processing item $index of $total';
+  }
+
+  @override
+  String batchTaskDeviceDeleteSucceeded(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Deleted $count device recordings',
+      one: 'Deleted 1 device recording',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String batchTaskDeviceDeletePartial(int deleted, int unconfirmed) {
+    return 'Deleted $deleted; $unconfirmed not yet confirmed';
+  }
+
+  @override
+  String get batchTaskDeviceDeletePartialHint => 'Unconfirmed recordings kept';
+
+  @override
+  String get batchTaskDeviceDeleteFailed => 'Couldn’t delete device recordings';
+
+  @override
+  String get batchTaskDeviceDeleteFailedLink =>
+      'Device not connected or the link dropped; the result is unknown';
+
+  @override
+  String get batchTaskDeviceDeleteFailedLocked =>
+      'A recording is still saving or its state is unknown. Try again later.';
+
+  @override
+  String get batchTaskDeviceDeleteFailedUnconfirmed =>
+      'The device did not confirm the deletion; the recordings are still on it';
+
+  @override
+  String get batchTaskDeviceDeleteFailedBusy =>
+      'The device is busy; nothing was deleted. Try again later.';
+
+  @override
+  String get batchTaskLocalDeletePreparing =>
+      'Preparing to delete local recordings…';
+
+  @override
+  String get batchTaskLocalDeleteRunning => 'Deleting local recordings';
+
+  @override
+  String batchTaskLocalDeleteFailed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Couldn’t delete $count recordings',
+      one: 'Couldn’t delete 1 recording',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String batchTaskDownloadingLabel(String label) {
+    return 'Downloading… $label';
+  }
+
+  @override
+  String batchTaskTranscribingLabel(String label) {
+    return 'Transcribing… $label';
+  }
+
+  @override
+  String get libraryExitSelection => 'Exit selection';
+
+  @override
+  String get libraryExitSelectionTaskContinues =>
+      'Exit selection; the task will continue';
+
+  @override
+  String get libraryStorageUpdating => 'updating…';
+
+  @override
+  String get detailCopySegment => 'Copy this segment';
+
+  @override
+  String get detailCopied => 'Copied';
+
+  @override
+  String get detailCopyFailed => 'Copy failed. Try again.';
+
+  @override
+  String detailCopySegmentSemantics(int index, String time) {
+    return 'Copy segment $index, time $time';
+  }
 }

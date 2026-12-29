@@ -676,7 +676,7 @@ void main() {
 
     expect(c.batchCalls, hasLength(1));
     expect(c.batchCalls.single.toSet(), {first.fileId, second.fileId});
-    expect(find.text('已删除 1 项，1 项未确认'), findsOneWidget);
+    expect(find.text('已删除 1 条，1 条尚未确认'), findsOneWidget);
     expect(find.text('重试未确认项'), findsOneWidget);
     expect(c.selectedFileIds, {second.fileId});
     expect(c.selecting, isTrue);
@@ -685,7 +685,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.batchCalls, hasLength(2));
     expect(c.batchCalls[1], [second.fileId]);
-    expect(find.text('已删除 1 个设备端录音'), findsOneWidget);
+    expect(find.text('已删除 1 条设备录音'), findsOneWidget);
     expect(c.selectedFileIds, isEmpty);
     expect(c.selecting, isFalse);
     expect(

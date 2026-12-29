@@ -69,6 +69,9 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   /// strip can say「正在重新读取本地库…」without the controller's failure flag
   /// flickering off at the entry of a retry.
   bool _retryingLocal = false;
+  BatchTaskView? _taskView;
+  Set<String> _deleteRetryPaths = const <String>{};
+  int _taskEpoch = 0;
 
   // §8.1: each tab keeps its own selection. The local selection lives in this
   // State, so the tab must stay alive while the device tab is shown.
@@ -298,6 +301,54 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     return confirmed == true;
   }
 
+  /// Outcome of the tab-owned state, with an active controller task of an owned
+  /// kind overlaid ahead of it.
+  BatchTaskView? _taskFor(RecorderController c) {
+    final view = resolveBatchTaskView(
+      owned: _taskView,
+      controllerTask: c.batchTask,
+      kinds: const <BatchTaskKind>{
+        BatchTaskKind.localDelete,
+        BatchTaskKind.localTranscribe,
+      },
+      runEpoch: _taskEpoch,
+    );
+    if (view == null) return null;
+    if (view.kind == BatchTaskKind.localDelete && view.isTerminal) {
+      return view.copyWith(
+        canRetry: _deleteRetryPaths.any(widget.paths.contains),
+      );
+    }
+    return view.copyWith(canRetry: false);
+  }
+
+  /// Drops the tab-owned strip state and its retry snapshot.
+  void _clearTask() {
+    if (!mounted) return;
+    setState(() {
+      _taskView = null;
+      _deleteRetryPaths = const <String>{};
+    });
+  }
+
+  Widget _buildStrip(RecorderController controller, BatchTaskView task) {
+    final isDelete = task.kind == BatchTaskKind.localDelete;
+    return BatchTaskStrip(
+      key: ValueKey(
+        isDelete ? 'local-delete-task-strip' : 'local-transcribe-progress',
+      ),
+      view: task,
+      onStop: task.kind == BatchTaskKind.localTranscribe
+          ? controller.cancelBatchTranscription
+          : null,
+      onRetry: task.canRetry && task.isTerminal && isDelete
+          ? () => _runDeleteSelected(context, retryPaths: _deleteRetryPaths)
+          : null,
+      onDismiss: _clearTask,
+      onAutoDismiss: task.isTerminal ? _clearTask : null,
+    );
+  }
+
   Future<void> _deleteSelected(
     BuildContext context, {
     required Set<String> selected,
@@ -469,6 +520,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   /// here too.
   void _selectRow(String path) {
     final controller = context.read<RecorderController>();
+    if (_deleting || controller.batchTranscriptionActive) return;
     final locked = controller
         .recordingView(
           RecordingReference(
@@ -486,78 +538,126 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     });
   }
 
-  /// Executes the already-confirmed batch delete.
+  /// Executes the already-confirmed batch delete and keeps its result in the
+  /// pinned strip.
   ///
-  /// A partial failure keeps exactly the still-present paths selected and
-  /// stays in selection mode, so the SnackBar's 「重试」 repeats only those.
+  /// A partial failure keeps exactly the still-present paths selected while
+  /// selection mode is still active, so the toolbar can repeat just those.
   ///
-  /// [paths] is the failure snapshot handed to 「重试」. It is intersected with
-  /// the current selection, so rows the user checked after the SnackBar
-  /// appeared are never deleted without their own confirmation, while rows the
-  /// user unchecked are skipped. When omitted, the current selection is used.
+  /// [retryPaths] is the failure snapshot kept from the previous run. It is
+  /// intersected with the local paths that still exist and nothing else: rows
+  /// the user checked after the outcome appeared are never deleted by the
+  /// strip's Retry, which also works after selection mode was left. The
+  /// snapshot is authoritative, so unchecking a failed row does not take it
+  /// out of a Retry; to keep such a row, dismiss the strip instead. When
+  /// omitted, [selection] (or the current selection) is used.
   Future<void> _runDeleteSelected(
     BuildContext context, {
     Set<String>? selection,
-    Iterable<String>? paths,
+    Set<String>? retryPaths,
   }) async {
     if (_mutationInFlight) return;
-    final source = selection ?? _selected;
-    final confirmed = paths?.toSet();
-    final requested = (confirmed == null
-        ? source.toList(growable: false)
-        : _selected.where(confirmed.contains).toList(growable: false));
-    if (requested.isEmpty) return;
+    final List<String> requested;
+    if (retryPaths != null) {
+      final available = widget.paths.toSet();
+      requested = retryPaths.where(available.contains).toList(growable: false);
+      if (requested.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _taskView = null;
+            _deleteRetryPaths = const <String>{};
+          });
+        }
+        return;
+      }
+    } else {
+      requested = (selection ?? _selected).toList(growable: false);
+      if (requested.isEmpty) return;
+    }
     final controller = context.read<RecorderController>();
     // Selections added after the confirmed call are not part of it; keep them
     // selected once the failures are folded back in.
     final requestedSet = requested.toSet();
     final untouched = _selected.where((p) => !requestedSet.contains(p)).toSet();
-    setState(() => _deleting = true);
+    final epoch = ++_taskEpoch;
+    setState(() {
+      _deleting = true;
+      _taskView = BatchTaskView.preparing(
+        BatchTaskKind.localDelete,
+        runEpoch: epoch,
+      );
+      _deleteRetryPaths = const <String>{};
+    });
     ({int deleted, List<String> failed}) result;
     try {
       result = await controller.deleteLocalExports(requested);
+    } catch (error) {
+      logAppError('local batch delete', error);
+      if (mounted && context.mounted && epoch == _taskEpoch) {
+        setState(() {
+          _taskView = null;
+          _deleteRetryPaths = const <String>{};
+        });
+      }
+      return;
     } finally {
       // A throwing controller must not leave the local list locked forever.
       if (mounted) setState(() => _deleting = false);
     }
-    if (!context.mounted) return;
+    if (!mounted || !context.mounted || epoch != _taskEpoch) return;
 
     // Failures are identified from the catalog, not the display strings: a
     // path that is still exported after the call was not deleted.
     final stillExported = controller.exportedPaths.toSet();
     final failedPaths = requested.where(stillExported.contains).toSet();
     final remaining = <String>{...untouched, ...failedPaths};
-    setState(() {
-      _selected
-        ..clear()
-        ..addAll(remaining);
-      _selecting = remaining.isNotEmpty;
-    });
-
-    final messenger = ScaffoldMessenger.of(context);
-    final l = context.l10n;
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          failedPaths.isEmpty
-              ? l.libraryDeletedCount(result.deleted)
-              : l.libraryDeletedWithFailures(
-                  result.deleted,
-                  failedPaths.length,
-                ),
-        ),
-        action: failedPaths.isEmpty
-            ? null
-            : SnackBarAction(
-                label: l.libraryRetry,
-                onPressed: () {
-                  if (!mounted) return;
-                  _runDeleteSelected(context, paths: failedPaths);
-                },
-              ),
-      ),
+    final outcomeClass = classifyBatchOutcome(
+      deleted: result.deleted,
+      unconfirmed: failedPaths.length,
     );
+    setState(() {
+      if (_selecting) {
+        _selected
+          ..clear()
+          ..addAll(remaining);
+        _selecting = remaining.isNotEmpty;
+      } else {
+        _selected.clear();
+      }
+      switch (outcomeClass) {
+        case BatchOutcomeClass.nothingToDo:
+          _taskView = null;
+          _deleteRetryPaths = const <String>{};
+        case BatchOutcomeClass.succeeded:
+          _taskView = BatchTaskView(
+            kind: BatchTaskKind.localDelete,
+            phase: BatchTaskPhase.succeeded,
+            runEpoch: epoch,
+            deleted: result.deleted,
+          );
+          _deleteRetryPaths = const <String>{};
+        case BatchOutcomeClass.partial:
+          _taskView = BatchTaskView(
+            kind: BatchTaskKind.localDelete,
+            phase: BatchTaskPhase.partial,
+            runEpoch: epoch,
+            deleted: result.deleted,
+            failed: failedPaths.length,
+            canRetry: true,
+          );
+          _deleteRetryPaths = failedPaths;
+        case BatchOutcomeClass.failed:
+          _taskView = BatchTaskView(
+            kind: BatchTaskKind.localDelete,
+            phase: BatchTaskPhase.failed,
+            runEpoch: epoch,
+            deleted: result.deleted,
+            failed: failedPaths.length,
+            canRetry: true,
+          );
+          _deleteRetryPaths = failedPaths;
+      }
+    });
   }
 
   /// Opens the batch rename dialog for the current local selection.
@@ -626,18 +726,23 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     messenger.showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// Why a batch transcription must not start here, checked by the toolbar
+  /// entry and again by [_runTranscribeSelected]: the retry SnackBar outlives
+  /// its batch and reaches the latter directly, for example while a local
+  /// batch delete still runs.
+  bool _transcribeBlocked(RecorderController controller) =>
+      _mutationInFlight ||
+      _renameBusy(controller) ||
+      controller.batchTranscriptionActive ||
+      controller.localTranscription.value != null;
+
   /// Collects the effective local selection in visible list order (plus any
   /// selections hidden by the current search) and starts serial batch offline
   /// transcription. Prompts before overwriting when any selected item already
   /// has a transcript.
   Future<void> _transcribeSelected(BuildContext context) async {
-    if (_mutationInFlight) return;
     final controller = context.read<RecorderController>();
-    if (_renameBusy(controller) ||
-        controller.batchTranscriptionActive ||
-        controller.localTranscription.value != null) {
-      return;
-    }
+    if (_transcribeBlocked(controller)) return;
 
     final selected = <String>[
       for (final path in _visiblePaths(controller))
@@ -836,6 +941,14 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
   }) async {
     if (paths.isEmpty) return;
     final controller = context.read<RecorderController>();
+    if (!mounted || _transcribeBlocked(controller)) return;
+    // A stale terminal strip must not linger beside the new transcription;
+    // the controller's active snapshot drives the strip from here.
+    setState(() {
+      _taskView = null;
+      _deleteRetryPaths = const <String>{};
+      _taskEpoch++;
+    });
     var outcome = await controller.transcribeLocalExports(
       paths,
       overwriteExisting: overwriteExisting,
@@ -1118,294 +1231,353 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
     final hiddenSelectedCount = selecting && widget.query.isNotEmpty
         ? effectiveSelected.where((path) => !visiblePaths.contains(path)).length
         : 0;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _RecordingSearchBar(
-          fieldKey: const ValueKey('local-recording-search'),
-          boxKey: const ValueKey('local-recording-search-box'),
-          sortKey: const ValueKey('local-recording-sort'),
-          selectKey: const ValueKey('local-select-toggle'),
-          hint: l.librarySearchLocalHint,
-          controller: widget.searchController,
-          focusNode: widget.searchFocusNode,
-          sort: widget.sort,
-          selecting: _selecting,
-          onToggleSelecting: _saving || _deleting || batchTranscribing
-              ? null
-              : _toggleSelecting,
-          onQueryChanged: widget.onQueryChanged,
-          onSortChanged: widget.onSortChanged,
-          onClear: _clearSearch,
-        ),
-        // §D9: the selection bar is the row *below* the search field, so the
-        // field never moves when selection mode is entered or left.
-        if (_selecting) ...[
-          const SizedBox(height: AppSpacing.xs),
-          _SelectionToolbar(
-            count: effectiveSelected.length,
-            allSelected:
-                selectablePaths.isNotEmpty &&
-                selectablePaths.every(effectiveSelected.contains),
-            saving: _saving,
-            saveLabel: _saving ? l.librarySavingLabel : l.librarySaveSelected,
-            showTranscribe: c.asrConfigured,
-            transcribing: batchTranscribing,
-            onTranscribe: transcribeDisabled
-                ? null
-                : () => _transcribeSelected(context),
-            showRename: true,
-            onRename: renameDisabled ? null : () => _renameSelected(context),
-            onSelectAll:
-                _saving ||
-                    _deleting ||
-                    batchTranscribing ||
-                    selectablePaths.isEmpty
-                ? null
-                : () => setState(() {
-                    _selected
-                      ..clear()
-                      ..addAll(selectablePaths);
-                  }),
-            onClear:
-                _saving || _deleting || batchTranscribing || _selected.isEmpty
-                ? null
-                : () => setState(_selected.clear),
-            onCancel: _saving || _deleting || batchTranscribing
-                ? null
-                : _toggleSelecting,
-            onSave:
-                effectiveSelected.isEmpty ||
-                    _saving ||
-                    _deleting ||
-                    _renaming ||
-                    batchTranscribing
-                ? null
-                : () => _saveSelected(context, effectiveSelected),
-            onDelete:
-                effectiveSelected.isEmpty ||
-                    _saving ||
-                    _deleting ||
-                    _renaming ||
-                    batchTranscribing
-                ? null
-                : () => _deleteSelected(
+    final task = _taskFor(c);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // The pinned strip claims its measured height plus the slot padding
+        // before the chrome and list budgets are split. A tall strip clamps
+        // to the viewport and scrolls inside its slot.
+        final stripNatural = task == null
+            ? 0.0
+            : BatchTaskStrip.heightFor(
                     context,
-                    selected: effectiveSelected,
-                    hiddenCount: hiddenSelectedCount,
-                  ),
-            deleting: _deleting,
-            batchKind: BatchProgressKind.localTranscribe,
-            batchProgress:
-                c.batchProgress?.kind == BatchProgressKind.localTranscribe
-                ? c.batchProgress
-                : null,
-            batchActive: batchTranscribing,
-            batchCancelRequested: c.batchTranscriptionCancelRequested,
-            onCancelBatch: c.cancelBatchTranscription,
-          ),
-        ],
-        if (_selecting && hiddenSelectedCount > 0) ...[
-          const SizedBox(height: AppSpacing.xs),
-          _HiddenSelectionHint(
-            key: const ValueKey('local-hidden-selection'),
-            count: hiddenSelectedCount,
-          ),
-        ],
-        if ((c.localLibraryLoadFailed || _retryingLocal) &&
-            widget.paths.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.xs),
-          _LibraryStaleStrip(
-            stripKey: const ValueKey('local-list-stale'),
-            failureText: l.libraryLocalListStale,
-            retryingText: l.libraryReloadingLocalList,
-            retryKey: const ValueKey('retry-local-list-stale'),
-            retrying: _retryingLocal,
-            onRetry: _refreshLocalList,
-          ),
-        ],
-        const SizedBox(height: AppSpacing.xs),
-        Expanded(
-          child: Focus(
-            focusNode: _listFocusNode,
-            canRequestFocus: true,
-            skipTraversal: true,
-            onKeyEvent: _handleListKey,
-            child: _RefreshArea(
-              refreshKey: const ValueKey('local-recordings-refresh'),
-              onRefresh: _refreshLocalList,
-              notificationPredicate: (notification) =>
-                  !_selecting &&
-                  !_saving &&
-                  !_deleting &&
-                  !batchTranscribing &&
-                  !c.isLiveSession &&
-                  !c.recordingPaused &&
-                  !c.isExporting &&
-                  !c.needsWifiJoin &&
-                  notification.depth == 0 &&
-                  notification.metrics.axis == Axis.vertical,
-              child: widget.paths.isEmpty && c.localFilesLoading
-                  ? _LoadingHint(
-                      key: const ValueKey('local-list-loading'),
-                      label: l.libraryLoadingLocal,
-                    )
-                  : widget.paths.isEmpty && c.localLibraryLoadFailed
-                  ? _ScrollableHint(
-                      hint: _Hint(
-                        icon: Icons.error_outline_rounded,
-                        title: l.libraryLocalLoadFailedTitle,
-                        body: l.libraryLocalLoadFailedBody,
-                        action: TextButton(
-                          key: const ValueKey('retry-local-list'),
-                          onPressed: c.refreshLocalFiles,
-                          child: Text(l.libraryRetry),
-                        ),
-                      ),
-                    )
-                  : widget.paths.isEmpty
-                  ? _ScrollableHint(
-                      hint: _Hint(
-                        icon: Icons.folder_open_rounded,
-                        title: l.libraryLocalEmptyTitle,
-                        body: l.libraryLocalEmptyBody,
-                        action: Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: AppSpacing.xs,
-                          runSpacing: AppSpacing.xxs,
-                          children: [
-                            FilledButton.icon(
-                              key: const ValueKey('empty-start-record'),
-                              onPressed: c.canStartRecording
-                                  ? c.startRecord
-                                  : null,
-                              icon: const Icon(
-                                Icons.fiber_manual_record_rounded,
-                                size: 14,
-                              ),
-                              label: Text(l.menuStartRecording),
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size(0, AppLayout.controlMd),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.md,
-                                ),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                backgroundColor: context.appColors.record,
-                                foregroundColor: context.appColors.onRecord,
-                                disabledBackgroundColor:
-                                    context.appColors.surfaceAlt,
-                                disabledForegroundColor:
-                                    context.appColors.textMuted,
-                                textStyle: AppType.button.copyWith(
-                                  color: context.appColors.onRecord,
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              key: const ValueKey('empty-show-device'),
-                              onPressed: widget.onShowDeviceTab,
-                              style: TextButton.styleFrom(
-                                minimumSize: const Size(0, AppLayout.controlMd),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.sm,
-                                ),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                textStyle: AppType.metaAction.copyWith(
-                                  color: context.appColors.accent,
-                                ),
-                              ),
-                              child: Text(l.libraryViewDeviceTab),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  : filtered.isEmpty
-                  ? _ScrollableHint(
-                      hint: _Hint(
-                        icon: Icons.search_off_rounded,
-                        title: l.libraryNoMatchesTitle,
-                        body: l.libraryNoMatchesBody,
-                        action: TextButton(
-                          key: const ValueKey('clear-local-search'),
-                          onPressed: _clearSearch,
-                          child: Text(l.libraryClearSearch),
-                        ),
-                      ),
-                    )
-                  : ListView.separated(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      key: const PageStorageKey('local-recordings-scroll'),
-                      padding: const EdgeInsets.only(bottom: 20),
-                      itemCount: filtered.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        indent: AppSpacing.md * 2 + AppLayout.audioIconSize,
-                        endIndent: AppSpacing.md,
-                        color: context.appColors.border.withValues(alpha: 0.65),
-                      ),
-                      itemBuilder: (context, i) {
-                        final path = filtered[i];
-                        final transcribingHere =
-                            c.localTranscriptionFor(path) != null;
-                        return _LocalExportCard(
-                          path: path,
-                          selecting: _selecting,
-                          selected: effectiveSelected.contains(path),
-                          current: _isHighlighted(c, path),
-                          onSelect: widget.onSelect,
-                          onSelectRow: !selectable(path)
-                              ? null
-                              : () => _selectRow(path),
-                          // Rename/delete are blocked while this row's bytes are
-                          // being uploaded; share and playback stay available.
-                          onRename: (rowMenuBusy || transcribingHere)
-                              ? null
-                              : () => _renameOne(context, path),
-                          onTranscribe: rowMenuBusy
-                              ? null
-                              : () => _transcribeOne(context, path),
-                          onCancelTranscribe: () =>
-                              c.cancelLocalTranscription(),
-                          onShare: rowMenuBusy
-                              ? null
-                              : (origin) => _shareOne(context, path, origin),
-                          onDelete: (rowMenuBusy || transcribingHere)
-                              ? null
-                              : () => _deleteOne(context, path),
-                          onRevealInFinder: widget.revealInFinder,
-                          onSelected:
-                              _saving ||
-                                  _deleting ||
-                                  batchTranscribing ||
-                                  !selectable(path)
-                              ? null
-                              : () => setState(() {
-                                  if (!_selected.add(path)) {
-                                    _selected.remove(path);
-                                  }
-                                }),
-                          onLongPress:
-                              _saving ||
-                                  _deleting ||
-                                  batchTranscribing ||
-                                  !selectable(path)
-                              ? null
-                              : () {
-                                  HapticFeedback.selectionClick();
-                                  setState(() {
-                                    _selecting = true;
-                                    _selected.add(path);
-                                  });
-                                },
-                        );
-                      },
+                    task,
+                    maxWidth: constraints.maxWidth,
+                  ) +
+                  2 * AppSpacing.xs;
+        final stripBlock = constraints.maxHeight.isFinite
+            ? math.min(stripNatural, constraints.maxHeight)
+            : stripNatural;
+        final chromeMax = constraints.maxHeight.isFinite
+            ? math.max(0.0, constraints.maxHeight - stripBlock)
+            : double.infinity;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: chromeMax),
+              child: SingleChildScrollView(
+                key: const ValueKey('local-header-scroll'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _RecordingSearchBar(
+                      fieldKey: const ValueKey('local-recording-search'),
+                      boxKey: const ValueKey('local-recording-search-box'),
+                      sortKey: const ValueKey('local-recording-sort'),
+                      selectKey: const ValueKey('local-select-toggle'),
+                      hint: l.librarySearchLocalHint,
+                      controller: widget.searchController,
+                      focusNode: widget.searchFocusNode,
+                      sort: widget.sort,
+                      selecting: _selecting,
+                      batchTaskActive: task?.isActive ?? false,
+                      // Leaving selection never cancels a running task; only entering it
+                      // is closed while the list is busy.
+                      onToggleSelecting:
+                          _saving ||
+                              (!_selecting && (_deleting || batchTranscribing))
+                          ? null
+                          : _toggleSelecting,
+                      onQueryChanged: widget.onQueryChanged,
+                      onSortChanged: widget.onSortChanged,
+                      onClear: _clearSearch,
                     ),
+                    // §D9: the selection bar is the row *below* the search field, so the
+                    // field never moves when selection mode is entered or left.
+                    if (_selecting) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      _SelectionToolbar(
+                        count: effectiveSelected.length,
+                        allSelected:
+                            selectablePaths.isNotEmpty &&
+                            selectablePaths.every(effectiveSelected.contains),
+                        saving: _saving,
+                        saveLabel: _saving
+                            ? l.librarySavingLabel
+                            : l.librarySaveSelected,
+                        showTranscribe: c.asrConfigured,
+                        transcribing: batchTranscribing,
+                        onTranscribe: transcribeDisabled
+                            ? null
+                            : () => _transcribeSelected(context),
+                        showRename: true,
+                        onRename: renameDisabled
+                            ? null
+                            : () => _renameSelected(context),
+                        onSelectAll:
+                            _saving ||
+                                _deleting ||
+                                batchTranscribing ||
+                                selectablePaths.isEmpty
+                            ? null
+                            : () => setState(() {
+                                _selected
+                                  ..clear()
+                                  ..addAll(selectablePaths);
+                              }),
+                        onClear:
+                            _saving ||
+                                _deleting ||
+                                batchTranscribing ||
+                                _selected.isEmpty
+                            ? null
+                            : () => setState(_selected.clear),
+                        onCancel: _saving || _deleting || batchTranscribing
+                            ? null
+                            : _toggleSelecting,
+                        onSave:
+                            effectiveSelected.isEmpty ||
+                                _saving ||
+                                _deleting ||
+                                _renaming ||
+                                batchTranscribing
+                            ? null
+                            : () => _saveSelected(context, effectiveSelected),
+                        onDelete:
+                            effectiveSelected.isEmpty ||
+                                _saving ||
+                                _deleting ||
+                                _renaming ||
+                                batchTranscribing
+                            ? null
+                            : () => _deleteSelected(
+                                context,
+                                selected: effectiveSelected,
+                                hiddenCount: hiddenSelectedCount,
+                              ),
+                        deleting: _deleting,
+                      ),
+                    ],
+                    if (_selecting && hiddenSelectedCount > 0) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      _HiddenSelectionHint(
+                        key: const ValueKey('local-hidden-selection'),
+                        count: hiddenSelectedCount,
+                      ),
+                    ],
+                    if ((c.localLibraryLoadFailed || _retryingLocal) &&
+                        widget.paths.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      _LibraryStaleStrip(
+                        stripKey: const ValueKey('local-list-stale'),
+                        failureText: l.libraryLocalListStale,
+                        retryingText: l.libraryReloadingLocalList,
+                        retryKey: const ValueKey('retry-local-list-stale'),
+                        retrying: _retryingLocal,
+                        onRetry: _refreshLocalList,
+                      ),
+                    ],
+                    if (task == null) const SizedBox(height: AppSpacing.xs),
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
-      ],
+            if (task != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(0.0, stripBlock - 2 * AppSpacing.xs),
+                  ),
+                  child: SingleChildScrollView(child: _buildStrip(c, task)),
+                ),
+              ),
+            Expanded(
+              child: Focus(
+                focusNode: _listFocusNode,
+                canRequestFocus: true,
+                skipTraversal: true,
+                onKeyEvent: _handleListKey,
+                child: _RefreshArea(
+                  refreshKey: const ValueKey('local-recordings-refresh'),
+                  onRefresh: _refreshLocalList,
+                  notificationPredicate: (notification) =>
+                      !_selecting &&
+                      !_saving &&
+                      !_deleting &&
+                      !batchTranscribing &&
+                      !c.isLiveSession &&
+                      !c.recordingPaused &&
+                      !c.isExporting &&
+                      !c.needsWifiJoin &&
+                      notification.depth == 0 &&
+                      notification.metrics.axis == Axis.vertical,
+                  child: widget.paths.isEmpty && c.localFilesLoading
+                      ? _LoadingHint(
+                          key: const ValueKey('local-list-loading'),
+                          label: l.libraryLoadingLocal,
+                        )
+                      : widget.paths.isEmpty && c.localLibraryLoadFailed
+                      ? _ScrollableHint(
+                          hint: _Hint(
+                            icon: Icons.error_outline_rounded,
+                            title: l.libraryLocalLoadFailedTitle,
+                            body: l.libraryLocalLoadFailedBody,
+                            action: TextButton(
+                              key: const ValueKey('retry-local-list'),
+                              onPressed: c.refreshLocalFiles,
+                              child: Text(l.libraryRetry),
+                            ),
+                          ),
+                        )
+                      : widget.paths.isEmpty
+                      ? _ScrollableHint(
+                          hint: _Hint(
+                            icon: Icons.folder_open_rounded,
+                            title: l.libraryLocalEmptyTitle,
+                            body: l.libraryLocalEmptyBody,
+                            action: Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: AppSpacing.xs,
+                              runSpacing: AppSpacing.xxs,
+                              children: [
+                                FilledButton.icon(
+                                  key: const ValueKey('empty-start-record'),
+                                  onPressed: c.canStartRecording
+                                      ? c.startRecord
+                                      : null,
+                                  icon: const Icon(
+                                    Icons.fiber_manual_record_rounded,
+                                    size: 14,
+                                  ),
+                                  label: Text(l.menuStartRecording),
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(
+                                      0,
+                                      AppLayout.controlMd,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.md,
+                                    ),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    backgroundColor: context.appColors.record,
+                                    foregroundColor: context.appColors.onRecord,
+                                    disabledBackgroundColor:
+                                        context.appColors.surfaceAlt,
+                                    disabledForegroundColor:
+                                        context.appColors.textMuted,
+                                    textStyle: AppType.button.copyWith(
+                                      color: context.appColors.onRecord,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  key: const ValueKey('empty-show-device'),
+                                  onPressed: widget.onShowDeviceTab,
+                                  style: TextButton.styleFrom(
+                                    minimumSize: const Size(
+                                      0,
+                                      AppLayout.controlMd,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.sm,
+                                    ),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    textStyle: AppType.metaAction.copyWith(
+                                      color: context.appColors.accent,
+                                    ),
+                                  ),
+                                  child: Text(l.libraryViewDeviceTab),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : filtered.isEmpty
+                      ? _ScrollableHint(
+                          hint: _Hint(
+                            icon: Icons.search_off_rounded,
+                            title: l.libraryNoMatchesTitle,
+                            body: l.libraryNoMatchesBody,
+                            action: TextButton(
+                              key: const ValueKey('clear-local-search'),
+                              onPressed: _clearSearch,
+                              child: Text(l.libraryClearSearch),
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          key: const PageStorageKey('local-recordings-scroll'),
+                          padding: const EdgeInsets.only(bottom: 20),
+                          itemCount: filtered.length,
+                          separatorBuilder: (_, _) => Divider(
+                            height: 1,
+                            indent: AppSpacing.md * 2 + AppLayout.audioIconSize,
+                            endIndent: AppSpacing.md,
+                            color: context.appColors.border.withValues(
+                              alpha: 0.65,
+                            ),
+                          ),
+                          itemBuilder: (context, i) {
+                            final path = filtered[i];
+                            final transcribingHere =
+                                c.localTranscriptionFor(path) != null;
+                            return _LocalExportCard(
+                              path: path,
+                              selecting: _selecting,
+                              selected: effectiveSelected.contains(path),
+                              current: _isHighlighted(c, path),
+                              onSelect: widget.onSelect,
+                              onSelectRow: !selectable(path)
+                                  ? null
+                                  : () => _selectRow(path),
+                              // Rename/delete are blocked while this row's bytes are
+                              // being uploaded; share and playback stay available.
+                              onRename: (rowMenuBusy || transcribingHere)
+                                  ? null
+                                  : () => _renameOne(context, path),
+                              onTranscribe: rowMenuBusy
+                                  ? null
+                                  : () => _transcribeOne(context, path),
+                              onCancelTranscribe: () =>
+                                  c.cancelLocalTranscription(),
+                              onShare: rowMenuBusy
+                                  ? null
+                                  : (origin) =>
+                                        _shareOne(context, path, origin),
+                              onDelete: (rowMenuBusy || transcribingHere)
+                                  ? null
+                                  : () => _deleteOne(context, path),
+                              onRevealInFinder: widget.revealInFinder,
+                              onSelected:
+                                  _saving ||
+                                      _deleting ||
+                                      batchTranscribing ||
+                                      !selectable(path)
+                                  ? null
+                                  : () => setState(() {
+                                      if (!_selected.add(path)) {
+                                        _selected.remove(path);
+                                      }
+                                    }),
+                              onLongPress:
+                                  _saving ||
+                                      _deleting ||
+                                      batchTranscribing ||
+                                      !selectable(path)
+                                  ? null
+                                  : () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() {
+                                        _selecting = true;
+                                        _selected.add(path);
+                                      });
+                                    },
+                            );
+                          },
+                        ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

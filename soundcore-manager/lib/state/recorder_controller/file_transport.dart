@@ -1366,6 +1366,9 @@ extension _RecorderControllerFileTransport on RecorderController {
         // the flag, so a later live push updates the status again.
         final silentAnswer = _silentDeviceInfoAwaiting;
         _silentDeviceInfoAwaiting = false;
+        // A fresh inventory answers any pending post-delete storage refresh;
+        // the packet handler's own notify delivers the updated label.
+        _clearDeviceStorageRefreshing();
         final takeCurrent = recording || _appTake != null;
         staleDeviceInfo =
             takeCurrent &&

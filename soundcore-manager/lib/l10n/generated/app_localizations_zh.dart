@@ -1023,11 +1023,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String libraryDeletedDevicePartial(int deleted, int unconfirmed) {
-    return '已删除 $deleted 项，$unconfirmed 项未确认';
-  }
-
-  @override
   String get libraryRetryUnconfirmed => '重试未确认项';
 
   @override
@@ -5387,11 +5382,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get libraryBatchTranscribeStoppingCurrentItem => '正在停止…（当前项停止后结束）';
 
   @override
-  String libraryBatchTranscribing(int index, int total, String label) {
-    return '正在转写 $index/$total… $label';
-  }
-
-  @override
   String get libraryBatchTranscribeDialogTitle => '批量转写';
 
   @override
@@ -5738,4 +5728,90 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get errorExportMissingOrUnusable => '文件未能保存到本机，请重新导出。';
+
+  @override
+  String get batchTaskDeviceDeletePreparing => '正在准备删除设备录音…';
+
+  @override
+  String get batchTaskDeviceDeleteRunning => '正在删除设备录音';
+
+  @override
+  String get batchTaskDeviceDeleteVerifying => '正在核对设备录音清单…';
+
+  @override
+  String batchTaskItemSemantics(int index, int total) {
+    return '正在处理第 $index 条，共 $total 条';
+  }
+
+  @override
+  String batchTaskDeviceDeleteSucceeded(int count) {
+    return '已删除 $count 条设备录音';
+  }
+
+  @override
+  String batchTaskDeviceDeletePartial(int deleted, int unconfirmed) {
+    return '已删除 $deleted 条，$unconfirmed 条尚未确认';
+  }
+
+  @override
+  String get batchTaskDeviceDeletePartialHint => '已保留未确认项';
+
+  @override
+  String get batchTaskDeviceDeleteFailed => '未能删除设备录音';
+
+  @override
+  String get batchTaskDeviceDeleteFailedLink => '设备未连接或连接已中断，删除结果未知';
+
+  @override
+  String get batchTaskDeviceDeleteFailedLocked => '有录音仍在保存或状态未明，请稍后再试';
+
+  @override
+  String get batchTaskDeviceDeleteFailedUnconfirmed => '设备未确认删除，录音仍保留在设备上';
+
+  @override
+  String get batchTaskDeviceDeleteFailedBusy => '设备忙，未删除任何录音，请稍后重试';
+
+  @override
+  String get batchTaskLocalDeletePreparing => '正在准备删除本地录音…';
+
+  @override
+  String get batchTaskLocalDeleteRunning => '正在删除本地录音';
+
+  @override
+  String batchTaskLocalDeleteFailed(int count) {
+    return '未能删除 $count 个录音';
+  }
+
+  @override
+  String batchTaskDownloadingLabel(String label) {
+    return '正在下载… $label';
+  }
+
+  @override
+  String batchTaskTranscribingLabel(String label) {
+    return '正在转写… $label';
+  }
+
+  @override
+  String get libraryExitSelection => '退出选择';
+
+  @override
+  String get libraryExitSelectionTaskContinues => '退出选择，任务将继续';
+
+  @override
+  String get libraryStorageUpdating => '更新中…';
+
+  @override
+  String get detailCopySegment => '复制此段';
+
+  @override
+  String get detailCopied => '已复制';
+
+  @override
+  String get detailCopyFailed => '复制失败，请重试';
+
+  @override
+  String detailCopySegmentSemantics(int index, String time) {
+    return '复制第 $index 段，时间 $time';
+  }
 }

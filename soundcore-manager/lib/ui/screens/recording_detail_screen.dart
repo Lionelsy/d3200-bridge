@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, ValueListenable, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +13,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../l10n/app_l10n.dart';
+import '../../platform/app_log.dart';
 import '../../platform/asr_local_transcription.dart';
 import '../../platform/transcription_engine_service.dart';
 import '../../protocol/models.dart';
@@ -24,6 +27,7 @@ import '../recording_presentation.dart';
 import '../widgets/adaptive_segmented.dart';
 import '../widgets/embedded_live_hero.dart';
 import '../widgets/inline_player.dart';
+import '../widgets/pointer_shield.dart';
 import '../widgets/scan_sheet.dart';
 import '../widgets/transcribe_confirm_dialog.dart';
 import '../widgets/window_drag_area.dart';
@@ -78,6 +82,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
   bool _deleting = false;
   bool _hasSourceSelection = false;
   bool _hasTranslationSelection = false;
+  int _readerResetToken = 0;
 
   void _markInteracted() {
     widget.onUserInteraction?.call();
@@ -390,6 +395,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
       _showTimestamps = true;
       _hasSourceSelection = false;
       _hasTranslationSelection = false;
+      _readerResetToken++;
     }
   }
 
@@ -973,6 +979,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                   segments: translation ? null : sourceSegments,
                   liveDraftText: translation ? null : recording.liveDraftText,
                   showTimestamps: _showTimestamps,
+                  resetToken: _readerResetToken,
                   playbackPosition:
                       !translation &&
                           ((recording.path != null &&
@@ -1513,6 +1520,8 @@ class _TranscriptSegmentRow extends StatefulWidget {
     required this.showTimestamps,
     required this.onSegmentTap,
     required this.timestampWidth,
+    required this.hoverSuppressed,
+    required this.copyEpoch,
   });
 
   final TranscriptSegment segment;
@@ -1522,15 +1531,165 @@ class _TranscriptSegmentRow extends StatefulWidget {
   final ValueChanged<TranscriptSegment>? onSegmentTap;
   final double timestampWidth;
 
+  /// True while a primary pointer is down or a text selection exists; the
+  /// hover reveal and hover fill are suppressed so drag-selection never makes
+  /// rows flicker.
+  final ValueListenable<bool> hoverSuppressed;
+
+  /// Incremented by the reader when the text, the segments list or the reset
+  /// token changes; a change clears the copied state so the check can never
+  /// leak onto another recording.
+  final int copyEpoch;
+
   @override
   State<_TranscriptSegmentRow> createState() => _TranscriptSegmentRowState();
 }
 
 class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
-  bool _hovered = false;
+  /// Side of the copy button. Its cell is never shorter than this, so every
+  /// painted pixel of the button stays inside a hit-testable box.
+  static const double _copyExtent = 28;
 
-  Widget _timestamp(AppThemeColors colors) {
-    final highlighted = widget.active || _hovered;
+  /// Minimum height of the timestamp button, the tallest column of a row with
+  /// short text before the copy column existed.
+  static const double _timestampMinHeight = 26;
+
+  /// Mouse devices currently inside the row. Hover is per device: with two
+  /// pointing devices, one of them leaving must not end the other's hover.
+  final Set<int> _hoverDevices = <int>{};
+
+  bool get _hovered => _hoverDevices.isNotEmpty;
+
+  bool _copied = false;
+
+  /// The latest primary pointer pressed on the button keeps it revealed from
+  /// its down to its own up or cancel. The reader suppresses hover for every
+  /// primary press so drag-selection never makes rows flicker; a press on
+  /// the button itself must not hide it. A secondary button is no press, and
+  /// the release of another pointer ends nothing.
+  int? _copyPressPointer;
+
+  /// Number of presses so far; the latest press in flight owns the row.
+  int _copySeq = 0;
+  Timer? _copiedTimer;
+  final FocusNode _copyFocusNode = FocusNode(
+    debugLabel: 'transcript-segment-copy',
+  );
+
+  // Container inserts or removes its internal DecoratedBox when the row
+  // decoration toggles between null and a fill, which would remount the row
+  // content and snap AnimatedOpacity to its target instead of fading. Keeping
+  // the content under a GlobalKey preserves the copy button's fade state.
+  final GlobalKey _contentKey = GlobalKey(
+    debugLabel: 'transcript-segment-content',
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _copyFocusNode.addListener(_handleCopyFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(_TranscriptSegmentRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.segment, widget.segment) ||
+        oldWidget.index != widget.index ||
+        oldWidget.copyEpoch != widget.copyEpoch) {
+      _clearCopied();
+    }
+  }
+
+  /// Forgets a showing success check together with the timer that would have
+  /// forgotten it, so a reset is never undone early by an older timer.
+  void _clearCopied() {
+    _copiedTimer?.cancel();
+    _copiedTimer = null;
+    _copied = false;
+  }
+
+  @override
+  void dispose() {
+    _copiedTimer?.cancel();
+    _copyFocusNode.removeListener(_handleCopyFocusChanged);
+    _copyFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _handleCopyFocusChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  void _hoverEnter(PointerEvent event) {
+    if (_hoverDevices.add(event.device)) setState(() {});
+  }
+
+  void _hoverExit(PointerEvent event) {
+    if (_hoverDevices.remove(event.device)) setState(() {});
+  }
+
+  void _setCopyPressed(int? pointer) {
+    if (!mounted || _copyPressPointer == pointer) return;
+    setState(() => _copyPressPointer = pointer);
+  }
+
+  void _pressCopy(PointerEvent event) {
+    if (event.buttons & kPrimaryButton != 0) {
+      _setCopyPressed(event.pointer);
+    }
+  }
+
+  void _releaseCopy(PointerEvent event) {
+    // A release can arrive after the row was unmounted mid-press.
+    if (event.pointer == _copyPressPointer) _setCopyPressed(null);
+  }
+
+  Future<void> _copy() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final l = context.l10n;
+    final segment = widget.segment;
+    final index = widget.index;
+    final copyEpoch = widget.copyEpoch;
+    // Presses can overlap while a platform call is in flight and complete in
+    // any order; only the latest one may change this row or report a failure.
+    final seq = ++_copySeq;
+    try {
+      await Clipboard.setData(ClipboardData(text: segment.text));
+    } catch (error) {
+      // Any failure of the platform call counts, not only a PlatformException.
+      logAppError('copy transcript segment', error);
+      // A superseded press says nothing: the latest one owns the row.
+      if (seq != _copySeq) return;
+      // A press that fails must not keep saying the text was copied.
+      if (mounted) setState(_clearCopied);
+      // The notice follows the press even when the row is already gone: the
+      // recording can switch while the platform call is in flight. Only a
+      // messenger that is still in the tree can present it.
+      if (messenger != null && messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(l.detailCopyFailed)));
+      }
+      return;
+    }
+    if (!mounted ||
+        seq != _copySeq ||
+        !identical(widget.segment, segment) ||
+        widget.index != index ||
+        widget.copyEpoch != copyEpoch) {
+      return;
+    }
+    setState(() {
+      _clearCopied();
+      _copied = true;
+    });
+    _copiedTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (!mounted) return;
+      setState(() => _copied = false);
+    });
+  }
+
+  Widget _timestamp(AppThemeColors colors, bool hovered) {
+    final highlighted = widget.active || hovered;
     final foreground = highlighted ? colors.accent : colors.textSecondary;
     return SelectionContainer.disabled(
       child: SizedBox(
@@ -1542,7 +1701,7 @@ class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
               : () => widget.onSegmentTap!(widget.segment),
           style: TextButton.styleFrom(
             padding: EdgeInsets.zero,
-            minimumSize: const Size(0, 26),
+            minimumSize: const Size(0, _timestampMinHeight),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             alignment: Alignment.centerLeft,
             foregroundColor: foreground,
@@ -1566,44 +1725,155 @@ class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
   @override
   Widget build(BuildContext context) {
     final colors = context.appColors;
-    final row = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (widget.showTimestamps) ...[
-          _timestamp(colors),
-          const SizedBox(width: AppSpacing.md),
-        ],
-        Expanded(
-          child: Text(
-            widget.segment.text,
-            style: AppType.transcript.copyWith(color: colors.textBody),
+    return ValueListenableBuilder<bool>(
+      valueListenable: widget.hoverSuppressed,
+      builder: (context, suppressed, _) {
+        final focused = _copyFocusNode.hasFocus;
+        // A press on the button keeps it revealed until its own release,
+        // whatever happens to the hover state meanwhile.
+        final pressed = _copyPressPointer != null;
+        // Hover feedback survives the reader's press suppression only for a
+        // press on the copy button itself.
+        final hovered = _hovered && (!suppressed || pressed);
+        final visible = _copied || focused || hovered || pressed;
+        final reduceMotion = MediaQuery.disableAnimationsOf(context);
+        final lineHeight = MediaQuery.textScalerOf(context).scale(16) * 26 / 16;
+        // The button is centred on the first text line. Where the line box is
+        // shorter than the button, every column starts lower by half the
+        // difference and the row's padding gives that much back: the row keeps
+        // the height it had without the copy column, and the whole button
+        // stays inside a hit-testable box. Below a 20 pt line box the padding
+        // is used up, so the row grows by what the button still needs.
+        final over = math.max(0.0, (_copyExtent - lineHeight) / 2);
+        final padVertical = math.max(0.0, AppSpacing.xs - over);
+        // The timestamp column is shifted down like the text. The content is
+        // at least as tall below the shift as the button above it, so a
+        // one-line row does not lose the height the shift takes from it.
+        final minContent = widget.showTimestamps
+            ? 2 * over + _timestampMinHeight
+            : 0.0;
+        final l = context.l10n;
+        final copyButton = IconButton(
+          key: ValueKey('transcript-segment-copy-${widget.index}'),
+          focusNode: _copyFocusNode,
+          onPressed: _copy,
+          tooltip: _copied ? l.detailCopied : l.detailCopySegment,
+          style: IconButton.styleFrom(
+            minimumSize: const Size(_copyExtent, _copyExtent),
+            maximumSize: const Size(_copyExtent, _copyExtent),
+            fixedSize: const Size(_copyExtent, _copyExtent),
+            padding: EdgeInsets.zero,
+            iconSize: 16,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.standard,
+            shape: const RoundedRectangleBorder(
+              borderRadius: AppRadius.chipBorder,
+            ),
+            foregroundColor: colors.textSecondary,
+            overlayColor: Colors.transparent,
+          ).copyWith(
+            side: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.focused)
+                  ? BorderSide(color: colors.focus, width: 2)
+                  : BorderSide.none,
+            ),
           ),
-        ),
-      ],
-    );
-    final decoration = widget.active
-        ? BoxDecoration(
-            color: colors.readingHighlight,
-            borderRadius: AppRadius.rowBorder,
-          )
-        : _hovered
-        ? BoxDecoration(
-            color: colors.hover,
-            borderRadius: AppRadius.rowBorder,
-          )
-        : null;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Container(
-        key: ValueKey('transcript-segment-${widget.index}'),
-        decoration: decoration,
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
-        ),
-        child: row,
-      ),
+          icon: Icon(
+            _copied ? Icons.check_rounded : Icons.copy_outlined,
+            size: 16,
+            color: _copied ? colors.success : null,
+            semanticLabel: l.detailCopySegmentSemantics(
+              widget.index + 1,
+              formatSegmentTimestamp(widget.segment.startMs),
+            ),
+          ),
+        );
+        final row = ConstrainedBox(
+          key: _contentKey,
+          constraints: BoxConstraints(minHeight: minContent),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.showTimestamps) ...[
+                Padding(
+                  padding: EdgeInsets.only(top: over),
+                  child: _timestamp(colors, hovered),
+                ),
+                const SizedBox(width: AppSpacing.md),
+              ],
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: over),
+                  child: Text(
+                    widget.segment.text,
+                    style: AppType.transcript.copyWith(color: colors.textBody),
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              SizedBox(
+                width: 32,
+                height: lineHeight + 2 * over,
+                child: OverflowBox(
+                  minWidth: _copyExtent,
+                  maxWidth: _copyExtent,
+                  minHeight: _copyExtent,
+                  maxHeight: _copyExtent,
+                  alignment: Alignment.center,
+                  // Pointer-only: the hidden button stays activatable from
+                  // assistive technology (the reveal follows the copy).
+                  child: PointerShield(
+                    blocking: !visible,
+                    // Observes only; the button's own tap gesture is untouched.
+                    child: Listener(
+                      onPointerDown: _pressCopy,
+                      onPointerUp: _releaseCopy,
+                      onPointerCancel: _releaseCopy,
+                      child: AnimatedOpacity(
+                        opacity: visible ? 1 : 0,
+                        duration: reduceMotion
+                            ? Duration.zero
+                            : (visible ? AppMotion.quick : AppMotion.standard),
+                        curve: AppMotion.curve,
+                        alwaysIncludeSemantics: true,
+                        child: SizedBox(
+                          width: _copyExtent,
+                          height: _copyExtent,
+                          child: SelectionContainer.disabled(child: copyButton),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+        final decoration = widget.active
+            ? BoxDecoration(
+                color: colors.readingHighlight,
+                borderRadius: AppRadius.rowBorder,
+              )
+            : hovered && !_copied
+            ? BoxDecoration(
+                color: colors.hover,
+                borderRadius: AppRadius.rowBorder,
+              )
+            : null;
+        return MouseRegion(
+          onEnter: _hoverEnter,
+          onExit: _hoverExit,
+          child: Container(
+            key: ValueKey('transcript-segment-${widget.index}'),
+            decoration: decoration,
+            padding: EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: padVertical,
+            ),
+            child: row,
+          ),
+        );
+      },
     );
   }
 }
@@ -1622,6 +1892,7 @@ class RecordingTextReader extends StatefulWidget {
     this.showTimestamps = true,
     this.onSegmentTap,
     this.playbackPosition,
+    this.resetToken = 0,
   });
   final String text;
   final bool live;
@@ -1632,6 +1903,11 @@ class RecordingTextReader extends StatefulWidget {
   final bool showTimestamps;
   final ValueChanged<TranscriptSegment>? onSegmentTap;
   final ValueListenable<Duration>? playbackPosition;
+
+  /// Bumped by the owner when the displayed recording changes; together with
+  /// text and segment-list changes it advances the row copy epoch so a copied
+  /// check never carries over to another recording.
+  final int resetToken;
 
   /// Called when the user scrolls the reader manually (never on automatic
   /// live-follow jumps).
@@ -1648,7 +1924,16 @@ class RecordingTextReader extends StatefulWidget {
 
 class _RecordingTextReaderState extends State<RecordingTextReader> {
   final _scroll = ScrollController();
+  final ValueNotifier<bool> _hoverSuppressed = ValueNotifier<bool>(false);
   bool _following = true;
+  bool _selectionActive = false;
+
+  /// Primary pointers currently pressed inside the reader. Hover stays
+  /// suppressed until the last of them is released: another pointer going
+  /// away, or a secondary button, must not reveal hover under a drag that is
+  /// still in progress.
+  final Set<int> _primaryPointers = <int>{};
+  int _copyEpoch = 0;
   late List<String> _paragraphs;
 
   @override
@@ -1692,6 +1977,38 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
     } else if (!oldWidget.visible && widget.visible) {
       _follow();
     }
+    if (oldWidget.text != widget.text ||
+        !identical(oldWidget.segments, widget.segments) ||
+        oldWidget.resetToken != widget.resetToken) {
+      _copyEpoch++;
+      _selectionActive = false;
+      _updateHoverSuppressed();
+    }
+  }
+
+  void _updateHoverSuppressed() {
+    final next = _primaryPointers.isNotEmpty || _selectionActive;
+    if (_hoverSuppressed.value != next) _hoverSuppressed.value = next;
+  }
+
+  void _handleSelectionChanged(SelectedContent? content) {
+    final active = (content?.plainText ?? '').trim().isNotEmpty;
+    if (active != _selectionActive) {
+      _selectionActive = active;
+      _updateHoverSuppressed();
+    }
+    widget.onSelectionChanged?.call(active);
+  }
+
+  void _primaryPointerDown(PointerEvent event) {
+    // The release of a press that unmounted this reader still arrives here.
+    if (!mounted || event.buttons & kPrimaryButton == 0) return;
+    if (_primaryPointers.add(event.pointer)) _updateHoverSuppressed();
+  }
+
+  void _primaryPointerGone(PointerEvent event) {
+    if (!mounted) return;
+    if (_primaryPointers.remove(event.pointer)) _updateHoverSuppressed();
   }
 
   void _follow([int remaining = 6]) {
@@ -1710,6 +2027,7 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
 
   @override
   void dispose() {
+    _hoverSuppressed.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -1727,6 +2045,8 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
       showTimestamps: widget.showTimestamps,
       onSegmentTap: widget.onSegmentTap,
       timestampWidth: timestampWidth,
+      hoverSuppressed: _hoverSuppressed,
+      copyEpoch: _copyEpoch,
     );
   }
 
@@ -1871,33 +2191,35 @@ class _RecordingTextReaderState extends State<RecordingTextReader> {
           );
     return Stack(
       children: [
-        NotificationListener<UserScrollNotification>(
-          onNotification: (notification) {
-            if (notification.depth == 0) {
-              if (notification.direction != ScrollDirection.idle) {
-                widget.onUserScroll?.call();
-              }
-              if (widget.live && _scroll.hasClients) {
-                final following =
-                    notification.direction == ScrollDirection.forward
-                    ? false
-                    : _scroll.position.extentAfter < 96;
-                if (_following != following) {
-                  setState(() => _following = following);
+        Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _primaryPointerDown,
+          onPointerUp: _primaryPointerGone,
+          onPointerCancel: _primaryPointerGone,
+          child: NotificationListener<UserScrollNotification>(
+            onNotification: (notification) {
+              if (notification.depth == 0) {
+                if (notification.direction != ScrollDirection.idle) {
+                  widget.onUserScroll?.call();
+                }
+                if (widget.live && _scroll.hasClients) {
+                  final following =
+                      notification.direction == ScrollDirection.forward
+                      ? false
+                      : _scroll.position.extentAfter < 96;
+                  if (_following != following) {
+                    setState(() => _following = following);
+                  }
                 }
               }
-            }
-            return false;
-          },
-          child: Scrollbar(
-            controller: _scroll,
-            child: SelectionArea(
-              onSelectionChanged: widget.onSelectionChanged == null
-                  ? null
-                  : (content) => widget.onSelectionChanged!(
-                      (content?.plainText ?? '').trim().isNotEmpty,
-                    ),
-              child: list,
+              return false;
+            },
+            child: Scrollbar(
+              controller: _scroll,
+              child: SelectionArea(
+                onSelectionChanged: _handleSelectionChanged,
+                child: list,
+              ),
             ),
           ),
         ),

@@ -528,6 +528,10 @@ typedef _PluralEnRenderer =
 final Map<String, _PluralEnRenderer> _pluralEnRenderers =
     <String, _PluralEnRenderer>{
       'batchRenameTitle': (l, a) => l.batchRenameTitle(a['count'] as int),
+      'batchTaskDeviceDeleteSucceeded': (l, a) =>
+          l.batchTaskDeviceDeleteSucceeded(a['count'] as int),
+      'batchTaskLocalDeleteFailed': (l, a) =>
+          l.batchTaskLocalDeleteFailed(a['count'] as int),
       'errorAutoTransferFailed': (l, a) =>
           l.errorAutoTransferFailed(a['count'] as int),
       'libraryExportSavedPathsMore': (l, a) => l.libraryExportSavedPathsMore(

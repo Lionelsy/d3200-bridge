@@ -214,6 +214,10 @@ class RecorderController extends ChangeNotifier {
     /// Upper bound on how long a device-delete recheck waits for an already
     /// running delete flush before failing closed. Injectable for tests.
     this.deviceDeleteRecheckWaitTimeout = const Duration(seconds: 30),
+
+    /// Upper bound on how long the post-delete storage refresh shows the
+    /// updating label before clearing itself. Injectable for tests.
+    this.deviceStorageRefreshTimeout = const Duration(seconds: 10),
     this.localStorageRefreshMinInterval = const Duration(seconds: 2),
     this.audioProfileSink,
     WifiExportService? wifi,
@@ -3623,6 +3627,11 @@ class RecorderController extends ChangeNotifier {
   /// already-running delete flush before failing closed.
   final Duration deviceDeleteRecheckWaitTimeout;
 
+  /// Upper bound on the post-delete storage refresh state. After a device
+  /// batch delete the storage line shows an updating label until fresh
+  /// `device_info` arrives, or until this timeout clears it.
+  final Duration deviceStorageRefreshTimeout;
+
   /// Minimum spacing between the automatic recomputes of the cached local
   /// storage total ([localExportBytes]).
   ///
@@ -5043,6 +5052,7 @@ class RecorderController extends ChangeNotifier {
       pendingDeletes: _pendingDeviceDeletes.length,
       autoDeleteEnabled: autoDeleteDeviceRecordings,
       wav: _wavStorage,
+      deviceRefreshing: _deviceStorageRefreshing && connected,
     );
   }
 
@@ -5826,7 +5836,16 @@ class RecorderController extends ChangeNotifier {
 
   Completer<bool>? _encryptCompleter;
   AppPhase phase = AppPhase.idle;
-  bool connected = false;
+  bool _connected = false;
+
+  /// Whether the link is up. Going down also drops any pending post-delete
+  /// storage refresh: its `device_info` can no longer arrive on this link.
+  bool get connected => _connected;
+  set connected(bool value) {
+    final wasConnected = _connected;
+    _connected = value;
+    if (wasConnected && !value) _clearDeviceStorageRefreshing();
+  }
   List<ScannedDevice> devices = [];
   DeviceInfoModel? info;
 
@@ -6423,6 +6442,197 @@ class RecorderController extends ChangeNotifier {
   /// True after [cancelBatchTranscription] asked the running batch to stop.
   bool get batchTranscriptionCancelRequested =>
       _batchTranscriptionCancelRequested;
+
+  // ── Unified batch task state ─────────────────────────────────────────────
+
+  /// Serial batch delete progress coalesces into at most one leading and one
+  /// trailing notify per window, the same shape as the Wi‑Fi progress
+  /// throttle.
+  static const Duration _batchTaskProgressNotifyInterval = Duration(
+    milliseconds: 150,
+  );
+  BatchTaskSnapshot? _batchTask;
+  Object? _batchTaskOwner;
+  DateTime? _lastBatchTaskProgressNotifyAt;
+  Timer? _batchTaskProgressNotifyTail;
+
+  /// Whether a trailing batch-task progress notify is still scheduled. Test
+  /// seam only; production never observes the timer.
+  @visibleForTesting
+  bool get debugBatchTaskProgressNotifyTimerPending =>
+      _batchTaskProgressNotifyTail != null;
+
+  /// Current controller-published batch task.
+  ///
+  /// Returns the stored delete snapshot first, then a `running` snapshot
+  /// folded from the virtual [batchProgress] with its cancel flag, then a
+  /// `preparing` snapshot while [bleBatchDownloadActive] or
+  /// [batchTranscriptionActive] is true without progress, else null.
+  BatchTaskSnapshot? get batchTask {
+    final owned = _batchTask;
+    if (owned != null) return owned;
+    final progress = BatchTaskSnapshot.fromProgress(batchProgress);
+    if (progress != null) {
+      return progress.copyWith(
+        cancelRequested: progress.kind == BatchTaskKind.bleDownload
+            ? bleBatchDownloadCancelRequested
+            : batchTranscriptionCancelRequested,
+      );
+    }
+    if (bleBatchDownloadActive) {
+      return BatchTaskSnapshot(
+        kind: BatchTaskKind.bleDownload,
+        phase: BatchTaskPhase.preparing,
+        cancelRequested: bleBatchDownloadCancelRequested,
+      );
+    }
+    if (batchTranscriptionActive) {
+      return BatchTaskSnapshot(
+        kind: BatchTaskKind.localTranscribe,
+        phase: BatchTaskPhase.preparing,
+        cancelRequested: batchTranscriptionCancelRequested,
+      );
+    }
+    return null;
+  }
+
+  /// Takes the task slot for [token] and publishes [s] immediately.
+  ///
+  /// The only helper that takes ownership: a later batch of either kind
+  /// replaces the stored task, and the earlier batch's later updates and
+  /// clear become no-ops. Returns false after [dispose].
+  bool _publishBatchTask(Object token, BatchTaskSnapshot s) {
+    if (_disposed) return false;
+    _batchTaskOwner = token;
+    _batchTask = s;
+    _batchTaskProgressNotifyTail?.cancel();
+    _batchTaskProgressNotifyTail = null;
+    _lastBatchTaskProgressNotifyAt = _now();
+    notifyListeners();
+    return !_disposed;
+  }
+
+  /// Stores [s] without notifying while [token] still owns the task. The
+  /// caller's own [notifyListeners] delivers it.
+  void _setBatchTask(Object token, BatchTaskSnapshot s) {
+    if (_disposed || !identical(_batchTaskOwner, token)) return;
+    _batchTask = s;
+  }
+
+  /// Republishes [s] immediately (cancelling any trailing tick) while [token]
+  /// still owns the task.
+  bool _publishBatchTaskNow(Object token, BatchTaskSnapshot s) {
+    if (_disposed || !identical(_batchTaskOwner, token)) return false;
+    _batchTask = s;
+    _batchTaskProgressNotifyTail?.cancel();
+    _batchTaskProgressNotifyTail = null;
+    _lastBatchTaskProgressNotifyAt = _now();
+    notifyListeners();
+    return !_disposed;
+  }
+
+  /// Stores [s] and notifies with one leading + trailing notify per window
+  /// while [token] still owns the task. Returns whether this call notified.
+  bool _publishBatchTaskProgress(Object token, BatchTaskSnapshot s) {
+    if (_disposed || !identical(_batchTaskOwner, token)) return false;
+    _batchTask = s;
+    final now = _now();
+    final last = _lastBatchTaskProgressNotifyAt;
+    if (last == null ||
+        now.difference(last) >= _batchTaskProgressNotifyInterval) {
+      _notifyBatchTaskProgressNow(now);
+      return true;
+    }
+    _scheduleBatchTaskProgressNotifyTail(now);
+    return false;
+  }
+
+  /// Publishes the latest task now and opens a trailing tick for the window.
+  void _notifyBatchTaskProgressNow(DateTime now) {
+    _batchTaskProgressNotifyTail?.cancel();
+    _batchTaskProgressNotifyTail = null;
+    _lastBatchTaskProgressNotifyAt = now;
+    notifyListeners();
+    _scheduleBatchTaskProgressNotifyTail(now);
+  }
+
+  /// Schedules the single trailing notify for a coalesced progress update.
+  void _scheduleBatchTaskProgressNotifyTail(DateTime now) {
+    if (_disposed || _batchTaskProgressNotifyTail != null) return;
+    final last = _lastBatchTaskProgressNotifyAt;
+    if (last == null) return;
+    var delay = _batchTaskProgressNotifyInterval - now.difference(last);
+    // `_now` is wall-clock injectable; clamp a rollback so the latest
+    // progress still lands at most one interval late.
+    if (delay > _batchTaskProgressNotifyInterval) {
+      delay = _batchTaskProgressNotifyInterval;
+    } else if (delay.isNegative) {
+      delay = Duration.zero;
+    }
+    late final Timer timer;
+    timer = Timer(delay, () {
+      if (!identical(_batchTaskProgressNotifyTail, timer)) return;
+      _batchTaskProgressNotifyTail = null;
+      if (_disposed) return;
+      _lastBatchTaskProgressNotifyAt = _now();
+      notifyListeners();
+    });
+    _batchTaskProgressNotifyTail = timer;
+  }
+
+  /// Drops the task while [token] still owns it; never notifies.
+  void _clearBatchTask(Object token) {
+    if (!identical(_batchTaskOwner, token)) return;
+    _batchTask = null;
+    _batchTaskOwner = null;
+    _batchTaskProgressNotifyTail?.cancel();
+    _batchTaskProgressNotifyTail = null;
+    _lastBatchTaskProgressNotifyAt = null;
+  }
+
+  bool _deviceStorageRefreshing = false;
+  Timer? _deviceStorageRefreshTimer;
+
+  /// Cancels the post-delete refresh timeout, drops the flag and optionally
+  /// notifies so the storage line repaints without the updating label.
+  void _clearDeviceStorageRefreshing({bool notify = false}) {
+    _deviceStorageRefreshTimer?.cancel();
+    _deviceStorageRefreshTimer = null;
+    if (_deviceStorageRefreshing) _deviceStorageRefreshing = false;
+    if (notify && !_disposed) notifyListeners();
+  }
+
+  /// Asks for fresh device info after a batch delete through the silent path
+  /// ([refreshInfo(silent: true)], unchanged).
+  ///
+  /// Returns false without setting a flag when disconnected or disposed, and
+  /// false when the request was refused, already answered during the await or
+  /// threw (the error is logged, never rethrown: both callers drop the
+  /// Future); true while the refresh is still pending. While true,
+  /// [storageSummary] reports `deviceRefreshing == true`.
+  Future<bool> refreshDeviceStorageAfterDelete() async {
+    if (_disposed || !connected || !_ble.isConnected) return false;
+    _deviceStorageRefreshing = true;
+    _deviceStorageRefreshTimer?.cancel();
+    _deviceStorageRefreshTimer = Timer(deviceStorageRefreshTimeout, () {
+      if (!_disposed) _clearDeviceStorageRefreshing(notify: true);
+    });
+    // The storage card is built by the files body, and nothing else notifies
+    // while the flag is set: paint the updating state before awaiting.
+    if (!_disposed) notifyListeners();
+    try {
+      await refreshInfo(silent: true);
+    } catch (error) {
+      // Both callers drop this Future: a throwing refresh must surface in the
+      // log, not as an uncaught zone error.
+      logAppError('device storage refresh', error);
+    } finally {
+      if (!_silentDeviceInfoAwaiting) {
+        _clearDeviceStorageRefreshing(notify: true);
+      }
+    }
+    return _deviceStorageRefreshing;
+  }
 
   /// path → last STT text for that local export.
   final Map<String, String> transcriptsByPath = {};
@@ -8884,7 +9094,9 @@ class RecorderController extends ChangeNotifier {
     // processed, so a failed path keeps its intent and no claim can appear in
     // the window opened by removing a local copy. The revocation and its
     // `_persistSettings` stay inside the lock as well.
-    final refusal = await _withDeviceDeleteLock(() async {
+    final selectedList = selected.toList(growable: false);
+    final token = Object();
+    final lockFuture = _withDeviceDeleteLock<UserMessage?>(() async {
       if (hasWrittenDelete()) return deletePendingReason;
 
       // The per-candidate cleanup forgets every removed path, including the
@@ -8896,7 +9108,19 @@ class RecorderController extends ChangeNotifier {
       final preciseDirs = <String>{};
       final actuallyDeleted = <String>{};
 
-      for (final path in selected) {
+      for (var i = 0; i < selectedList.length; i++) {
+        final path = selectedList[i];
+        if (selected.length >= 2) {
+          _publishBatchTaskProgress(
+            token,
+            BatchTaskSnapshot(
+              kind: BatchTaskKind.localDelete,
+              phase: BatchTaskPhase.running,
+              index: i + 1,
+              total: selected.length,
+            ),
+          );
+        }
         final id = ExportCatalog.fileIdFromPath(path);
         final logicalPaths = logicalPathsByPath[path]!;
         // A running conversion/download still owns its scratch file. Leave
@@ -9125,68 +9349,84 @@ class RecorderController extends ChangeNotifier {
       }
       return null;
     });
-    if (refusal != null) {
-      _setError(refusal);
-      notifyListeners();
-      final reason = refusal.text(AppL10n.current);
-      return (
-        deleted: 0,
-        failed: [
-          for (final path in selected)
-            AppL10n.current.errorFileFailureLine(p.basename(path), reason),
-        ],
+    if (selected.length >= 2) {
+      _publishBatchTask(
+        token,
+        BatchTaskSnapshot(
+          kind: BatchTaskKind.localDelete,
+          phase: BatchTaskPhase.running,
+          index: 1,
+          total: selected.length,
+        ),
       );
     }
+    try {
+      final refusal = await lockFuture;
+      if (refusal != null) {
+        _setError(refusal);
+        notifyListeners();
+        final reason = refusal.text(AppL10n.current);
+        return (
+          deleted: 0,
+          failed: [
+            for (final path in selected)
+              AppL10n.current.errorFileFailureLine(p.basename(path), reason),
+          ],
+        );
+      }
 
-    final alsoRemoved = <String>{
-      for (final candidates in cleanedBySelectedPath.values) ...candidates,
-    };
-    final remaining = exportedPaths.where((path) {
-      // A failed selected row must stay listed, and it does not license
-      // dropping its siblings: only an id whose selected paths all succeeded
-      // disappears as a whole (the catalogue keeps one preferred row per id).
-      if (failedSelectedPaths.contains(path)) return true;
-      if (removed.contains(path)) return false;
-      final id = ExportCatalog.fileIdFromPath(path);
-      if (id != null && failedIds.contains(id)) return true;
-      // Every candidate a successful deletion removed leaves the catalogue;
-      // a surviving same-id sibling of another recording stays listed.
-      if (alsoRemoved.contains(path)) return false;
-      return true;
-    }).toList();
-    // A surviving on-disk same-id sibling (such as `<id>_old.opus`) becomes
-    // the id's row again once the deleted path was its preferred entry.
-    final remainingSet = remaining.toSet();
-    for (final id in deletedByPathId.keys) {
-      if (failedIds.contains(id)) continue;
-      for (final candidate in sameIdSupportedById[id] ?? const <String>{}) {
-        if (remainingSet.contains(candidate)) continue;
-        if (alsoRemoved.contains(candidate)) continue;
-        if (removed.contains(candidate)) continue;
-        if (FileSystemEntity.typeSync(candidate, followLinks: false) ==
-            FileSystemEntityType.file) {
-          remainingSet.add(candidate);
-          remaining.add(candidate);
+      final alsoRemoved = <String>{
+        for (final candidates in cleanedBySelectedPath.values) ...candidates,
+      };
+      final remaining = exportedPaths.where((path) {
+        // A failed selected row must stay listed, and it does not license
+        // dropping its siblings: only an id whose selected paths all succeeded
+        // disappears as a whole (the catalogue keeps one preferred row per id).
+        if (failedSelectedPaths.contains(path)) return true;
+        if (removed.contains(path)) return false;
+        final id = ExportCatalog.fileIdFromPath(path);
+        if (id != null && failedIds.contains(id)) return true;
+        // Every candidate a successful deletion removed leaves the catalogue;
+        // a surviving same-id sibling of another recording stays listed.
+        if (alsoRemoved.contains(path)) return false;
+        return true;
+      }).toList();
+      // A surviving on-disk same-id sibling (such as `<id>_old.opus`) becomes
+      // the id's row again once the deleted path was its preferred entry.
+      final remainingSet = remaining.toSet();
+      for (final id in deletedByPathId.keys) {
+        if (failedIds.contains(id)) continue;
+        for (final candidate in sameIdSupportedById[id] ?? const <String>{}) {
+          if (remainingSet.contains(candidate)) continue;
+          if (alsoRemoved.contains(candidate)) continue;
+          if (removed.contains(candidate)) continue;
+          if (FileSystemEntity.typeSync(candidate, followLinks: false) ==
+              FileSystemEntityType.file) {
+            remainingSet.add(candidate);
+            remaining.add(candidate);
+          }
         }
       }
+      _replaceExportedPaths(remaining);
+      // A user delete must show up in the storage strip at once, not after the
+      // throttle window. Kept outside `_replaceExportedPaths`: the batch rename
+      // walks it per item and an immediate refresh there would be O(n²).
+      _scheduleLocalStorageRefresh(immediate: true);
+      if (expandedLocalPath != null && selected.contains(expandedLocalPath)) {
+        expandedLocalPath = null;
+      }
+      await _persistTranscripts();
+      _setStatus(
+        failed.isEmpty
+            ? M.deletedLocal(deleted)
+            : M.deletedWithFailures(deleted, failed.length),
+      );
+      _setErrorText(failed.isEmpty ? null : failed.join('\n'));
+      notifyListeners();
+      return (deleted: deleted, failed: failed);
+    } finally {
+      _clearBatchTask(token);
     }
-    _replaceExportedPaths(remaining);
-    // A user delete must show up in the storage strip at once, not after the
-    // throttle window. Kept outside `_replaceExportedPaths`: the batch rename
-    // walks it per item and an immediate refresh there would be O(n²).
-    _scheduleLocalStorageRefresh(immediate: true);
-    if (expandedLocalPath != null && selected.contains(expandedLocalPath)) {
-      expandedLocalPath = null;
-    }
-    await _persistTranscripts();
-    _setStatus(
-      failed.isEmpty
-          ? M.deletedLocal(deleted)
-          : M.deletedWithFailures(deleted, failed.length),
-    );
-    _setErrorText(failed.isEmpty ? null : failed.join('\n'));
-    notifyListeners();
-    return (deleted: deleted, failed: failed);
   }
 
   /// Renames one local export without touching persistence.
@@ -9905,22 +10145,32 @@ class RecorderController extends ChangeNotifier {
     _deviceDeleteConfirmationDepth++;
     phase = AppPhase.busy;
     errorMessage = null;
-    _setStatus(M.deletingProgress(1, ids.length));
-    notifyListeners();
-
-    // Locked ids never reach the wire; they keep their `locked` result so the
-    // batch stays a partial success instead of dropping them silently.
-    final outcomes = <int, DeviceDeleteOutcome>{
-      for (final id in lockedIds)
-        id: DeviceDeleteOutcome(
-          fileId: id,
-          deleted: false,
-          failure: DeviceDeleteFailure.locked,
-        ),
-    };
-    final awaitingList = <int>[];
-    Duration? lastWrite;
+    final token = Object();
+    _publishBatchTask(
+      token,
+      BatchTaskSnapshot(
+        kind: BatchTaskKind.deviceDelete,
+        phase: BatchTaskPhase.running,
+        index: 1,
+        total: ids.length,
+      ),
+    );
     try {
+      _setStatus(M.deletingProgress(1, ids.length));
+      notifyListeners();
+
+      // Locked ids never reach the wire; they keep their `locked` result so
+      // the batch stays a partial success instead of dropping them silently.
+      final outcomes = <int, DeviceDeleteOutcome>{
+        for (final id in lockedIds)
+          id: DeviceDeleteOutcome(
+            fileId: id,
+            deleted: false,
+            failure: DeviceDeleteFailure.locked,
+          ),
+      };
+      final awaitingList = <int>[];
+      Duration? lastWrite;
       await _withDeviceDeleteLock(() async {
         if (!connected || !_ble.isConnected) {
           for (final id in ids) {
@@ -9945,6 +10195,15 @@ class RecorderController extends ChangeNotifier {
             );
             continue;
           }
+          _setBatchTask(
+            token,
+            BatchTaskSnapshot(
+              kind: BatchTaskKind.deviceDelete,
+              phase: BatchTaskPhase.running,
+              index: i + 1,
+              total: ids.length,
+            ),
+          );
           _setStatus(M.deletingProgress(i + 1, ids.length));
           notifyListeners();
           final write = await _deleteDeviceFileLocked(id);
@@ -9988,6 +10247,13 @@ class RecorderController extends ChangeNotifier {
       // re-enable download/selection while the rows still show "deleting".
       _FileListSnapshot? snapshot;
       if (awaitingList.isNotEmpty && connected && _ble.isConnected) {
+        _publishBatchTaskNow(
+          token,
+          const BatchTaskSnapshot(
+            kind: BatchTaskKind.deviceDelete,
+            phase: BatchTaskPhase.verifying,
+          ),
+        );
         snapshot = await _startFileListRun(
           'deleteConfirm',
           coalesce: false,
@@ -10113,6 +10379,7 @@ class RecorderController extends ChangeNotifier {
         ],
       );
     } finally {
+      _clearBatchTask(token);
       for (final id in ids) {
         deletingDeviceFileIds.remove(id);
       }
@@ -11408,6 +11675,12 @@ class RecorderController extends ChangeNotifier {
     _localStorageRefreshTimer?.cancel();
     _resetRealtimeNotifyThrottle();
     _resetWifiProgressThrottle();
+    _batchTask = null;
+    _batchTaskOwner = null;
+    _batchTaskProgressNotifyTail?.cancel();
+    _batchTaskProgressNotifyTail = null;
+    _lastBatchTaskProgressNotifyAt = null;
+    _clearDeviceStorageRefreshing();
     _deviceDeleteRetryTimer?.cancel();
     _deviceDeleteFlushTimer?.cancel();
     _pauseClaimTimer?.cancel();

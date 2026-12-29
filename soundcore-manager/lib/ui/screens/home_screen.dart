@@ -117,7 +117,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final m = c.statusMessage;
     if (m == null || m.isEmpty) return l.menuStateConnected;
     final kind = c.statusKind;
-    if (kind == StatusKind.playing || kind == StatusKind.preparingPlayback) {
+    if (kind == StatusKind.playing ||
+        kind == StatusKind.preparingPlayback ||
+        kind == StatusKind.batchOutcome) {
       return l.menuStateConnected;
     }
     return m;

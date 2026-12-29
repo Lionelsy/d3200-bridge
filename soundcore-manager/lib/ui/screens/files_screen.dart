@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../l10n/app_l10n.dart';
+import '../../platform/app_log.dart';
 import '../../platform/asr_local_transcription.dart';
 import '../../protocol/models.dart';
 import '../../state/export_catalog.dart';
@@ -30,6 +31,8 @@ import '../widgets/scan_sheet.dart';
 import '../widgets/transcribe_confirm_dialog.dart';
 import '../widgets/wav_cleanup_sheet.dart';
 import '../widgets/widgets.dart';
+import 'files_screen/batch_task_strip.dart';
+import 'files_screen/batch_task_view.dart';
 
 part 'files_screen/local_exports_tab.dart';
 part 'files_screen/device_files_tab.dart';

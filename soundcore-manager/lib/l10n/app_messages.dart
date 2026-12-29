@@ -11,6 +11,7 @@ enum StatusKind {
   preparingPlayback,
   listingFiles,
   recording,
+  batchOutcome,
 }
 
 /// A user-facing message that can be rendered in any locale.
@@ -905,12 +906,14 @@ abstract final class M {
 
   static final UserMessage batchDownloadStopped = UserMessage(
     key: 'statusBatchDownloadStopped',
+    statusKind: StatusKind.batchOutcome,
     build: (l, _) => l.statusBatchDownloadStopped,
   );
 
   static UserMessage batchDownloaded(int count) => UserMessage(
     key: 'statusBatchDownloaded',
     args: <String, Object>{'count': count},
+    statusKind: StatusKind.batchOutcome,
     build: (l, args) => l.statusBatchDownloaded(args['count'] as int),
   );
 
@@ -918,6 +921,7 @@ abstract final class M {
       UserMessage(
         key: 'statusBatchDownloadedPartial',
         args: <String, Object>{'downloaded': downloaded, 'pending': pending},
+        statusKind: StatusKind.batchOutcome,
         build: (l, args) => l.statusBatchDownloadedPartial(
           args['downloaded'] as int,
           args['pending'] as int,
@@ -1042,12 +1046,14 @@ abstract final class M {
   static UserMessage deletedDeviceCount(int count) => UserMessage(
     key: 'libraryDeletedDeviceCount',
     args: <String, Object>{'count': count},
+    statusKind: StatusKind.batchOutcome,
     build: (l, args) => l.libraryDeletedDeviceCount(args['count'] as int),
   );
 
   static UserMessage deletedLocal(int count) => UserMessage(
     key: 'statusDeletedLocal',
     args: <String, Object>{'count': count},
+    statusKind: StatusKind.batchOutcome,
     build: (l, args) => l.statusDeletedLocal(args['count'] as int),
   );
 
@@ -1055,6 +1061,7 @@ abstract final class M {
       UserMessage(
         key: 'libraryDeletedWithFailures',
         args: <String, Object>{'deleted': deleted, 'failed': failed},
+        statusKind: StatusKind.batchOutcome,
         build: (l, args) => l.libraryDeletedWithFailures(
           args['deleted'] as int,
           args['failed'] as int,

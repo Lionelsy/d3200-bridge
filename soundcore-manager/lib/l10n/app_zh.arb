@@ -725,17 +725,6 @@
       }
     }
   },
-  "libraryDeletedDevicePartial": "已删除 {deleted} 项，{unconfirmed} 项未确认",
-  "@libraryDeletedDevicePartial": {
-    "placeholders": {
-      "deleted": {
-        "type": "int"
-      },
-      "unconfirmed": {
-        "type": "int"
-      }
-    }
-  },
   "libraryRetryUnconfirmed": "重试未确认项",
   "libraryAllSelectedHaveLocalCopy": "所选录音均已有完整本地副本",
   "libraryBleDownloadDialogTitle": "通过蓝牙逐个下载",
@@ -4087,20 +4076,6 @@
   "libraryBatchTranscribePreparing": "正在准备批量转写…",
   "libraryBatchTranscribeStopping": "正在停止批量转写…",
   "libraryBatchTranscribeStoppingCurrentItem": "正在停止…（当前项停止后结束）",
-  "libraryBatchTranscribing": "正在转写 {index}/{total}… {label}",
-  "@libraryBatchTranscribing": {
-    "placeholders": {
-      "index": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      },
-      "label": {
-        "type": "String"
-      }
-    }
-  },
   "libraryBatchTranscribeDialogTitle": "批量转写",
   "libraryBatchTranscribeDialogBodyMixed": "所选的 {total} 个录音中，有 {existing} 个已有文字稿，{missing} 个尚未转写。",
   "@libraryBatchTranscribeDialogBodyMixed": {
@@ -4473,5 +4448,87 @@
   "wifiResultViewLocal": "查看本地录音",
   "wifiSheetRetryExport": "重试导出",
   "errorExportOwnershipUnconfirmed": "未能确认导出文件的归属，请先检查本地录音库。",
-  "errorExportMissingOrUnusable": "文件未能保存到本机，请重新导出。"
+  "errorExportMissingOrUnusable": "文件未能保存到本机，请重新导出。",
+  "batchTaskDeviceDeletePreparing": "正在准备删除设备录音…",
+  "batchTaskDeviceDeleteRunning": "正在删除设备录音",
+  "batchTaskDeviceDeleteVerifying": "正在核对设备录音清单…",
+  "batchTaskItemSemantics": "正在处理第 {index} 条，共 {total} 条",
+  "@batchTaskItemSemantics": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "batchTaskDeviceDeleteSucceeded": "已删除 {count} 条设备录音",
+  "@batchTaskDeviceDeleteSucceeded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "batchTaskDeviceDeletePartial": "已删除 {deleted} 条，{unconfirmed} 条尚未确认",
+  "@batchTaskDeviceDeletePartial": {
+    "placeholders": {
+      "deleted": {
+        "type": "int"
+      },
+      "unconfirmed": {
+        "type": "int"
+      }
+    }
+  },
+  "batchTaskDeviceDeletePartialHint": "已保留未确认项",
+  "batchTaskDeviceDeleteFailed": "未能删除设备录音",
+  "batchTaskDeviceDeleteFailedLink": "设备未连接或连接已中断，删除结果未知",
+  "batchTaskDeviceDeleteFailedLocked": "有录音仍在保存或状态未明，请稍后再试",
+  "batchTaskDeviceDeleteFailedUnconfirmed": "设备未确认删除，录音仍保留在设备上",
+  "batchTaskDeviceDeleteFailedBusy": "设备忙，未删除任何录音，请稍后重试",
+  "batchTaskLocalDeletePreparing": "正在准备删除本地录音…",
+  "batchTaskLocalDeleteRunning": "正在删除本地录音",
+  "batchTaskLocalDeleteFailed": "未能删除 {count} 个录音",
+  "@batchTaskLocalDeleteFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "batchTaskDownloadingLabel": "正在下载… {label}",
+  "@batchTaskDownloadingLabel": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "batchTaskTranscribingLabel": "正在转写… {label}",
+  "@batchTaskTranscribingLabel": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryExitSelection": "退出选择",
+  "libraryExitSelectionTaskContinues": "退出选择，任务将继续",
+  "libraryStorageUpdating": "更新中…",
+  "detailCopySegment": "复制此段",
+  "detailCopied": "已复制",
+  "detailCopyFailed": "复制失败，请重试",
+  "detailCopySegmentSemantics": "复制第 {index} 段，时间 {time}",
+  "@detailCopySegmentSemantics": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  }
 }

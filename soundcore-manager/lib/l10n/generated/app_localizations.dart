@@ -1875,12 +1875,6 @@ abstract class AppLocalizations {
   /// **'已删除 {count} 个设备端录音'**
   String libraryDeletedDeviceCount(int count);
 
-  /// No description provided for @libraryDeletedDevicePartial.
-  ///
-  /// In zh, this message translates to:
-  /// **'已删除 {deleted} 项，{unconfirmed} 项未确认'**
-  String libraryDeletedDevicePartial(int deleted, int unconfirmed);
-
   /// No description provided for @libraryRetryUnconfirmed.
   ///
   /// In zh, this message translates to:
@@ -9435,12 +9429,6 @@ abstract class AppLocalizations {
   /// **'正在停止…（当前项停止后结束）'**
   String get libraryBatchTranscribeStoppingCurrentItem;
 
-  /// No description provided for @libraryBatchTranscribing.
-  ///
-  /// In zh, this message translates to:
-  /// **'正在转写 {index}/{total}… {label}'**
-  String libraryBatchTranscribing(int index, int total, String label);
-
   /// No description provided for @libraryBatchTranscribeDialogTitle.
   ///
   /// In zh, this message translates to:
@@ -9976,6 +9964,150 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'文件未能保存到本机，请重新导出。'**
   String get errorExportMissingOrUnusable;
+
+  /// No description provided for @batchTaskDeviceDeletePreparing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在准备删除设备录音…'**
+  String get batchTaskDeviceDeletePreparing;
+
+  /// No description provided for @batchTaskDeviceDeleteRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在删除设备录音'**
+  String get batchTaskDeviceDeleteRunning;
+
+  /// No description provided for @batchTaskDeviceDeleteVerifying.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在核对设备录音清单…'**
+  String get batchTaskDeviceDeleteVerifying;
+
+  /// No description provided for @batchTaskItemSemantics.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在处理第 {index} 条，共 {total} 条'**
+  String batchTaskItemSemantics(int index, int total);
+
+  /// No description provided for @batchTaskDeviceDeleteSucceeded.
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除 {count} 条设备录音'**
+  String batchTaskDeviceDeleteSucceeded(int count);
+
+  /// No description provided for @batchTaskDeviceDeletePartial.
+  ///
+  /// In zh, this message translates to:
+  /// **'已删除 {deleted} 条，{unconfirmed} 条尚未确认'**
+  String batchTaskDeviceDeletePartial(int deleted, int unconfirmed);
+
+  /// No description provided for @batchTaskDeviceDeletePartialHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保留未确认项'**
+  String get batchTaskDeviceDeletePartialHint;
+
+  /// No description provided for @batchTaskDeviceDeleteFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'未能删除设备录音'**
+  String get batchTaskDeviceDeleteFailed;
+
+  /// No description provided for @batchTaskDeviceDeleteFailedLink.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备未连接或连接已中断，删除结果未知'**
+  String get batchTaskDeviceDeleteFailedLink;
+
+  /// No description provided for @batchTaskDeviceDeleteFailedLocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'有录音仍在保存或状态未明，请稍后再试'**
+  String get batchTaskDeviceDeleteFailedLocked;
+
+  /// No description provided for @batchTaskDeviceDeleteFailedUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备未确认删除，录音仍保留在设备上'**
+  String get batchTaskDeviceDeleteFailedUnconfirmed;
+
+  /// No description provided for @batchTaskDeviceDeleteFailedBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备忙，未删除任何录音，请稍后重试'**
+  String get batchTaskDeviceDeleteFailedBusy;
+
+  /// No description provided for @batchTaskLocalDeletePreparing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在准备删除本地录音…'**
+  String get batchTaskLocalDeletePreparing;
+
+  /// No description provided for @batchTaskLocalDeleteRunning.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在删除本地录音'**
+  String get batchTaskLocalDeleteRunning;
+
+  /// No description provided for @batchTaskLocalDeleteFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'未能删除 {count} 个录音'**
+  String batchTaskLocalDeleteFailed(int count);
+
+  /// No description provided for @batchTaskDownloadingLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在下载… {label}'**
+  String batchTaskDownloadingLabel(String label);
+
+  /// No description provided for @batchTaskTranscribingLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在转写… {label}'**
+  String batchTaskTranscribingLabel(String label);
+
+  /// No description provided for @libraryExitSelection.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出选择'**
+  String get libraryExitSelection;
+
+  /// No description provided for @libraryExitSelectionTaskContinues.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出选择，任务将继续'**
+  String get libraryExitSelectionTaskContinues;
+
+  /// No description provided for @libraryStorageUpdating.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新中…'**
+  String get libraryStorageUpdating;
+
+  /// No description provided for @detailCopySegment.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制此段'**
+  String get detailCopySegment;
+
+  /// No description provided for @detailCopied.
+  ///
+  /// In zh, this message translates to:
+  /// **'已复制'**
+  String get detailCopied;
+
+  /// No description provided for @detailCopyFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制失败，请重试'**
+  String get detailCopyFailed;
+
+  /// No description provided for @detailCopySegmentSemantics.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制第 {index} 段，时间 {time}'**
+  String detailCopySegmentSemantics(int index, String time);
 }
 
 class _AppLocalizationsDelegate

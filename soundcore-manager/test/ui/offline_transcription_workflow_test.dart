@@ -471,7 +471,8 @@ void main() {
           find.byKey(const ValueKey('local-transcribe-progress')),
           findsOneWidget,
         );
-        expect(find.text('正在转写 1/2… Second'), findsOneWidget);
+        expect(find.text('正在转写… Second'), findsOneWidget);
+        expect(find.text('1 / 2'), findsOneWidget);
 
         // Destructive toolbar buttons are disabled while batch transcription runs.
         expect(

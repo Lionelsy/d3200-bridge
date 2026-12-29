@@ -531,6 +531,7 @@ abstract final class AppRadius {
 
   static const double chip = 6;
   static const double segmentThumb = 6;
+  static const double selectCapsule = 7;
   static const double control = 8;
   static const double row = 8;
   static const double panel = 10;
@@ -548,6 +549,9 @@ abstract final class AppRadius {
   );
   static const BorderRadius segmentThumbBorder = BorderRadius.all(
     Radius.circular(segmentThumb),
+  );
+  static const BorderRadius selectCapsuleBorder = BorderRadius.all(
+    Radius.circular(selectCapsule),
   );
   static const BorderRadius controlBorder = BorderRadius.all(
     Radius.circular(control),

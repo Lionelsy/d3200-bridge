@@ -803,7 +803,7 @@ void main() {
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(c.batchDeleteCalls, 1);
-    expect(find.text('已删除 1 项，1 项未确认'), findsOneWidget);
+    expect(find.text('已删除 1 条，1 条尚未确认'), findsOneWidget);
     expect(find.text('重试未确认项'), findsOneWidget);
   });
 
@@ -843,7 +843,7 @@ void main() {
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(c.batchDeleteCalls, 1);
-    expect(find.text('已删除 2 个设备端录音'), findsOneWidget);
+    expect(find.text('已删除 2 条设备录音'), findsOneWidget);
   });
 
   testWidgets('storage card reads device usage from the controller info', (
