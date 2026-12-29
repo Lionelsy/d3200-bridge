@@ -98,7 +98,7 @@ extension _RecorderControllerDeletePermit on RecorderController {
     if (snapshot.result != _FileListResult.complete || snapshot.suspect) {
       return null;
     }
-    if (evidence.deviceId != _currentDeviceId) return null;
+    if (!_ownershipMatchesCurrent(evidence.deviceId)) return null;
     if (evidence.connectionEpoch != _connectionEpoch) return null;
     if (notBefore != null && snapshot.startedAtElapsed <= notBefore) {
       return null;
@@ -119,7 +119,7 @@ extension _RecorderControllerDeletePermit on RecorderController {
   bool get _heldForDeleteEvidence => _pendingDeviceDeletes.values.any(
     (candidate) =>
         !candidate.deleteWritten &&
-        candidate.deviceId == _currentDeviceId &&
+        _ownershipMatchesCurrent(candidate.deviceId) &&
         _verifiedManifestFor(
               candidate.fileId,
               notBefore: candidate.finalizedAtElapsed,
@@ -215,7 +215,7 @@ extension _RecorderControllerDeletePermit on RecorderController {
       permit.rejection = _AutoDeleteWriteRejection.linkLost;
       return false;
     }
-    if (permit.deviceId != _currentDeviceId ||
+    if (!_ownershipMatchesCurrent(permit.deviceId) ||
         permit.connectionEpoch != _connectionEpoch) {
       permit.rejection = _AutoDeleteWriteRejection.linkChanged;
       return false;
@@ -242,6 +242,13 @@ extension _RecorderControllerDeletePermit on RecorderController {
     );
     if (manifest == null || manifest.payloadBytes != permit.manifestBytes) {
       permit.rejection = _AutoDeleteWriteRejection.manifestChanged;
+      return false;
+    }
+    // The provenance record for this exact copy (when one exists) must still
+    // name this recorder and match the disk: a copy that became another
+    // recorder's is never deleted.
+    if (!_autoDeleteLocalCopyOwned(candidate.exactPath)) {
+      permit.rejection = _AutoDeleteWriteRejection.localCopyChanged;
       return false;
     }
     // Length, type and identity of the local copy, by content and stat. Any

@@ -646,7 +646,7 @@ extension _RecorderControllerRecordingLive on RecorderController {
         startedAtElapsed: run?.startedAtElapsed ?? observedAt,
         transportEpoch: run?.transportEpoch ?? _transportReportEpoch,
         connectionEpoch: run?.connectionEpoch ?? _connectionEpoch,
-        deviceId: run?.deviceId ?? _currentDeviceId,
+        deviceId: run?.deviceId ?? _currentOwnershipId,
       );
     }
     if (run != null && !_fileListRunMayKick(run, list)) {
@@ -952,7 +952,7 @@ extension _RecorderControllerRecordingLive on RecorderController {
         callerToken: callerToken,
         callerOwner: callerOwner,
         identity: identity,
-        deviceSerial: _currentDeviceId,
+        deviceSerial: _currentOwnershipId,
         transportDurationMs: currentDuration == null || currentDuration <= 0
             ? null
             : currentDuration,

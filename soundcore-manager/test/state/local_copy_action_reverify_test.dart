@@ -897,6 +897,7 @@ class _FakeWifi extends WifiExportService {
     required WifiEndpoint endpoint,
     required List<OfflineFileEntry> files,
     bool useSsl = true,
+    BeforeTeardownHook? beforeTeardown,
   }) async {
     onTransfer?.call(files);
     return rawPaths;

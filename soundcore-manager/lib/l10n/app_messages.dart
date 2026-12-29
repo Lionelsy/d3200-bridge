@@ -510,6 +510,18 @@ abstract final class M {
     build: (l, _) => l.errorExportNoUsableFiles,
   );
 
+  static final UserMessage exportOwnershipUnconfirmed = UserMessage(
+    key: 'errorExportOwnershipUnconfirmed',
+    includesAction: true,
+    build: (l, _) => l.errorExportOwnershipUnconfirmed,
+  );
+
+  static final UserMessage exportMissingOrUnusable = UserMessage(
+    key: 'errorExportMissingOrUnusable',
+    includesAction: true,
+    build: (l, _) => l.errorExportMissingOrUnusable,
+  );
+
   static final UserMessage exportWavConversionFailed = UserMessage(
     key: 'errorExportWavConversionFailed',
     includesAction: true,

@@ -102,8 +102,9 @@ class DeviceDeleteStatus {
 
   /// The delete policy proved the Mac-local copy byte-complete for the take
   /// (`bytesReceived > 0`, no sequence gaps, not resumed, not integrity
-  /// suspect, `.opus` length == `bytesReceived`). Never derived from the
-  /// loose “file exists and is non-empty” export check.
+  /// suspect, `.opus` length == `bytesReceived`) and, when the provenance
+  /// index holds a record for that exact path, owned by the current recorder.
+  /// Never derived from the loose “file exists and is non-empty” export check.
   final bool localCopyConfirmed;
 
   @override

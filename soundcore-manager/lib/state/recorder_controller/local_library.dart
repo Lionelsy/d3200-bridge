@@ -1249,7 +1249,7 @@ extension _RecorderControllerLocalLibrary on RecorderController {
 
     if (claim != null &&
         entry.payloadBytes > 0 &&
-        claim.deviceId == _currentDeviceId &&
+        _ownershipMatchesCurrent(claim.deviceId) &&
         claim.manifestBytes == entry.payloadBytes) {
       addPath(claim.exactPath);
       addPath(claim.opusPath);
@@ -1269,6 +1269,48 @@ extension _RecorderControllerLocalLibrary on RecorderController {
     return null;
   }
 
+  /// Classifies why [path] is not an exact local copy of [file], or null
+  /// when it is.
+  ///
+  /// [device] null checks against the live canonical owner; an explicit
+  /// `(id: null)` accepts any ownership; `(id: x)` requires the record to
+  /// belong to exactly the key `x` resolves to now (legacy adoption only for
+  /// the live owner).
+  Future<WifiExportFileStatus?> _localExportCopyProblem(
+    OfflineFileEntry file,
+    String path, {
+    ({String? id})? device,
+  }) async {
+    // A captured transport owner key (for example the bound Wi-Fi owner of
+    // an in-flight transfer) may predate a same-raw-id MAC learn; resolve it
+    // through the live ownership map before comparing with the record owner.
+    final owner = device == null
+        ? _currentOwnershipId
+        : _ownershipIdForRawId(device.id);
+    final name = p.basename(path);
+    if (file.payloadBytes <= 0) return WifiExportFileStatus.missingOrUnusable;
+    if (name.endsWith('.opus.bin')) {
+      return WifiExportFileStatus.missingOrUnusable;
+    }
+    if (!name.endsWith('.opus') && !name.endsWith('.wav')) {
+      return WifiExportFileStatus.missingOrUnusable;
+    }
+    final facts = _localFileFactsFor(path);
+    if (facts == null) return WifiExportFileStatus.missingOrUnusable;
+    if (!_matchesExactLocalCopy(
+      name: name,
+      length: facts.length,
+      wavDurationMs: facts.wavDurationMs,
+      file: file,
+    )) {
+      return WifiExportFileStatus.integrityFailed;
+    }
+    if (!_exportOwnedByOwner(path, facts, owner)) {
+      return WifiExportFileStatus.ownershipUnconfirmed;
+    }
+    return null;
+  }
+
   /// Whether [path] is a byte- or duration-exact local copy of [file].
   ///
   /// `.opus.bin` is deliberately not accepted: it is only the Wi-Fi raw
@@ -1277,26 +1319,9 @@ extension _RecorderControllerLocalLibrary on RecorderController {
   /// "already exported".
   Future<bool> _isCompleteLocalExportFile(
     OfflineFileEntry file,
-    String path,
-  ) async {
-    final name = p.basename(path);
-    if (file.payloadBytes <= 0) return false;
-    if (name.endsWith('.opus.bin')) return false;
-    final facts = _localFileFactsFor(path);
-    if (facts == null) return false;
-    if (!_matchesExactLocalCopy(
-      name: name,
-      length: facts.length,
-      wavDurationMs: facts.wavDurationMs,
-      file: file,
-    )) {
-      return false;
-    }
-    // Exact bytes are necessary but not sufficient: the current recorder must
-    // own them (a copy of another device, or an unowned legacy file while two
-    // devices are known, is not this device's saved copy).
-    return _exportOwnedByCurrentDevice(path, facts);
-  }
+    String path, {
+    ({String? id})? device,
+  }) async => await _localExportCopyProblem(file, path, device: device) == null;
 
   Future<Directory> _localExportDirectory() => AppPaths.exportsDirectory();
 
@@ -2430,7 +2455,13 @@ extension _RecorderControllerLocalLibrary on RecorderController {
         identity: identity,
         sourceVersion: sourceVersion,
         sourceBytes: sourceBytes,
-        deviceId: basis?.deviceId,
+        // The basis is the source record captured before the conversion
+        // awaited. Its owner key may have moved on since (the same raw device
+        // id can reveal its MAC while the conversion runs), so the owner is
+        // resolved at the write turn: a derivative recorded under a key the
+        // migration has already left behind would read as another recorder's
+        // copy.
+        deviceId: _ownershipIdForRawId(basis?.deviceId),
         bytes: fingerprint.length,
         modifiedUs: fingerprint.modifiedUs,
         changedUs: fingerprint.changedUs,

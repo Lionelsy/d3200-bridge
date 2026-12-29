@@ -51,7 +51,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
         // File ids are only unique per recorder. A candidate from another
         // device must never send a delete on this link: the same id there may
         // be an unrelated take. Drop it; the local copy stays.
-        if (candidate.deviceId != _currentDeviceId) {
+        if (!_ownershipMatchesCurrent(candidate.deviceId)) {
           _pendingDeviceDeletes.remove(id);
           changed = true;
           stderr.writeln(
@@ -123,6 +123,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
           realtimeActive: realtimeState.active,
           fileIdWasPreExisting: candidate.fileIdWasPreExisting,
           identityUnproven: candidate.identityUnproven,
+          localCopyOwned: _autoDeleteLocalCopyOwned(candidate.exactPath),
         );
         // A delete write already went out, but the device has not proven the
         // deletion. Settle it with one fresh non-publishing inventory
@@ -435,7 +436,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
           }
           permit = _AutoDeletePermit(
             candidate: candidate,
-            deviceId: _currentDeviceId,
+            deviceId: _currentOwnershipId,
             connectionEpoch: _connectionEpoch,
             manifestBytes: manifest!.payloadBytes,
             manifestGeneration: manifest.generation,
@@ -665,7 +666,7 @@ extension _RecorderControllerDeviceDeleteFlush on RecorderController {
         snapshot.result != _FileListResult.complete ||
         snapshot.suspect ||
         snapshot.startedAtElapsed <= wroteAt ||
-        snapshot.deviceId != _currentDeviceId ||
+        !_ownershipMatchesCurrent(snapshot.deviceId) ||
         snapshot.connectionEpoch != _connectionEpoch ||
         // Superseded while we waited: this snapshot describes an older
         // inventory and cannot prove anything about this id.

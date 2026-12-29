@@ -1592,13 +1592,16 @@ class _TestWifi extends WifiExportService {
     required WifiEndpoint endpoint,
     required List<OfflineFileEntry> files,
     bool useSsl = true,
+    BeforeTeardownHook? beforeTeardown,
   }) async {
     transferFilesCalls++;
     return rawPaths;
   }
 
   @override
-  Future<List<String>> continuePendingBatch() async {
+  Future<List<String>> continuePendingBatch({
+    BeforeTeardownHook? beforeTeardown,
+  }) async {
     continuePendingBatchCalls++;
     return rawPaths;
   }

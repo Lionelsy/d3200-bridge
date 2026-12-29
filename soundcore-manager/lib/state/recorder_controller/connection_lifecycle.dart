@@ -31,11 +31,103 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
     _lastKnownInfoDeviceId = saved.info == null ? null : saved.device?.id;
     if (saved.bound) bound = true;
     // Surface on Device tab even before this session connects.
+    _rememberKnownMac(saved.device);
     activeDevice ??= lastKnownDevice;
+    await _migratePersistedOwnership(saved.device);
+    if (_disposed) return;
     notifyListeners();
     if (saved.bound && saved.device != null) {
       unawaited(_startBoundDeviceReconnect());
     }
+  }
+
+  /// Startup ownership migration from the persisted device's raw id to
+  /// its canonical MAC owner. Runs inside [_loadPersistedDevice] before
+  /// `_persistedDeviceLoaded` settles; errors never fail startup.
+  Future<void> _migratePersistedOwnership(ScannedDevice? device) async {
+    try {
+      await _exportProvenanceLoaded;
+      await _takeIdentityLoaded;
+      if (!_disposed) {
+        await _migrateOwnershipForDevice(device?.id, device, notify: false);
+      }
+    } catch (_) {}
+  }
+
+  /// Moves provenance, take rows and the Wi-Fi journal of [fromRawId] to
+  /// the canonical ownership id of [target]. Idempotent and
+  /// all-or-nothing.
+  Future<bool> _migrateOwnershipForDevice(
+    String? fromRawId,
+    ScannedDevice? target, {
+    required bool notify,
+  }) async {
+    if (fromRawId == null || fromRawId.isEmpty || target == null) {
+      return false;
+    }
+    final to = _ownershipIdFor(target);
+    if (to == null || !to.startsWith(canonicalMacPrefix) || to == fromRawId) {
+      return false;
+    }
+    if (_disposed || !_ownershipMigrationsStarted.add('$fromRawId>$to')) {
+      return false;
+    }
+    // All or nothing: a store whose load failed is never written, and the
+    // other stores do not move without it. The key stays taken: a failed
+    // load does not recover inside this session.
+    if (_exportProvenance.loadFailed || _takeIdentity.loadFailed) {
+      return false;
+    }
+    final prov = _exportProvenance.migrateDeviceOwner(from: fromRawId, to: to);
+    if (prov > 0) _invalidateOwnershipAfterMigration(fromRawId);
+    final takes = _takeIdentity.migrateDeviceSerial(from: fromRawId, to: to);
+    final r = _restoredTake;
+    if (takes > 0 && r != null && r.deviceSerial == fromRawId) {
+      _restoredTake = r.copyWith(deviceSerial: to);
+    }
+    if (notify && !_disposed && (prov > 0 || takes > 0)) {
+      notifyListeners();
+    }
+    var journal = false;
+    try {
+      journal = await _wifi.migrateJournalDeviceId(from: fromRawId, to: to);
+    } catch (_) {}
+    if (journal && !_disposed) unawaited(_refreshPendingWifiExport());
+    final changed = prov > 0 || takes > 0 || journal;
+    if (!changed) _ownershipMigrationsStarted.remove('$fromRawId>$to');
+    return changed;
+  }
+
+  /// Starts an in-session ownership migration once the stores are loaded
+  /// and the persisted device has settled; tracked for
+  /// [RecorderController.settleOwnershipMigrationsForTesting].
+  void _startOwnershipMigration(String? fromRawId, ScannedDevice target) {
+    final f = () async {
+      try {
+        await _exportProvenanceLoaded;
+        await _takeIdentityLoaded;
+        await _persistedDeviceLoaded;
+      } catch (_) {
+        return;
+      }
+      if (!_disposed) {
+        await _migrateOwnershipForDevice(fromRawId, target, notify: true);
+      }
+    }();
+    _ownershipMigrationFutures.add(f);
+    unawaited(f.whenComplete(() => _ownershipMigrationFutures.remove(f)));
+  }
+
+  /// The saved device_info serial of [saved] (trimmed) when non-empty,
+  /// else null. Shared by the scan match and `connect()` so both decide
+  /// "is a saved serial armed?" identically.
+  String? _savedSerialFor(ScannedDevice? saved) {
+    if (saved == null) return null;
+    final info =
+        infoForDevice(saved.id) ??
+        (_lastKnownInfoDeviceId == saved.id ? lastKnownInfo : null);
+    final sn = info?.serialNumber.trim() ?? '';
+    return sn.isEmpty ? null : sn;
   }
 
   Future<void> _startBoundDeviceReconnect() async {
@@ -258,12 +350,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
 
     ScannedDevice? target;
     for (final candidate in scanned) {
-      final sameId = candidate.id == saved.id;
-      final sameMac =
-          saved.macAddress != null &&
-          saved.macAddress!.isNotEmpty &&
-          candidate.macAddress == saved.macAddress;
-      if (sameId || sameMac) {
+      if (sameRecorderDevice(candidate, saved)) {
         target = candidate;
         break;
       }
@@ -361,8 +448,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
   /// unknown-owner wildcard). A fresh proof for device B must not clear A's
   /// unresolved take.
   void _clearDeviceTakeMayBeOpenForCurrentDevice() {
-    _deviceTakeMayBeOpenDevices.remove(_currentDeviceId);
-    _deviceTakeMayBeOpenDevices.remove(null);
+    _clearTakeLatchForCurrentDevice(_deviceTakeMayBeOpenDevices);
     // The same proof also ends this App's ownership of the current take.
     _appTakeStarted = false;
   }
@@ -428,18 +514,20 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
   /// action and message so a late A ACK can never appear under B. A device
   /// switch also drops A's finalize-tail claims and pending deletes: both are
   /// addressed by `fileId` alone, which is only unique per recorder.
-  void _beginDeviceActionScope(String? targetId) {
-    if (targetId != _currentDeviceId) {
+  void _beginDeviceActionScope(ScannedDevice? target) {
+    final targetId = target?.id;
+    final targetOwner = _ownershipIdFor(target);
+    if (targetOwner != _currentOwnershipId) {
       _retireAppTakeOnDeviceSwitch(targetId);
       _dropDeviceDeleteStateForOtherDevice(targetId);
     }
     if (_deviceActionMessage != null &&
-        _deviceActionMessageDeviceId != targetId) {
+        _ownershipIdForRawId(_deviceActionMessageDeviceId) != targetOwner) {
       _clearDeviceActionState();
     }
     final pending = _pendingDeviceAction;
     if (pending != null &&
-        (pending.deviceId != targetId ||
+        (_ownershipIdForRawId(pending.deviceId) != targetOwner ||
             pending.kind != _DeviceActionKind.reset)) {
       _pendingDeviceAction = null;
     }
@@ -453,8 +541,7 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
   /// journal row becomes interrupted, and its token/paused memo must never
   /// leak into the new device's device-key take or make exit send `00` there.
   void _retireAppTakeOnDeviceSwitch(String? targetId) {
-    final previousId = _currentDeviceId;
-    if (targetId == previousId) return;
+    if (_ownershipIdForRawId(targetId) == _currentOwnershipId) return;
     final take = _appTake;
     if (take != null) {
       _dropAppTake(
@@ -556,7 +643,9 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
   void _handleDeviceActionAck(_DeviceActionKind kind, bool success) {
     final pending = _pendingDeviceAction;
     if (pending == null || pending.kind != kind) return;
-    if (pending.deviceId != _currentDeviceId) return;
+    if (_ownershipIdForRawId(pending.deviceId) != _currentOwnershipId) {
+      return;
+    }
     final elapsed = _deleteClock.elapsed - pending.startedAt;
     final dropWindowOpen =
         pending.allowDrop && elapsed <= RecorderController._resetActionDropWindow;
@@ -583,9 +672,12 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
   /// active slot or flips the phase. `blocksRecordingControl` deliberately
   /// excludes the interruptible auto-transfer.
   UserMessage? _connectBlockedReason(ScannedDevice? target) =>
-      _connectBlockedReasonForId(target?.id);
+      _connectBlockedReasonForId(target?.id, target: target);
 
-  UserMessage? _connectBlockedReasonForId(String? targetId) {
+  UserMessage? _connectBlockedReasonForId(
+    String? targetId, {
+    ScannedDevice? target,
+  }) {
     if (isWifiExportSession || isExporting) {
       return M.exportingCannotConnect;
     }
@@ -599,7 +691,10 @@ extension _RecorderControllerConnectionLifecycle on RecorderController {
     }
     // A paused take is still open on the device. Switching to a different
     // device would abandon it; reconnecting the same device is allowed.
-    if (recordingPaused && targetId != _currentDeviceId) {
+    final targetOwner = target != null
+        ? _ownershipIdFor(target)
+        : _ownershipIdForRawId(targetId);
+    if (recordingPaused && targetOwner != _currentOwnershipId) {
       return M.pausedResumeOrStop;
     }
     return null;

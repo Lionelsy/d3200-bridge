@@ -11,6 +11,7 @@ class _DeviceFilesTab extends StatefulWidget {
     required this.onSortChanged,
     this.searchFocusNode,
     this.onSelect,
+    this.onShowLocalTab,
     this.highlightFileId,
   });
 
@@ -27,6 +28,9 @@ class _DeviceFilesTab extends StatefulWidget {
 
   /// See [_LocalExportsTab.onSelect].
   final ValueChanged<RecordingReference>? onSelect;
+
+  /// Switches the library to the local exports tab (result sheet footer).
+  final VoidCallback? onShowLocalTab;
 
   @override
   State<_DeviceFilesTab> createState() => _DeviceFilesTabState();
@@ -653,7 +657,11 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
             excluding: c.selecting,
             child: downloadAllBlockedReason == null
                 ? OutlinedButton.icon(
-                    onPressed: () => startWifiExport(context, c),
+                    onPressed: () => startWifiExport(
+                      context,
+                      c,
+                      onViewLocalRecordings: widget.onShowLocalTab,
+                    ),
                     icon: const Icon(Icons.wifi_rounded),
                     label: Text(l.libraryDownloadAllOverWifi),
                   )
@@ -718,7 +726,11 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                   selectedLocked ||
                   selectedDownloadableCount == 0
               ? null
-              : () => startWifiExport(context, c),
+              : () => startWifiExport(
+                  context,
+                  c,
+                  onViewLocalRecordings: widget.onShowLocalTab,
+                ),
           showDownloadMenu: true,
           onBleDownload: bleDownloadBlockedReason == null
               ? () => _downloadSelectedOverBle(context, c)

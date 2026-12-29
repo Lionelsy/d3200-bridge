@@ -2398,12 +2398,6 @@ abstract class AppLocalizations {
   /// **'已检测到设备网络，正在开始导出…'**
   String get wifiSheetAutoStartNotice;
 
-  /// No description provided for @wifiSheetIntegrityFailed.
-  ///
-  /// In zh, this message translates to:
-  /// **'未通过完整性校验：{files}'**
-  String wifiSheetIntegrityFailed(String files);
-
   /// No description provided for @wifiSheetRejectedListSeparator.
   ///
   /// In zh, this message translates to:
@@ -9772,6 +9766,192 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'保留原有完整文字稿 {count} 条'**
   String libraryBatchTranscribedKeptExisting(int count);
+
+  /// No description provided for @wifiSheetPreparingHotspot.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在准备设备热点…'**
+  String get wifiSheetPreparingHotspot;
+
+  /// No description provided for @wifiSheetTitleVerifying.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在核对本地录音…'**
+  String get wifiSheetTitleVerifying;
+
+  /// No description provided for @wifiSheetVerifyingDetail.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在检查保存到本机的文件。'**
+  String get wifiSheetVerifyingDetail;
+
+  /// No description provided for @wifiResultTitleSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'录音已保存'**
+  String get wifiResultTitleSaved;
+
+  /// No description provided for @wifiResultTitlePartial.
+  ///
+  /// In zh, this message translates to:
+  /// **'部分录音已保存'**
+  String get wifiResultTitlePartial;
+
+  /// No description provided for @wifiResultTitleNotConfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出结果尚未确认'**
+  String get wifiResultTitleNotConfirmed;
+
+  /// No description provided for @wifiResultSummarySaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存 {count} 个完整文件。'**
+  String wifiResultSummarySaved(int count);
+
+  /// No description provided for @wifiResultSummaryPartial.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存 {saved} 个文件，{failed} 个文件未保存。'**
+  String wifiResultSummaryPartial(int saved, int failed);
+
+  /// No description provided for @wifiResultSummaryNotConfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'本次导出有 {count} 个文件的保存结果尚未确认。'**
+  String wifiResultSummaryNotConfirmed(int count);
+
+  /// No description provided for @wifiResultSummaryMixed.
+  ///
+  /// In zh, this message translates to:
+  /// **'本次导出有 {count} 个文件未能完成保存校验。'**
+  String wifiResultSummaryMixed(int count);
+
+  /// No description provided for @wifiResultSummaryNoneSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'本次导出没有保存任何文件。'**
+  String get wifiResultSummaryNoneSaved;
+
+  /// No description provided for @wifiResultReasonIntegrityFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 个文件未通过完整性校验。'**
+  String wifiResultReasonIntegrityFailed(int count);
+
+  /// No description provided for @wifiResultReasonWavConversionFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 个文件的 WAV 副本未能生成，原始文件已保存。'**
+  String wifiResultReasonWavConversionFailed(int count);
+
+  /// No description provided for @wifiResultReasonOwnershipUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 个文件的归属暂时无法确认。'**
+  String wifiResultReasonOwnershipUnconfirmed(int count);
+
+  /// No description provided for @wifiResultReasonMissingOrUnusable.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 个文件没有保存到本机。'**
+  String wifiResultReasonMissingOrUnusable(int count);
+
+  /// No description provided for @wifiResultNextStepRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'可以重新导出未保存的文件。'**
+  String get wifiResultNextStepRetry;
+
+  /// No description provided for @wifiResultNextStepCheckLibrary.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先检查本地录音库，再决定是否重新导出。'**
+  String get wifiResultNextStepCheckLibrary;
+
+  /// No description provided for @wifiResultNextStepOriginalsKept.
+  ///
+  /// In zh, this message translates to:
+  /// **'原始录音已保存，可以照常使用。'**
+  String get wifiResultNextStepOriginalsKept;
+
+  /// No description provided for @wifiResultDetailsToggle.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看详细信息（{count}）'**
+  String wifiResultDetailsToggle(int count);
+
+  /// No description provided for @wifiResultDetailsColumnFile.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件名'**
+  String get wifiResultDetailsColumnFile;
+
+  /// No description provided for @wifiResultDetailsColumnStatus.
+  ///
+  /// In zh, this message translates to:
+  /// **'状态'**
+  String get wifiResultDetailsColumnStatus;
+
+  /// No description provided for @wifiResultStatusIntegrityFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'未通过完整性校验'**
+  String get wifiResultStatusIntegrityFailed;
+
+  /// No description provided for @wifiResultStatusWavConversionFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'WAV 副本未生成'**
+  String get wifiResultStatusWavConversionFailed;
+
+  /// No description provided for @wifiResultStatusOwnershipUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'归属待确认'**
+  String get wifiResultStatusOwnershipUnconfirmed;
+
+  /// No description provided for @wifiResultStatusMissingOrUnusable.
+  ///
+  /// In zh, this message translates to:
+  /// **'未保存到本机'**
+  String get wifiResultStatusMissingOrUnusable;
+
+  /// No description provided for @wifiResultCopyDiagnostics.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制诊断信息'**
+  String get wifiResultCopyDiagnostics;
+
+  /// No description provided for @wifiResultDiagnosticsCopied.
+  ///
+  /// In zh, this message translates to:
+  /// **'已复制诊断信息'**
+  String get wifiResultDiagnosticsCopied;
+
+  /// No description provided for @wifiResultViewLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'查看本地录音'**
+  String get wifiResultViewLocal;
+
+  /// No description provided for @wifiSheetRetryExport.
+  ///
+  /// In zh, this message translates to:
+  /// **'重试导出'**
+  String get wifiSheetRetryExport;
+
+  /// No description provided for @errorExportOwnershipUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'未能确认导出文件的归属，请先检查本地录音库。'**
+  String get errorExportOwnershipUnconfirmed;
+
+  /// No description provided for @errorExportMissingOrUnusable.
+  ///
+  /// In zh, this message translates to:
+  /// **'文件未能保存到本机，请重新导出。'**
+  String get errorExportMissingOrUnusable;
 }
 
 class _AppLocalizationsDelegate

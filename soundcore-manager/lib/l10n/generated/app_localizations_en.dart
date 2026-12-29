@@ -1415,11 +1415,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Device network detected. Starting export…';
 
   @override
-  String wifiSheetIntegrityFailed(String files) {
-    return 'Failed integrity check: $files';
-  }
-
-  @override
   String get wifiSheetRejectedListSeparator => ', ';
 
   @override
@@ -6171,4 +6166,122 @@ class AppLocalizationsEn extends AppLocalizations {
   String libraryBatchTranscribedKeptExisting(int count) {
     return 'Kept existing complete transcripts: $count';
   }
+
+  @override
+  String get wifiSheetPreparingHotspot => 'Preparing the device hotspot…';
+
+  @override
+  String get wifiSheetTitleVerifying => 'Checking local recordings…';
+
+  @override
+  String get wifiSheetVerifyingDetail =>
+      'Checking the files saved on this Mac.';
+
+  @override
+  String get wifiResultTitleSaved => 'Recordings saved';
+
+  @override
+  String get wifiResultTitlePartial => 'Some recordings saved';
+
+  @override
+  String get wifiResultTitleNotConfirmed => 'Export not confirmed';
+
+  @override
+  String wifiResultSummarySaved(int count) {
+    return 'Complete files saved: $count.';
+  }
+
+  @override
+  String wifiResultSummaryPartial(int saved, int failed) {
+    return 'Files saved: $saved. Not saved: $failed.';
+  }
+
+  @override
+  String wifiResultSummaryNotConfirmed(int count) {
+    return 'Unconfirmed save results: $count.';
+  }
+
+  @override
+  String wifiResultSummaryMixed(int count) {
+    return 'Could not verify the save result for $count files.';
+  }
+
+  @override
+  String get wifiResultSummaryNoneSaved =>
+      'No files were saved in this export.';
+
+  @override
+  String wifiResultReasonIntegrityFailed(int count) {
+    return 'Integrity check failed: $count.';
+  }
+
+  @override
+  String wifiResultReasonWavConversionFailed(int count) {
+    return 'WAV copy failed: $count. The originals were saved.';
+  }
+
+  @override
+  String wifiResultReasonOwnershipUnconfirmed(int count) {
+    return 'Ownership unconfirmed: $count.';
+  }
+
+  @override
+  String wifiResultReasonMissingOrUnusable(int count) {
+    return 'Not saved locally: $count.';
+  }
+
+  @override
+  String get wifiResultNextStepRetry =>
+      'You can export the unsaved files again.';
+
+  @override
+  String get wifiResultNextStepCheckLibrary =>
+      'Check your local library before exporting again.';
+
+  @override
+  String get wifiResultNextStepOriginalsKept =>
+      'The originals are saved and can be used as usual.';
+
+  @override
+  String wifiResultDetailsToggle(int count) {
+    return 'View details ($count)';
+  }
+
+  @override
+  String get wifiResultDetailsColumnFile => 'File name';
+
+  @override
+  String get wifiResultDetailsColumnStatus => 'Status';
+
+  @override
+  String get wifiResultStatusIntegrityFailed => 'Integrity failed';
+
+  @override
+  String get wifiResultStatusWavConversionFailed => 'WAV copy failed';
+
+  @override
+  String get wifiResultStatusOwnershipUnconfirmed => 'Ownership unconfirmed';
+
+  @override
+  String get wifiResultStatusMissingOrUnusable => 'Not saved locally';
+
+  @override
+  String get wifiResultCopyDiagnostics => 'Copy diagnostics';
+
+  @override
+  String get wifiResultDiagnosticsCopied => 'Diagnostics copied';
+
+  @override
+  String get wifiResultViewLocal => 'View local recordings';
+
+  @override
+  String get wifiSheetRetryExport => 'Try export again';
+
+  @override
+  String get errorExportOwnershipUnconfirmed =>
+      'Could not confirm who owns the exported files. Check your local library first.';
+
+  @override
+  String get errorExportMissingOrUnusable =>
+      'Files could not be saved locally. Export again.';
 }

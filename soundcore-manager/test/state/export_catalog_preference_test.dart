@@ -720,7 +720,9 @@ class _FakeWifi extends WifiExportService {
   }
 
   @override
-  Future<List<String>> continuePendingBatch() async {
+  Future<List<String>> continuePendingBatch({
+    BeforeTeardownHook? beforeTeardown,
+  }) async {
     final paths = rawPaths;
     nextPlan = null;
     return paths;

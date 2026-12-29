@@ -47,6 +47,7 @@ class DeviceDeleteFacts {
     required this.realtimeActive,
     this.fileIdWasPreExisting = false,
     this.identityUnproven = false,
+    this.localCopyOwned = true,
   });
 
   /// User setting “delete device recording when done”. When false nothing is
@@ -113,6 +114,14 @@ class DeviceDeleteFacts {
   /// clock mismatch, cross-process ambiguity). Such a mirror is never delete
   /// proof, even when every byte check passes.
   final bool identityUnproven;
+
+  /// Whether the provenance index allows the local copy to authorize a delete
+  /// for the current recorder. When the index has a record for the copy's
+  /// exact path, that record must belong to the current recorder (a null
+  /// owner matches only while no recorder is known at all) and still match
+  /// the disk facts; a path without a record keeps the existing behaviour and
+  /// reports true.
+  final bool localCopyOwned;
 }
 
 /// Stateless decision function; one instance can be shared.
@@ -151,7 +160,8 @@ class DeviceDeletePolicy {
         f.resumedSession ||
         f.integritySuspect ||
         !f.opusExists ||
-        f.opusLength != f.bytesReceived) {
+        f.opusLength != f.bytesReceived ||
+        !f.localCopyOwned) {
       return DeleteDecision.drop;
     }
     // The device is still using the file; decide once it is idle.
@@ -210,7 +220,8 @@ class DeviceDeletePolicy {
         f.integritySuspect ||
         !f.opusExists ||
         f.opusLength != f.bytesReceived ||
-        f.opusLength <= 0) {
+        f.opusLength <= 0 ||
+        !f.localCopyOwned) {
       return false;
     }
     final manifestBytes = f.devicePayloadBytes;

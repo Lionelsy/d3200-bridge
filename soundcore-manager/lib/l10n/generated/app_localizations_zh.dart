@@ -1333,11 +1333,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get wifiSheetAutoStartNotice => '已检测到设备网络，正在开始导出…';
 
   @override
-  String wifiSheetIntegrityFailed(String files) {
-    return '未通过完整性校验：$files';
-  }
-
-  @override
   String get wifiSheetRejectedListSeparator => '、';
 
   @override
@@ -5618,4 +5613,115 @@ class AppLocalizationsZh extends AppLocalizations {
   String libraryBatchTranscribedKeptExisting(int count) {
     return '保留原有完整文字稿 $count 条';
   }
+
+  @override
+  String get wifiSheetPreparingHotspot => '正在准备设备热点…';
+
+  @override
+  String get wifiSheetTitleVerifying => '正在核对本地录音…';
+
+  @override
+  String get wifiSheetVerifyingDetail => '正在检查保存到本机的文件。';
+
+  @override
+  String get wifiResultTitleSaved => '录音已保存';
+
+  @override
+  String get wifiResultTitlePartial => '部分录音已保存';
+
+  @override
+  String get wifiResultTitleNotConfirmed => '导出结果尚未确认';
+
+  @override
+  String wifiResultSummarySaved(int count) {
+    return '已保存 $count 个完整文件。';
+  }
+
+  @override
+  String wifiResultSummaryPartial(int saved, int failed) {
+    return '已保存 $saved 个文件，$failed 个文件未保存。';
+  }
+
+  @override
+  String wifiResultSummaryNotConfirmed(int count) {
+    return '本次导出有 $count 个文件的保存结果尚未确认。';
+  }
+
+  @override
+  String wifiResultSummaryMixed(int count) {
+    return '本次导出有 $count 个文件未能完成保存校验。';
+  }
+
+  @override
+  String get wifiResultSummaryNoneSaved => '本次导出没有保存任何文件。';
+
+  @override
+  String wifiResultReasonIntegrityFailed(int count) {
+    return '$count 个文件未通过完整性校验。';
+  }
+
+  @override
+  String wifiResultReasonWavConversionFailed(int count) {
+    return '$count 个文件的 WAV 副本未能生成，原始文件已保存。';
+  }
+
+  @override
+  String wifiResultReasonOwnershipUnconfirmed(int count) {
+    return '$count 个文件的归属暂时无法确认。';
+  }
+
+  @override
+  String wifiResultReasonMissingOrUnusable(int count) {
+    return '$count 个文件没有保存到本机。';
+  }
+
+  @override
+  String get wifiResultNextStepRetry => '可以重新导出未保存的文件。';
+
+  @override
+  String get wifiResultNextStepCheckLibrary => '请先检查本地录音库，再决定是否重新导出。';
+
+  @override
+  String get wifiResultNextStepOriginalsKept => '原始录音已保存，可以照常使用。';
+
+  @override
+  String wifiResultDetailsToggle(int count) {
+    return '查看详细信息（$count）';
+  }
+
+  @override
+  String get wifiResultDetailsColumnFile => '文件名';
+
+  @override
+  String get wifiResultDetailsColumnStatus => '状态';
+
+  @override
+  String get wifiResultStatusIntegrityFailed => '未通过完整性校验';
+
+  @override
+  String get wifiResultStatusWavConversionFailed => 'WAV 副本未生成';
+
+  @override
+  String get wifiResultStatusOwnershipUnconfirmed => '归属待确认';
+
+  @override
+  String get wifiResultStatusMissingOrUnusable => '未保存到本机';
+
+  @override
+  String get wifiResultCopyDiagnostics => '复制诊断信息';
+
+  @override
+  String get wifiResultDiagnosticsCopied => '已复制诊断信息';
+
+  @override
+  String get wifiResultViewLocal => '查看本地录音';
+
+  @override
+  String get wifiSheetRetryExport => '重试导出';
+
+  @override
+  String get errorExportOwnershipUnconfirmed => '未能确认导出文件的归属，请先检查本地录音库。';
+
+  @override
+  String get errorExportMissingOrUnusable => '文件未能保存到本机，请重新导出。';
 }

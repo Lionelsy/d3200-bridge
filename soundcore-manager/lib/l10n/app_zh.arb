@@ -992,14 +992,6 @@
   "wifiSheetCopyCredentials": "复制凭证",
   "wifiSheetAutoDetectNote": "检测到设备热点网络后会自动开始导出；若未检测到，可手动加入热点后点下方按钮继续。检测仅检查本机网络，不会提前占用设备的 WebSocket 端口。",
   "wifiSheetAutoStartNotice": "已检测到设备网络，正在开始导出…",
-  "wifiSheetIntegrityFailed": "未通过完整性校验：{files}",
-  "@wifiSheetIntegrityFailed": {
-    "placeholders": {
-      "files": {
-        "type": "String"
-      }
-    }
-  },
   "wifiSheetRejectedListSeparator": "、",
   "wifiSheetExportFailedNoFiles": "导出未完成，没有可用的本地文件。",
   "wifiSheetExportingButton": "导出中…",
@@ -4373,5 +4365,102 @@
         "type": "int"
       }
     }
-  }
+  },
+  "wifiSheetPreparingHotspot": "正在准备设备热点…",
+  "wifiSheetTitleVerifying": "正在核对本地录音…",
+  "wifiSheetVerifyingDetail": "正在检查保存到本机的文件。",
+  "wifiResultTitleSaved": "录音已保存",
+  "wifiResultTitlePartial": "部分录音已保存",
+  "wifiResultTitleNotConfirmed": "导出结果尚未确认",
+  "wifiResultSummarySaved": "已保存 {count} 个完整文件。",
+  "@wifiResultSummarySaved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultSummaryPartial": "已保存 {saved} 个文件，{failed} 个文件未保存。",
+  "@wifiResultSummaryPartial": {
+    "placeholders": {
+      "saved": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultSummaryNotConfirmed": "本次导出有 {count} 个文件的保存结果尚未确认。",
+  "@wifiResultSummaryNotConfirmed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultSummaryMixed": "本次导出有 {count} 个文件未能完成保存校验。",
+  "@wifiResultSummaryMixed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultSummaryNoneSaved": "本次导出没有保存任何文件。",
+  "wifiResultReasonIntegrityFailed": "{count} 个文件未通过完整性校验。",
+  "@wifiResultReasonIntegrityFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultReasonWavConversionFailed": "{count} 个文件的 WAV 副本未能生成，原始文件已保存。",
+  "@wifiResultReasonWavConversionFailed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultReasonOwnershipUnconfirmed": "{count} 个文件的归属暂时无法确认。",
+  "@wifiResultReasonOwnershipUnconfirmed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultReasonMissingOrUnusable": "{count} 个文件没有保存到本机。",
+  "@wifiResultReasonMissingOrUnusable": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultNextStepRetry": "可以重新导出未保存的文件。",
+  "wifiResultNextStepCheckLibrary": "请先检查本地录音库，再决定是否重新导出。",
+  "wifiResultNextStepOriginalsKept": "原始录音已保存，可以照常使用。",
+  "wifiResultDetailsToggle": "查看详细信息（{count}）",
+  "@wifiResultDetailsToggle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wifiResultDetailsColumnFile": "文件名",
+  "wifiResultDetailsColumnStatus": "状态",
+  "wifiResultStatusIntegrityFailed": "未通过完整性校验",
+  "wifiResultStatusWavConversionFailed": "WAV 副本未生成",
+  "wifiResultStatusOwnershipUnconfirmed": "归属待确认",
+  "wifiResultStatusMissingOrUnusable": "未保存到本机",
+  "wifiResultCopyDiagnostics": "复制诊断信息",
+  "wifiResultDiagnosticsCopied": "已复制诊断信息",
+  "wifiResultViewLocal": "查看本地录音",
+  "wifiSheetRetryExport": "重试导出",
+  "errorExportOwnershipUnconfirmed": "未能确认导出文件的归属，请先检查本地录音库。",
+  "errorExportMissingOrUnusable": "文件未能保存到本机，请重新导出。"
 }

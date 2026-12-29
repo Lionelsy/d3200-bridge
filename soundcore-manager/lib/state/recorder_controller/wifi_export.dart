@@ -12,6 +12,22 @@ enum _BleBatchBlock {
   notConnected,
 }
 
+/// Memoised result of one Wi-Fi verification pass for a transfer run.
+class _WifiVerification {
+  const _WifiVerification({
+    required this.run,
+    required this.rawPaths,
+    required this.failures,
+  });
+
+  final int run;
+  final List<String> rawPaths;
+
+  /// Failures keyed by raw path; an absent entry is a verified exact copy
+  /// owned by the bound device.
+  final Map<String, WifiExportFileStatus> failures;
+}
+
 extension _RecorderControllerWifiExport on RecorderController {
   /// Shared, fail-closed guard for the whole batch.
   ///
@@ -324,14 +340,23 @@ extension _RecorderControllerWifiExport on RecorderController {
   void _onWifiProgress(ExportProgress p) {
     if (_disposed) return;
     final previous = exportProgress;
-    exportProgress = p;
-    if (p.phase != ExportPhase.idle && _wifiHotspotRecoveryNotice != null) {
+    // A raw `done` with no network stage while the pre-teardown verification
+    // has not published yet is the verifying snapshot: its message must not be
+    // repeated as detail under the verifying headline.
+    final next =
+        p.phase == ExportPhase.done &&
+            p.autoJoinStage == null &&
+            !wifiExportVerified
+        ? p.copyWith(verifyingIntegrity: true)
+        : p;
+    exportProgress = next;
+    if (next.phase != ExportPhase.idle && _wifiHotspotRecoveryNotice != null) {
       _wifiHotspotRecoveryNotice = null;
     }
-    if (p.autoJoinStage == WifiAutoJoinStage.attention) {
+    if (next.autoJoinStage == WifiAutoJoinStage.attention) {
       _wifiHotspotAttention = true;
-    } else if (p.autoJoinStage == WifiAutoJoinStage.restored ||
-        p.autoJoinStage == WifiAutoJoinStage.left) {
+    } else if (next.autoJoinStage == WifiAutoJoinStage.restored ||
+        next.autoJoinStage == WifiAutoJoinStage.left) {
       _wifiHotspotAttention = false;
     }
     final now = _now();
@@ -343,7 +368,7 @@ extension _RecorderControllerWifiExport on RecorderController {
       _notifyWifiProgressNow(now, armTail: true);
       return;
     }
-    if (_wifiProgressIsEdge(previous, p)) {
+    if (_wifiProgressIsEdge(previous, next)) {
       // The edge supersedes the pending tick: the state it would have
       // published is already included in this notify.
       _notifyWifiProgressNow(now);
@@ -452,9 +477,7 @@ extension _RecorderControllerWifiExport on RecorderController {
       _wifi.autoJoinHotspot = false;
     }
     if (!current()) return;
-    wifiExportVerified = false;
-    wifiExportSavedPaths = const [];
-    wifiExportRejectedPaths = const [];
+    _resetWifiExportResult();
     _resetWifiProgressThrottle();
     _pendingExportTargets = [for (final item in plan.items) item.entry];
     _setError(null);
@@ -543,9 +566,7 @@ extension _RecorderControllerWifiExport on RecorderController {
       _pendingExportTargets = [];
       logAppError('Wi-Fi export transfer', e);
       final message = wifiExportErrorText(e);
-      wifiExportVerified = false;
-      wifiExportSavedPaths = const [];
-      wifiExportRejectedPaths = const [];
+      _resetWifiExportResult();
       exportProgress = exportProgress.copyWith(
         phase: ExportPhase.error,
         message: AppL10n.current.statusExportFailed,
@@ -586,9 +607,35 @@ extension _RecorderControllerWifiExport on RecorderController {
       if (_disposed || run != _wifiExportRun) {
         return (ran: true, paths: const <String>[]);
       }
+      _resetWifiExportResult();
       _syncWifiDeviceId();
-      final boundDeviceId = _wifi.deviceId;
-      final rawPaths = await _wifi.continuePendingBatch();
+      final boundDevice = (id: _wifi.deviceId);
+      final hookToken = ++_wifiVerifyToken;
+      Future<void> beforeTeardown(List<String> committedPaths) async {
+        try {
+          if (_disposed ||
+              run != _wifiExportRun ||
+              _wifiVerification?.run == run) {
+            return;
+          }
+          await _verifyAndPublishWifiTransfer(
+            run: run,
+            token: hookToken,
+            targets: targets,
+            rawPaths: committedPaths,
+            device: boundDevice,
+          );
+        } catch (e) {
+          logAppError('Wi-Fi export verification', e);
+          if (run == _wifiExportRun && hookToken == _wifiVerifyToken) {
+            _wifiVerification = null;
+          }
+        }
+      }
+
+      final rawPaths = await _wifi.continuePendingBatch(
+        beforeTeardown: beforeTeardown,
+      );
       if (_disposed || run != _wifiExportRun) {
         return (ran: true, paths: const <String>[]);
       }
@@ -596,7 +643,7 @@ extension _RecorderControllerWifiExport on RecorderController {
         run: run,
         targets: targets,
         rawPaths: rawPaths,
-        device: (id: boundDeviceId),
+        device: boundDevice,
       );
       if (_disposed || run != _wifiExportRun) {
         return (ran: true, paths: const <String>[]);
@@ -613,9 +660,7 @@ extension _RecorderControllerWifiExport on RecorderController {
       _pendingExportTargets = [];
       logAppError('Wi-Fi export transfer', e);
       final message = wifiExportErrorText(e);
-      wifiExportVerified = false;
-      wifiExportSavedPaths = const [];
-      wifiExportRejectedPaths = const [];
+      _resetWifiExportResult();
       exportProgress = exportProgress.copyWith(
         phase: ExportPhase.error,
         message: AppL10n.current.statusExportFailed,
@@ -637,26 +682,35 @@ extension _RecorderControllerWifiExport on RecorderController {
     }
   }
 
-  Future<List<String>> _applyWifiTransferResult({
+  /// Clears the structured Wi-Fi export result fields.
+  void _resetWifiExportResult({bool verified = false}) {
+    wifiExportVerified = verified;
+    wifiExportSavedPaths = const [];
+    wifiExportRejectedPaths = const [];
+    wifiExportFileOutcomes = const [];
+    _wifiExportAttemptedCount = 0;
+    _wifiVerification = null;
+    _wifiVerifyToken++;
+  }
+
+  /// Verifies [rawPaths] against the bound [device] once for a transfer run.
+  Future<_WifiVerification> _verifyWifiTransfer({
     required int run,
+    required int token,
     required List<OfflineFileEntry> targets,
     required List<String> rawPaths,
-    ({String? id})? device,
+    required ({String? id})? device,
   }) async {
-    if (_disposed || run != _wifiExportRun) return const [];
-    final targetsById = {for (final f in targets) f.fileId: f};
-    final paths = <String>[];
-    final conversionFailures = <String>[];
-    final rejected = <String>[];
+    _wifiVerificationPasses++;
+    final byId = {for (final f in targets) f.fileId: f};
+    final failures = <String, WifiExportFileStatus>{};
     for (final path in rawPaths) {
-      final rawId = fileIdFromPath(path);
-      final target = rawId == null ? null : targetsById[rawId];
-      // The service's bytes are untrusted until the raw file matches the
-      // manifest exactly. Checking the WAV first would let a duration-rounded
-      // derivative hide a truncated `.opus`; WAV is optional here, exact raw
-      // bytes are not.
+      if (_disposed || run != _wifiExportRun || token != _wifiVerifyToken) {
+        break;
+      }
+      final target = byId[fileIdFromPath(path)];
       if (target == null) {
-        rejected.add(p.basename(path));
+        failures[path] = await _unmatchedRawPathStatus(path);
         continue;
       }
       // Record the verified download for the device that owned the transfer
@@ -668,17 +722,155 @@ extension _RecorderControllerWifiExport on RecorderController {
         expectedBytes: target.payloadBytes,
         device: device,
       );
-      if (!(await _isCompleteLocalExportFile(target, path))) {
-        rejected.add(p.basename(path));
+      final problem = await _localExportCopyProblem(
+        target,
+        path,
+        device: device,
+      );
+      if (problem != null) failures[path] = problem;
+    }
+    return _WifiVerification(
+      run: run,
+      rawPaths: List<String>.of(rawPaths),
+      failures: failures,
+    );
+  }
+
+  /// Status of a raw path that matches no export target.
+  ///
+  /// An unmatched path is never recorded or saved. When its id still names a
+  /// current device file, that manifest entry decides whether the bytes or WAV
+  /// duration are corrupt; every other outcome is `missingOrUnusable`.
+  Future<WifiExportFileStatus> _unmatchedRawPathStatus(String path) async {
+    final id = fileIdFromPath(path);
+    if (id != null) {
+      for (final file in files) {
+        if (file.fileId != id) continue;
+        // Ownership is not judged for an unmatched path; `(id: null)` keeps
+        // the copy-problem check to the manifest/bytes rows only.
+        final problem = await _localExportCopyProblem(
+          file,
+          path,
+          device: (id: null),
+        );
+        if (problem == WifiExportFileStatus.integrityFailed) {
+          return WifiExportFileStatus.integrityFailed;
+        }
+        break;
+      }
+    }
+    return WifiExportFileStatus.missingOrUnusable;
+  }
+
+  /// Runs the pre-teardown verification pass and publishes its result.
+  Future<void> _verifyAndPublishWifiTransfer({
+    required int run,
+    required int token,
+    required List<OfflineFileEntry> targets,
+    required List<String> rawPaths,
+    required ({String? id})? device,
+  }) async {
+    final existing = _wifiVerification;
+    if (existing != null &&
+        existing.run == run &&
+        listEquals(existing.rawPaths, rawPaths)) {
+      return;
+    }
+    final v = await _verifyWifiTransfer(
+      run: run,
+      token: token,
+      targets: targets,
+      rawPaths: rawPaths,
+      device: device,
+    );
+    if (_disposed || run != _wifiExportRun || token != _wifiVerifyToken) {
+      return;
+    }
+    _wifiVerification = v;
+    _publishWifiVerification(v, targets.length);
+    notifyListeners();
+  }
+
+  /// Publishes the verified saved paths and structured per-file outcomes.
+  void _publishWifiVerification(_WifiVerification v, int attemptedCount) {
+    final saved = <String>[];
+    final seen = <String>{};
+    final outcomes = <WifiExportFileOutcome>[];
+    for (final path in v.rawPaths) {
+      final status = v.failures[path];
+      if (status == null) {
+        saved.add(path);
         continue;
       }
+      final name = p.basename(path);
+      if (seen.add(name)) {
+        outcomes.add(WifiExportFileOutcome(fileName: name, status: status));
+      }
+    }
+    wifiExportSavedPaths = List.unmodifiable(saved);
+    wifiExportFileOutcomes = List.unmodifiable(outcomes);
+    wifiExportRejectedPaths = List.unmodifiable([
+      for (final o in outcomes) o.fileName,
+    ]);
+    _wifiExportAttemptedCount = attemptedCount;
+    wifiExportVerified = true;
+  }
+
+  Future<List<String>> _applyWifiTransferResult({
+    required int run,
+    required List<OfflineFileEntry> targets,
+    required List<String> rawPaths,
+    ({String? id})? device,
+  }) async {
+    if (_disposed || run != _wifiExportRun) return const [];
+    // Reuse the result the beforeTeardown hook verified for this exact list;
+    // otherwise (no hook, throwing hook, mismatched list) verify once here and
+    // supersede any hook still pending.
+    final memo = _wifiVerification;
+    _WifiVerification verification;
+    if (memo != null &&
+        memo.run == run &&
+        listEquals(memo.rawPaths, rawPaths)) {
+      verification = memo;
+    } else {
+      final token = ++_wifiVerifyToken;
+      verification = await _verifyWifiTransfer(
+        run: run,
+        token: token,
+        targets: targets,
+        rawPaths: rawPaths,
+        device: device,
+      );
+      if (_disposed || run != _wifiExportRun) return const [];
+      _wifiVerification = verification;
+      if (token == _wifiVerifyToken) {
+        _publishWifiVerification(verification, targets.length);
+        notifyListeners();
+      }
+    }
+    if (_disposed || run != _wifiExportRun) return const [];
+    final targetsById = {for (final f in targets) f.fileId: f};
+    final statusByRawPath = Map<String, WifiExportFileStatus>.of(
+      verification.failures,
+    );
+    final paths = <String>[];
+    for (final path in rawPaths) {
+      if (statusByRawPath.containsKey(path)) continue;
+      final rawId = fileIdFromPath(path);
+      final target = rawId == null ? null : targetsById[rawId];
+      if (target == null) {
+        statusByRawPath[path] = WifiExportFileStatus.missingOrUnusable;
+        continue;
+      }
+      final conv = <String>[];
       final converted = await _autoConvertExportToWav(
         path,
         register: false,
-        conversionFailures: conversionFailures,
+        conversionFailures: conv,
       );
       if (converted != path) {
-        if (await _isCompleteLocalExportFile(target, converted)) {
+        if (await _localExportCopyProblem(target, converted, device: device) ==
+            null) {
           paths.add(converted);
           continue;
         }
@@ -687,39 +879,51 @@ extension _RecorderControllerWifiExport on RecorderController {
         // file remains the complete local copy.
         _exportProvenance.forget(converted);
         await _deleteQuietly(File(converted));
-        conversionFailures.add(p.basename(path));
+        statusByRawPath[path] = WifiExportFileStatus.wavConversionFailed;
+        paths.add(path);
+      } else {
+        if (conv.isNotEmpty) {
+          statusByRawPath[path] = WifiExportFileStatus.wavConversionFailed;
+        }
+        paths.add(path);
       }
-      paths.add(path);
     }
     if (_disposed || run != _wifiExportRun) return const [];
-    final conversionFailed = conversionFailures.isNotEmpty;
-    final incomplete = rejected.isNotEmpty;
+    // Outcomes in raw-path order, one per basename (first seen wins).
+    final outcomes = <WifiExportFileOutcome>[];
+    final seen = <String>{};
+    for (final path in rawPaths) {
+      final s = statusByRawPath[path];
+      if (s == null) continue;
+      final name = p.basename(path);
+      if (seen.add(name)) {
+        outcomes.add(WifiExportFileOutcome(fileName: name, status: s));
+      }
+    }
     // Only these verified paths may be shown as saved. The raw service
     // `savedPaths` may still contain an unregistered/partial file.
     wifiExportSavedPaths = List.unmodifiable(paths);
+    wifiExportFileOutcomes = List.unmodifiable(outcomes);
     // File names only: this list answers "which files failed", never "why".
     // The raw exception stays in the app log (see _convertExportToWav).
-    // The set keeps first-seen order and lists a file once even when it both
-    // failed to convert and failed verification.
-    wifiExportRejectedPaths = List.unmodifiable({
-      ...conversionFailures,
-      ...rejected,
-    });
+    wifiExportRejectedPaths = List.unmodifiable([
+      for (final o in outcomes) o.fileName,
+    ]);
+    _wifiExportAttemptedCount = targets.length;
     wifiExportVerified = true;
-    final allRejected = paths.isEmpty && targets.isNotEmpty;
+    final summary = summarizeWifiExportResult(
+      verified: true,
+      attemptedCount: targets.length,
+      savedPaths: wifiExportSavedPaths,
+      rejectedPaths: wifiExportRejectedPaths,
+      outcomes: wifiExportFileOutcomes,
+      progress: exportProgress,
+      restoreUnconfirmed: wifiHotspotRestoreUnconfirmed,
+    );
     // One fixed reason plus one action. Failing names belong in
     // wifiExportRejectedPaths and raw exceptions in the log; neither may be
     // spliced back into this banner/sheet/SnackBar/menu-bar copy.
-    UserMessage? exportErrorToken;
-    if (conversionFailed && incomplete) {
-      exportErrorToken = M.exportWavConversionPartial;
-    } else if (conversionFailed) {
-      exportErrorToken = M.exportWavConversionFailed;
-    } else if (incomplete) {
-      exportErrorToken = M.exportIntegrityFailed;
-    } else if (allRejected) {
-      exportErrorToken = M.exportNoUsableFiles;
-    }
+    final exportErrorToken = summary.errorToken;
     final l = AppL10n.current;
     final exportError = exportErrorToken?.text(l);
     _registerExportedPaths(paths);
@@ -740,7 +944,7 @@ extension _RecorderControllerWifiExport on RecorderController {
     _setError(exportErrorToken);
     final hotspotStage = exportProgress.autoJoinStage;
     exportProgress = exportProgress.copyWith(
-      phase: allRejected ? ExportPhase.error : ExportPhase.done,
+      phase: summary.resultPhase,
       message: paths.isEmpty
           ? l.statusExportDoneNoFiles
           : l.statusExportedFiles(paths.length),

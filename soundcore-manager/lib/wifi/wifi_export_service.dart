@@ -28,6 +28,10 @@ part 'wifi_export_service/ws_transport.dart';
 part 'wifi_export_service/journal_plan.dart';
 part 'wifi_export_service/auto_join.dart';
 
+/// Callback run after a transfer's raw completion and before the hotspot is
+/// torn down, with the paths committed by this run.
+typedef BeforeTeardownHook = Future<void> Function(List<String> committedPaths);
+
 /// Wi‑Fi SoftAP + WebSocket fast transfer (reverse-engineered protocol;
 /// no public protocol specification is shipped with this repo).
 ///
@@ -44,6 +48,7 @@ class WifiExportService {
     required this.bleWrite,
     DeviceCrypto? crypto,
     this.fileDoneGrace = const Duration(seconds: 3),
+    this.beforeTeardownTimeout = defaultBeforeTeardownTimeout,
     WifiExportJournalStore? journal,
     this.publisher,
     this.autoJoiner,
@@ -132,12 +137,16 @@ class WifiExportService {
   /// before any of its data arrives. Tests shorten this.
   final Duration fileDoneGrace;
 
+  /// Upper bound for waiting on the [beforeTeardown] hook.
+  final Duration beforeTeardownTimeout;
+
   /// Soundcore SDK default `wifiConnectionDelayMS` for D3200 SoftAP startup.
   static const softApStartupDelay = Duration(seconds: 10);
   static const webSocketReadyTimeout = Duration(seconds: 6);
   static const webSocketRetryDelay = Duration(milliseconds: 500);
   static const Duration softApProbeInterval = Duration(milliseconds: 1500);
   static const Duration softApProbeTimeout = Duration(minutes: 2);
+  static const Duration defaultBeforeTeardownTimeout = Duration(seconds: 30);
   static const Duration _journalIoTimeout = Duration(seconds: 2);
 
   /// Detect the device subnet without opening its single embedded WSS listener.
@@ -704,6 +713,7 @@ class WifiExportService {
     required WifiEndpoint endpoint,
     required List<OfflineFileEntry> files,
     bool useSsl = true,
+    BeforeTeardownHook? beforeTeardown,
   }) async {
     if (files.isEmpty) return const [];
     if (_cancelled) {
@@ -726,6 +736,7 @@ class WifiExportService {
       files: files,
       useSsl: useSsl,
       sessionToken: token,
+      beforeTeardown: beforeTeardown,
     );
   }
 
@@ -734,6 +745,7 @@ class WifiExportService {
     required List<OfflineFileEntry> files,
     required bool useSsl,
     required int sessionToken,
+    BeforeTeardownHook? beforeTeardown,
   }) async {
     final runEpoch = _cancelEpoch;
     final signal = _cancelSignal;
@@ -789,6 +801,10 @@ class WifiExportService {
             clearAutoJoinStage: true,
             verifyingIntegrity: false,
           ),
+        );
+        await _runBeforeTeardown(
+          beforeTeardown,
+          List<String>.unmodifiable(paths),
         );
         return paths;
       }
@@ -917,6 +933,10 @@ class WifiExportService {
           verifyingIntegrity: false,
         ),
       );
+      await _runBeforeTeardown(
+        beforeTeardown,
+        List<String>.unmodifiable(saved),
+      );
       return saved;
     } catch (e) {
       if (_sessionEnded(runEpoch, sessionToken)) {
@@ -954,6 +974,22 @@ class WifiExportService {
         runEpoch: runEpoch,
         reason: 'teardown',
       );
+    }
+  }
+
+  /// Runs [hook] with the committed paths after a raw `done` emission and
+  /// before the hotspot teardown. Failing, throwing or hanging hooks never
+  /// block the transfer or change the returned paths; one content-free log
+  /// line records only the error type.
+  Future<void> _runBeforeTeardown(
+    BeforeTeardownHook? hook,
+    List<String> committedPaths,
+  ) async {
+    if (hook == null) return;
+    try {
+      await hook(committedPaths).timeout(beforeTeardownTimeout);
+    } catch (e) {
+      _log('beforeTeardown hook failed: ${e.runtimeType}');
     }
   }
 
@@ -1021,12 +1057,14 @@ class WifiExportService {
 
   /// Continue the interrupted batch using the endpoint from this session's
   /// [openSoftAp]. Fails without requests when no endpoint is known.
-  Future<List<String>> continuePendingBatch() async {
+  Future<List<String>> continuePendingBatch({
+    BeforeTeardownHook? beforeTeardown,
+  }) async {
     final endpoint = _progress.endpoint;
     if (endpoint == null) {
       throw WifiExportFailure(softApTimeoutMessage);
     }
-    return continuePendingBatchTo(endpoint);
+    return continuePendingBatchTo(endpoint, beforeTeardown: beforeTeardown);
   }
 
   /// Continue the interrupted batch against an explicit [endpoint].
@@ -1036,6 +1074,7 @@ class WifiExportService {
   Future<List<String>> continuePendingBatchTo(
     WifiEndpoint endpoint, {
     bool useSsl = true,
+    BeforeTeardownHook? beforeTeardown,
   }) async {
     final runEpoch = _cancelEpoch;
     final pending = _openSoftApTransferToken;
@@ -1064,6 +1103,7 @@ class WifiExportService {
         files: [for (final item in plan.items) item.entry],
         useSsl: useSsl,
         sessionToken: token,
+        beforeTeardown: beforeTeardown,
       );
     } finally {
       if (!handedOff) {
@@ -1097,6 +1137,49 @@ class WifiExportService {
     _discardedEpoch = null;
     await journal.clear().timeout(_journalIoTimeout);
     if (_planEpoch == epoch) _discardedEpoch = epoch;
+  }
+
+  /// Rebinds a persisted journal owned by [from] to [to]; returns whether it
+  /// rewrote.
+  Future<bool> migrateJournalDeviceId({
+    required String from,
+    required String to,
+  }) async {
+    if (from.isEmpty) {
+      throw ArgumentError.value(from, 'from', 'must not be empty');
+    }
+    if (to.isEmpty) {
+      throw ArgumentError.value(to, 'to', 'must not be empty');
+    }
+    if (from == to) return false;
+    return _serializeJournal(() async {
+      try {
+        final epoch = _planEpoch;
+        final source = _plan ?? await _loadJournalRaw();
+        if (epoch != _planEpoch) return false;
+        if (source == null || source.deviceId != from) return false;
+        final rewritten = WifiExportPlan(
+          targetDir: source.targetDir,
+          items: source.items,
+          deviceId: to,
+        );
+        await _writeJournalRaw(rewritten);
+        if (epoch != _planEpoch) {
+          // A discard landed while this write was in flight: never restore
+          // the discarded plan; remove the journal the stale write recreated
+          // when the discard is still the latest plan boundary.
+          if (_discardedEpoch == _planEpoch && _plan == null) {
+            await _clearJournalRawQuiet();
+          }
+          return false;
+        }
+        if (_plan == null || identical(_plan, source)) _plan = rewritten;
+        return true;
+      } catch (_) {
+        // _loadJournalRaw / _writeJournalRaw already logged one line.
+        return false;
+      }
+    });
   }
 
   /// Poll for the device SoftAP until [probe] reports it is reachable.

@@ -1021,7 +1021,7 @@ extension _RecorderControllerLocalFactsScan on RecorderController {
         if (outcome == _LocalScanOutcome.listed) {
           scanFacts = await _buildScanFacts(scan);
           if (stopped()) return false;
-          if (_currentDeviceId != null && _exportIndexSettledForAdoption()) {
+          if (_currentOwnershipId != null && _exportIndexSettledForAdoption()) {
             final adoptPaths = <String>[];
             for (final path in exportedPaths) {
               final lookup = _localFactsPathOf(path);

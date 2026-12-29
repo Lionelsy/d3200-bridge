@@ -23,6 +23,7 @@ import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/export_catalog.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
+import 'package:anker_recorder/state/wifi_export_outcome.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -585,7 +586,12 @@ void main() {
       expect(paths, isEmpty);
       expect(controller.wifiExportSavedPaths, isEmpty);
       expect(controller.wifiExportRejectedPaths, ['$id.opus.bin']);
-      expect(controller.errorMessage, '未通过完整性校验，请重新导出。');
+      expect(controller.errorMessage, '文件未能保存到本机，请重新导出。');
+      expect(controller.exportProgress.error, '文件未能保存到本机，请重新导出。');
+      expect(
+        controller.wifiExportFileOutcomes.single.status,
+        WifiExportFileStatus.missingOrUnusable,
+      );
       expect(controller.exportProgress.phase, ExportPhase.error);
       expect(File(p.join(_exports.path, '$id.wav')).existsSync(), isFalse);
     });
@@ -856,6 +862,7 @@ class _FakeWifi extends WifiExportService {
     required WifiEndpoint endpoint,
     required List<OfflineFileEntry> files,
     bool useSsl = true,
+    BeforeTeardownHook? beforeTeardown,
   }) async => rawPaths;
 
   Future<void> close() => _progress.close();

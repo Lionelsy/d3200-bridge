@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../l10n/app_l10n.dart';
 import '../../protocol/models.dart';
+import '../../state/device_identity.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
 import 'connect_onboarding.dart';
@@ -16,10 +17,7 @@ bool _isLocalBoundDevice(RecorderController c, ScannedDevice d) {
   if (!c.bound) return false;
   final saved = c.lastKnownDevice;
   if (saved == null) return false;
-  if (d.id == saved.id) return true;
-  return saved.macAddress != null &&
-      saved.macAddress!.isNotEmpty &&
-      d.macAddress == saved.macAddress;
+  return sameRecorderDevice(d, saved);
 }
 
 /// Last four MAC digits, falling back to the last four device-id characters.

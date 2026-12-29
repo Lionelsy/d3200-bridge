@@ -396,6 +396,31 @@ class TakeIdentityStore {
     return true;
   }
 
+  /// Rewrites deviceSerial [from] -> [to] on every take row; returns the count
+  /// changed.
+  int migrateDeviceSerial({required String from, required String to}) {
+    if (from.isEmpty) {
+      throw ArgumentError.value(from, 'from', 'must not be empty');
+    }
+    if (to.isEmpty) {
+      throw ArgumentError.value(to, 'to', 'must not be empty');
+    }
+    if (from == to) return 0;
+    if (!enabled || !_loaded || _loadFailed) return 0;
+    var changed = 0;
+    for (var i = 0; i < _takes.length; i++) {
+      final take = _takes[i];
+      if (take.deviceSerial != from) continue;
+      _takes[i] = take.copyWith(deviceSerial: to);
+      changed++;
+    }
+    if (changed == 0) return 0;
+    _rebuildIndex();
+    _revision++;
+    _scheduleWrite();
+    return changed;
+  }
+
   /// Rolls a committed `stopping` App identity back to the pre-stop phase
   /// after the App stop write failed.
   ///

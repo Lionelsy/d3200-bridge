@@ -535,6 +535,7 @@ class _FakeWifi extends WifiExportService {
     required WifiEndpoint endpoint,
     required List<OfflineFileEntry> files,
     bool useSsl = true,
+    BeforeTeardownHook? beforeTeardown,
   }) async {
     final failure = transferError;
     if (failure != null) throw failure;

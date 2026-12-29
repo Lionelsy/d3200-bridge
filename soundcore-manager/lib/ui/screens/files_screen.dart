@@ -16,6 +16,7 @@ import '../../protocol/models.dart';
 import '../../state/export_catalog.dart';
 import '../../state/file_library.dart';
 import '../../state/recorder_controller.dart';
+import '../../state/wifi_export_outcome.dart';
 import '../../state/storage_summary.dart';
 import '../../state/transcript_text.dart';
 import '../home/auto_delete_notice.dart';
@@ -345,6 +346,7 @@ class _FilesBodyState extends State<FilesBody>
                         onSortChanged: (sort) =>
                             setState(() => _deviceSort = sort),
                         onSelect: widget.onSelect,
+                        onShowLocalTab: () => _tabs.animateTo(0),
                         highlightFileId: widget.highlightReference?.fileId,
                       ),
                     ),

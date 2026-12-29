@@ -224,7 +224,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
       // device-key take (or a resumed device transport) that appears in either
       // window must never receive our start command on top of it.
       final idleEpoch = _connectionEpoch;
-      final idleDeviceId = _currentDeviceId;
+      final idleDeviceId = _currentOwnershipId;
       final idleReportedFileId = _deviceReportedFileId;
       final idleTakeMayBeOpen = deviceTakeMayBeOpen;
       final takeStartWindow = deviceRecording == false;
@@ -456,7 +456,9 @@ extension _RecorderControllerRecordingTake on RecorderController {
         !connected ||
         !_ble.isConnected ||
         _connectionEpoch != idleEpoch ||
-        _currentDeviceId != idleDeviceId ||
+        // The owner key of the same unit can move from its raw id to its MAC
+        // while the drain or the journal flush awaited; that is not a switch.
+        !_ownershipIdsMatch(idleDeviceId, _currentOwnershipId) ||
         _deviceReportedFileId != idleReportedFileId ||
         (!idleTakeMayBeOpen && deviceTakeMayBeOpen);
     if (!deviceBusy && !wifiExportBlocked && !lostIdle) return false;
@@ -509,7 +511,9 @@ extension _RecorderControllerRecordingTake on RecorderController {
   }
 
   void _markAppDeviceTakeOpen({String? deviceId}) {
-    _appDeviceTakeOpenDevices.add(deviceId ?? _currentDeviceId);
+    _appDeviceTakeOpenDevices.add(
+      _ownershipIdForRawId(deviceId ?? _currentOwnershipId),
+    );
   }
 
   void _clearAppDeviceTakeOpen() {
@@ -518,15 +522,14 @@ extension _RecorderControllerRecordingTake on RecorderController {
 
   /// A stop proof from another device must not clear this device's latch.
   void _clearAppDeviceTakeOpenForCurrentDevice() {
-    _appDeviceTakeOpenDevices.remove(_currentDeviceId);
-    _appDeviceTakeOpenDevices.remove(null);
+    _clearTakeLatchForCurrentDevice(_appDeviceTakeOpenDevices);
   }
 
   _StartAckGate _openStartAckGate({required bool isResume}) {
     final gate = _StartAckGate(
       isResume: isResume,
       generation: ++_startAckGeneration,
-      deviceId: _currentDeviceId,
+      deviceId: _currentOwnershipId,
     );
     _startAckGate = gate;
     return gate;
@@ -552,7 +555,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
         sent ||
         (gate.wireStarted && (gate.linkDropped || _wireBroken));
     if (!mayHaveReachedDevice) return;
-    _markAppDeviceTakeOpen(deviceId: gate.deviceId ?? _currentDeviceId);
+    _markAppDeviceTakeOpen(deviceId: gate.deviceId ?? _currentOwnershipId);
   }
 
   /// Closes the gate after a constraining status-0 for a start.
@@ -697,8 +700,7 @@ extension _RecorderControllerRecordingTake on RecorderController {
     if (status == 0) {
       final appTakeOwnerMatches =
           _appDeviceTakeOpenDevices.isEmpty ||
-          _appDeviceTakeOpenDevices.contains(null) ||
-          _appDeviceTakeOpenDevices.contains(_currentDeviceId);
+          _takeLatchHoldsForCurrentDevice(_appDeviceTakeOpenDevices);
       _clearAppDeviceTakeOpenForCurrentDevice();
       if (appTakeOwnerMatches) _pausedAppTakeMemo = null;
       _clearDeviceTakeMayBeOpenForCurrentDevice();

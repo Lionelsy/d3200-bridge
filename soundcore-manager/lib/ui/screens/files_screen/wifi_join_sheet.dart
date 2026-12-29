@@ -45,7 +45,11 @@ Future<void> _openWifiSettingsFrom(BuildContext context) async {
 /// itself so the one-click notice, manual-switch and cancel controls are
 /// available during the very first automatic join (which can take tens of
 /// seconds).
-Future<void> startWifiExport(BuildContext context, RecorderController c) async {
+Future<void> startWifiExport(
+  BuildContext context,
+  RecorderController c, {
+  VoidCallback? onViewLocalRecordings,
+}) async {
   if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
@@ -61,14 +65,20 @@ Future<void> startWifiExport(BuildContext context, RecorderController c) async {
         top: Radius.circular(AppRadius.popover),
       ),
     ),
-    builder: (ctx) => _WifiJoinSheet(controller: c),
+    builder: (ctx) => _WifiJoinSheet(
+      controller: c,
+      onViewLocalRecordings: onViewLocalRecordings,
+    ),
   );
 }
 
 class _WifiJoinSheet extends StatefulWidget {
-  const _WifiJoinSheet({required this.controller});
+  const _WifiJoinSheet({required this.controller, this.onViewLocalRecordings});
 
   final RecorderController controller;
+
+  /// Switches the library to the local exports tab from the result footer.
+  final VoidCallback? onViewLocalRecordings;
 
   @override
   State<_WifiJoinSheet> createState() => _WifiJoinSheetState();
@@ -80,14 +90,16 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
   bool _reachable = false;
   bool _probing = true;
   bool _autoStarted = false;
-
-  /// True after an attempt finished without a verified, non-empty save set.
-  /// The sheet stays open and its primary action becomes 「关闭」 so a failed
-  /// all-rejected transfer can never look like the old "导出完成" path.
-  bool _attemptFailed = false;
   bool _manualExpanded = false;
-  bool _completedStage = false;
   int _waitGeneration = 0;
+
+  /// True once the attempt reached a terminal result (success with a network
+  /// stage, partial result or failure); the sheet then renders the staged
+  /// result tree instead of the join/transfer stages.
+  bool _showResult = false;
+
+  /// Whether the result's file diagnostics list is expanded.
+  bool _detailsExpanded = false;
 
   @override
   void initState() {
@@ -147,8 +159,6 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
     _autoStarted = true;
     setState(() {
       _running = true;
-      _attemptFailed = false;
-      _completedStage = false;
       _probing = false;
     });
     final c = widget.controller;
@@ -158,33 +168,18 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
       if (!mounted) return;
       setState(() {
         _running = false;
-        _attemptFailed = true;
+        _showResult = true;
+        _detailsExpanded = false;
       });
       return;
     }
     if (!mounted) return;
-    // Only the controller's verified list counts as success. A raw `done`
-    // phase with zero verified paths (every file rejected, or a transfer
-    // failure) must keep the sheet open with its error visible.
-    final saved = c.wifiExportSavedPaths;
-    final stage = c.exportProgress.autoJoinStage;
-    final hasStage =
-        stage == WifiAutoJoinStage.attention ||
-        stage == WifiAutoJoinStage.restored ||
-        stage == WifiAutoJoinStage.left;
-    if (c.wifiExportVerified && saved.isNotEmpty && hasStage) {
-      setState(() {
-        _running = false;
-        _completedStage = true;
-        _attemptFailed = false;
-      });
-      return;
-    }
-    if (c.wifiExportVerified && saved.isNotEmpty) {
+    final s = c.wifiExportResultSummary;
+    if (s.kind == WifiExportResultKind.allSaved && s.networkStage == null) {
       Navigator.of(context).pop();
       final savedText = c.connected
-          ? context.l10n.wifiSheetSavedCount(saved.length)
-          : context.l10n.wifiSheetSavedCountBle(saved.length);
+          ? context.l10n.wifiSheetSavedCount(s.savedCount)
+          : context.l10n.wifiSheetSavedCountBle(s.savedCount);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -195,30 +190,32 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
         );
       return;
     }
-    // Leave _autoStarted set: the automatic start must not retry underneath
-    // the error card.
+    if (s.kind == WifiExportResultKind.none &&
+        c.exportProgress.phase == ExportPhase.idle) {
+      setState(() => _running = false);
+      return;
+    }
     setState(() {
       _running = false;
-      _attemptFailed = true;
+      _showResult = true;
+      _detailsExpanded = false;
     });
-    // The inline error card below is easy to miss (esp. on an auto-fired
-    // attempt the user didn't watch) — a toast makes the failure obvious.
-    final message = c.exportProgress.error ?? c.errorMessage;
-    if (message != null && message.isNotEmpty) {
-      final colors = context.appColors;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              message,
-              style: TextStyle(color: colors.danger),
-            ),
-            backgroundColor: colors.dangerFill,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-    }
+  }
+
+  Future<void> _restartSession() async {
+    if (_running) return;
+    _waitGeneration++;
+    setState(() {
+      _beginning = true;
+      _running = false;
+      _reachable = false;
+      _probing = true;
+      _autoStarted = false;
+      _manualExpanded = false;
+      _showResult = false;
+      _detailsExpanded = false;
+    });
+    await _startSession();
   }
 
   Future<void> _openWifiSettings() => _openWifiSettingsFrom(context);
@@ -251,44 +248,133 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Future<void> _copyDiagnostics(
+    AppLocalizations l,
+    WifiExportResultSummary s,
+  ) async {
+    await Clipboard.setData(ClipboardData(text: _wifiDiagnosticsBlock(l, s)));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(l.wifiResultDiagnosticsCopied)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
     final c = context.watch<RecorderController>();
     final p = c.exportProgress;
+    final leaving = p.phase == ExportPhase.leaving;
+    final verifying = !_showResult && c.wifiExportVerifying;
+    final transferring =
+        !_showResult &&
+        !leaving &&
+        !verifying &&
+        (_running ||
+            p.phase == ExportPhase.connectingWs ||
+            p.phase == ExportPhase.transferring);
+    final joining =
+        !_showResult &&
+        !leaving &&
+        !verifying &&
+        !transferring &&
+        (_beginning ||
+            (p.phase == ExportPhase.awaitJoin &&
+                (p.autoJoinStage == WifiAutoJoinStage.starting ||
+                    p.autoJoinStage == WifiAutoJoinStage.joining)));
+    final showManual =
+        !_showResult &&
+        !leaving &&
+        !verifying &&
+        !transferring &&
+        (!joining || _manualExpanded);
+
+    final live = c.wifiExportResultSummary;
+    final WifiExportResultSummary? summary = !_showResult
+        ? null
+        : live.kind != WifiExportResultKind.none
+        ? live
+        : (p.phase == ExportPhase.idle
+              ? null
+              : WifiExportResultSummary.unverifiedFailure(
+                  progress: p,
+                  restoreUnconfirmed: c.wifiHotspotRestoreUnconfirmed,
+                  errorMessage: c.errorMessage,
+                ));
+
+    final padding = EdgeInsets.only(
+      left: 20,
+      right: 20,
+      top: 16,
+      bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+    );
+
+    if (_showResult) {
+      return Padding(
+        padding: padding,
+        child: summary == null
+            ? const SizedBox.shrink()
+            : _buildResult(context, l, context.appColors, c, summary),
+      );
+    }
+
     final ssid = p.ssid ?? '—';
     final password = p.password ?? '—';
     final ep = p.endpoint;
-    final stage = p.autoJoinStage;
-    final leaving = p.phase == ExportPhase.leaving;
-    final joining =
-        _beginning ||
-        (p.phase == ExportPhase.awaitJoin &&
-            (stage == WifiAutoJoinStage.starting ||
-                stage == WifiAutoJoinStage.joining));
-    final attention =
-        stage == WifiAutoJoinStage.attention || _completedStage;
-    final transferring =
-        _running ||
-        p.phase == ExportPhase.connectingWs ||
-        p.phase == ExportPhase.transferring;
-    final verified = c.wifiExportVerified;
-    final saved = c.wifiExportSavedPaths;
-    final rejected = c.wifiExportRejectedPaths;
-    // Only a verified, non-empty save set is success. Everything else that
-    // came back from an attempt keeps this sheet open with a close action.
-    final failure = _attemptFailed && !transferring;
-    final showManual =
-        !transferring &&
-        !leaving &&
-        !attention &&
-        !_completedStage &&
-        (!joining || _manualExpanded);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final transferValue = p.phase == ExportPhase.transferring
         ? p.batchFraction
         : null;
 
+    if (verifying) {
+      return Padding(
+        padding: padding,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                l.wifiSheetTitleVerifying,
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                key: const ValueKey('wifi-join-verifying'),
+                children: [
+                  SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: reduceMotion
+                        ? Icon(
+                            Icons.hourglass_top_rounded,
+                            size: 13,
+                            color: context.appColors.accent,
+                          )
+                        : CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: context.appColors.accent,
+                          ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      l.wifiSheetVerifyingDetail,
+                      style: AppType.body.copyWith(
+                        color: context.appColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final verified = c.wifiExportVerified;
+    final saved = c.wifiExportSavedPaths;
     return Padding(
       padding: EdgeInsets.only(
         left: 20,
@@ -309,37 +395,35 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                   : l.wifiSheetTitle,
               style: Theme.of(context).textTheme.headlineMedium,
             ),
-            const SizedBox(height: 12),
-            // Step checklist
-            _ExportStep(
-              index: 1,
-              title: l.wifiSheetStep1Title,
-              done: true,
-            ),
-            _ExportStep(
-              index: 2,
-              title: _probing
-                  ? l.wifiSheetStep2Probing
-                  : _reachable
-                  ? l.wifiSheetStep2Connected
-                  : l.wifiSheetStep2Manual,
-              done: _reachable || transferring,
-              active: _probing && !transferring,
-            ),
-            _ExportStep(
-              index: 3,
-              title: transferring
-                  ? (p.message.isNotEmpty
-                        ? p.message
-                        : l.wifiSheetStep3TransferringFallback)
-                  : l.wifiSheetStep3Title,
-              // Green only when the controller verified real saved files. A
-              // raw `done` (all rejected / partial) must not look finished.
-              done: verified && saved.isNotEmpty,
-              active: transferring,
-              last: true,
-            ),
-            const SizedBox(height: 12),
+            if (!leaving) ...[
+              const SizedBox(height: 12),
+              // Step checklist
+              _ExportStep(index: 1, title: l.wifiSheetStep1Title, done: true),
+              _ExportStep(
+                index: 2,
+                title: _probing
+                    ? l.wifiSheetStep2Probing
+                    : _reachable
+                    ? l.wifiSheetStep2Connected
+                    : l.wifiSheetStep2Manual,
+                done: _reachable || transferring,
+                active: _probing && !transferring,
+              ),
+              _ExportStep(
+                index: 3,
+                title: transferring
+                    ? (p.message.isNotEmpty
+                          ? p.message
+                          : l.wifiSheetStep3TransferringFallback)
+                    : l.wifiSheetStep3Title,
+                // Green only when the controller verified real saved files. A
+                // raw `done` (all rejected / partial) must not look finished.
+                done: verified && saved.isNotEmpty,
+                active: transferring,
+                last: true,
+              ),
+              const SizedBox(height: 12),
+            ],
             if (!transferring && !leaving && p.message.isNotEmpty) ...[
               Column(
                 key: const ValueKey('wifi-join-status'),
@@ -374,7 +458,9 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
               ),
               const SizedBox(height: 8),
               Text(
-                l.wifiSheetJoiningHotspot,
+                _beginning
+                    ? l.wifiSheetPreparingHotspot
+                    : l.wifiSheetJoiningHotspot,
                 style: TextStyle(
                   color: context.appColors.textPrimary,
                   fontSize: 13,
@@ -534,41 +620,6 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 ),
               ),
             ],
-            if (_completedStage) ...[
-              const SizedBox(height: 12),
-              Row(
-                key: const ValueKey('wifi-join-network-status'),
-                children: [
-                  Icon(
-                    stage == WifiAutoJoinStage.attention
-                        ? Icons.warning_amber_rounded
-                        : Icons.check_circle_rounded,
-                    color: stage == WifiAutoJoinStage.attention
-                        ? context.appColors.amber
-                        : context.appColors.mint,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      stage == WifiAutoJoinStage.attention
-                          ? (c.wifiHotspotRestoreUnconfirmed
-                                ? l.wifiSheetNetworkAttentionRestore
-                                : l.wifiSheetNetworkAttention)
-                          : stage == WifiAutoJoinStage.restored
-                          ? l.wifiSheetNetworkRestored
-                          : l.wifiSheetNetworkLeftHotspot,
-                      style: TextStyle(
-                        color: stage == WifiAutoJoinStage.attention
-                            ? context.appColors.amber
-                            : context.appColors.mint,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
             if (transferring) ...[
               const SizedBox(height: 12),
               if (!reduceMotion || transferValue != null)
@@ -601,35 +652,6 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 ),
               ],
             ],
-            if (p.error != null) ...[
-              const SizedBox(height: 12),
-              InlineBanner(
-                key: const ValueKey('wifi-export-error'),
-                message: p.error!,
-                maxLines: 4,
-              ),
-            ] else if (failure) ...[
-              const SizedBox(height: 12),
-              InlineBanner(
-                key: const ValueKey('wifi-export-error'),
-                message: l.wifiSheetExportFailedNoFiles,
-                maxLines: 4,
-              ),
-            ],
-            if (rejected.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                l.wifiSheetIntegrityFailed(
-                  rejected.join(l.wifiSheetRejectedListSeparator),
-                ),
-                key: const ValueKey('wifi-export-rejected'),
-                style: TextStyle(
-                  color: context.appColors.coral,
-                  fontSize: 12,
-                  height: 1.4,
-                ),
-              ),
-            ],
             const SizedBox(height: 16),
             if (leaving)
               AccentButton(
@@ -639,53 +661,6 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
                 color: context.appColors.textMuted,
                 wrapLabel: true,
                 onPressed: () => Navigator.of(context).pop(),
-              )
-            else if (_completedStage) ...[
-              if (stage == WifiAutoJoinStage.attention) ...[
-                AccentButton(
-                  key: const ValueKey('wifi-join-retry-leave'),
-                  label: l.wifiSheetRetryLeave,
-                  icon: Icons.refresh_rounded,
-                  wrapLabel: true,
-                  onPressed: () async {
-                    await c.retryWifiHotspotCleanup();
-                    if (!mounted) return;
-                    setState(() {});
-                  },
-                ),
-                const SizedBox(height: 8),
-                AccentButton(
-                  label: l.wifiSheetOpenWifiSettings,
-                  icon: Icons.settings_rounded,
-                  filled: false,
-                  wrapLabel: true,
-                  onPressed: _openWifiSettings,
-                ),
-                const SizedBox(height: 8),
-              ],
-              AccentButton(
-                key: const ValueKey('wifi-export-close'),
-                label: l.commonClose,
-                icon: Icons.close_rounded,
-                filled: false,
-                color: context.appColors.textMuted,
-                wrapLabel: true,
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ] else if (failure)
-              AccentButton(
-                key: const ValueKey('wifi-export-close'),
-                label: l.commonClose,
-                icon: Icons.close_rounded,
-                color: context.appColors.textMuted,
-                wrapLabel: true,
-                onPressed: () {
-                  // Nothing verified was saved: drop the failed session state
-                  // before leaving so the Files banner does not keep showing a
-                  // dead transfer.
-                  c.clearExportState();
-                  Navigator.of(context).pop();
-                },
               )
             else ...[
               if (!joining &&
@@ -738,6 +713,493 @@ class _WifiJoinSheetState extends State<_WifiJoinSheet> {
       ),
     );
   }
+
+  Widget _buildResult(
+    BuildContext context,
+    AppLocalizations l,
+    AppThemeColors colors,
+    RecorderController c,
+    WifiExportResultSummary s,
+  ) {
+    final reasons = _wifiResultReasonLines(l, s);
+    final nextStep = _wifiResultNextStep(l, s);
+    final networkLine = _wifiResultNetworkLine(l, s);
+    final networkTone = _wifiResultNetworkTone(s);
+    final netColor = _wifiResultToneColor(colors, networkTone);
+    final netIcon = _wifiResultToneIcon(networkTone);
+    final footerButtons = <Widget>[
+      AccentButton(
+        key: const ValueKey('wifi-export-close'),
+        label: l.commonClose,
+        icon: Icons.close_rounded,
+        filled: false,
+        color: colors.textMuted,
+        height: AppLayout.controlMd,
+        expand: false,
+        wrapLabel: true,
+        onPressed: () {
+          if (s.kind == WifiExportResultKind.failed) {
+            c.clearExportState();
+            Navigator.of(context).pop();
+          } else {
+            Navigator.of(context).pop();
+          }
+        },
+      ),
+      if (s.networkStage == WifiAutoJoinStage.attention)
+        AccentButton(
+          key: const ValueKey('wifi-join-retry-leave'),
+          label: l.wifiSheetRetryLeave,
+          icon: Icons.refresh_rounded,
+          filled: false,
+          height: AppLayout.controlMd,
+          expand: false,
+          wrapLabel: true,
+          onPressed: () async {
+            await c.retryWifiHotspotCleanup();
+            if (mounted) setState(() {});
+          },
+        )
+      else if (s.retryable &&
+          c.connected &&
+          c.files.isNotEmpty &&
+          !c.isExporting &&
+          !c.isWifiExportSession)
+        AccentButton(
+          key: const ValueKey('wifi-export-retry'),
+          label: l.wifiSheetRetryExport,
+          icon: Icons.refresh_rounded,
+          filled: false,
+          height: AppLayout.controlMd,
+          expand: false,
+          wrapLabel: true,
+          onPressed: _restartSession,
+        ),
+      AccentButton(
+        key: const ValueKey('wifi-export-view-local'),
+        label: l.wifiResultViewLocal,
+        icon: Icons.folder_open_rounded,
+        filled: true,
+        height: AppLayout.controlMd,
+        expand: false,
+        wrapLabel: true,
+        onPressed: () {
+          Navigator.of(context).pop();
+          widget.onViewLocalRecordings?.call();
+        },
+      ),
+    ];
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Flexible(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 480,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.8 * 0.5,
+                  ),
+                  child: SingleChildScrollView(
+                    key: const ValueKey('wifi-result-header-scroll'),
+                    child: Column(
+                      key: const ValueKey('wifi-result-header'),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              _wifiResultToneIcon(s.tone),
+                              size: 22,
+                              color: _wifiResultToneColor(colors, s.tone),
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                _wifiResultTitle(l, s),
+                                key: const ValueKey('wifi-result-title'),
+                                style: AppType.pageTitle.copyWith(
+                                  fontSize: 17,
+                                  height: 22 / 17,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        Text(
+                          _wifiResultConclusion(l, s),
+                          key: const ValueKey('wifi-join-status'),
+                          style: AppType.body.copyWith(
+                            fontWeight: FontWeight.w500,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        if (reasons.isNotEmpty || nextStep != null) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          Column(
+                            key: const ValueKey('wifi-export-error'),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final line in reasons)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: AppSpacing.xs,
+                                  ),
+                                  child: Text(
+                                    line,
+                                    style: AppType.body.copyWith(
+                                      color: colors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              if (nextStep != null)
+                                Text(
+                                  nextStep,
+                                  style: AppType.body.copyWith(
+                                    color: colors.textSecondary,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (networkLine != null) ...[
+                          const SizedBox(height: AppSpacing.md),
+                          Row(
+                            key: const ValueKey('wifi-join-network-status'),
+                            children: [
+                              Icon(netIcon, size: 16, color: netColor),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  networkLine,
+                                  style: TextStyle(
+                                    color: netColor,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                if (s.hasDiagnostics) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      key: const ValueKey('wifi-result-middle'),
+                      child: _buildDiagnostics(l, colors, s),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.lg),
+                Wrap(
+                  key: const ValueKey('wifi-result-footer'),
+                  alignment: WrapAlignment.end,
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  children: footerButtons,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDiagnostics(
+    AppLocalizations l,
+    AppThemeColors colors,
+    WifiExportResultSummary s,
+  ) {
+    final detail = AppType.secondary.copyWith(height: 17 / 12);
+    return Column(
+      key: const ValueKey('wifi-export-rejected'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const ValueKey('wifi-result-details-toggle'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, AppLayout.controlMd),
+              foregroundColor: colors.accent,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+            ),
+            onPressed: () =>
+                setState(() => _detailsExpanded = !_detailsExpanded),
+            icon: Icon(
+              _detailsExpanded
+                  ? Icons.expand_more_rounded
+                  : Icons.chevron_right_rounded,
+              size: 18,
+            ),
+            label: Text(
+              l.wifiResultDetailsToggle(s.diagnostics.length),
+              style: AppType.body.copyWith(
+                fontWeight: FontWeight.w500,
+                color: colors.accent,
+              ),
+            ),
+          ),
+        ),
+        if (_detailsExpanded) ...[
+          ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxHeight: AppLayout.resultScrollMaxHeight,
+            ),
+            child: SingleChildScrollView(
+              key: const ValueKey('wifi-result-details-list'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          l.wifiResultDetailsColumnFile,
+                          style: AppType.meta.copyWith(color: colors.textMuted),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Flexible(
+                        child: Text(
+                          l.wifiResultDetailsColumnStatus,
+                          textAlign: TextAlign.right,
+                          style: AppType.meta.copyWith(color: colors.textMuted),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Divider(height: AppSpacing.sm, color: colors.border),
+                  for (var i = 0; i < s.diagnostics.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppSpacing.xs,
+                      ),
+                      child: Row(
+                        key: ValueKey('wifi-result-details-row-$i'),
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              s.diagnostics[i].fileName,
+                              style: detail.copyWith(color: colors.textPrimary),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Flexible(
+                            child: Text(
+                              _wifiResultStatusLabel(
+                                l,
+                                s.diagnostics[i].status,
+                              ),
+                              textAlign: TextAlign.right,
+                              style: detail.copyWith(
+                                color: _wifiResultStatusColor(
+                                  colors,
+                                  s.diagnostics[i].status,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Align(
+            alignment: Alignment.centerRight,
+            child: AccentButton(
+              key: const ValueKey('wifi-result-copy-diagnostics'),
+              label: l.wifiResultCopyDiagnostics,
+              icon: Icons.copy_rounded,
+              filled: false,
+              height: AppLayout.controlMd,
+              expand: false,
+              wrapLabel: true,
+              onPressed: () => _copyDiagnostics(l, s),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+String _wifiResultTitle(AppLocalizations l, WifiExportResultSummary s) {
+  switch (s.kind) {
+    case WifiExportResultKind.allSaved:
+      return l.wifiResultTitleSaved;
+    case WifiExportResultKind.partial:
+      return s.unsavedCount > 0
+          ? l.wifiResultTitlePartial
+          : l.wifiResultTitleSaved;
+    case WifiExportResultKind.failed:
+      return s.hasOwnershipUnconfirmed
+          ? l.wifiResultTitleNotConfirmed
+          : l.libraryExportIncomplete;
+    case WifiExportResultKind.none:
+      return '';
+  }
+}
+
+String _wifiResultConclusion(AppLocalizations l, WifiExportResultSummary s) {
+  switch (s.kind) {
+    case WifiExportResultKind.allSaved:
+      return l.wifiResultSummarySaved(s.savedCount);
+    case WifiExportResultKind.partial:
+      return s.unsavedCount > 0
+          ? l.wifiResultSummaryPartial(s.savedCount, s.unsavedCount)
+          : l.wifiResultSummarySaved(s.savedCount);
+    case WifiExportResultKind.failed:
+      if (s.hasOwnershipUnconfirmed) {
+        return s.hasIntegrityFailure || s.hasMissingOrUnusable
+            ? l.wifiResultSummaryMixed(s.unsavedCount)
+            : l.wifiResultSummaryNotConfirmed(
+                s.countOf(WifiExportFileStatus.ownershipUnconfirmed),
+              );
+      }
+      return l.wifiResultSummaryNoneSaved;
+    case WifiExportResultKind.none:
+      return '';
+  }
+}
+
+List<String> _wifiResultReasonLines(
+  AppLocalizations l,
+  WifiExportResultSummary s,
+) {
+  final lines = <String>[
+    if (s.countOf(WifiExportFileStatus.integrityFailed) > 0)
+      l.wifiResultReasonIntegrityFailed(
+        s.countOf(WifiExportFileStatus.integrityFailed),
+      ),
+    if (s.countOf(WifiExportFileStatus.wavConversionFailed) > 0)
+      l.wifiResultReasonWavConversionFailed(
+        s.countOf(WifiExportFileStatus.wavConversionFailed),
+      ),
+    if (s.countOf(WifiExportFileStatus.ownershipUnconfirmed) > 0)
+      l.wifiResultReasonOwnershipUnconfirmed(
+        s.countOf(WifiExportFileStatus.ownershipUnconfirmed),
+      ),
+    if (s.countOf(WifiExportFileStatus.missingOrUnusable) > 0)
+      l.wifiResultReasonMissingOrUnusable(
+        s.countOf(WifiExportFileStatus.missingOrUnusable),
+      ),
+  ];
+  if (s.kind == WifiExportResultKind.failed && s.diagnostics.isEmpty) {
+    lines.add(s.detailText ?? l.wifiSheetExportFailedNoFiles);
+  }
+  return lines;
+}
+
+String? _wifiResultNextStep(AppLocalizations l, WifiExportResultSummary s) {
+  switch (s.nextStep) {
+    case WifiExportNextStep.none:
+      return null;
+    case WifiExportNextStep.retryExport:
+      return l.wifiResultNextStepRetry;
+    case WifiExportNextStep.checkLibrary:
+      return l.wifiResultNextStepCheckLibrary;
+    case WifiExportNextStep.originalsKept:
+      return l.wifiResultNextStepOriginalsKept;
+  }
+}
+
+String? _wifiResultNetworkLine(AppLocalizations l, WifiExportResultSummary s) {
+  switch (s.networkStage) {
+    case WifiAutoJoinStage.restored:
+      return l.wifiSheetNetworkRestored;
+    case WifiAutoJoinStage.left:
+      return l.wifiSheetNetworkLeftHotspot;
+    case WifiAutoJoinStage.attention:
+      return s.restoreUnconfirmed
+          ? l.wifiSheetNetworkAttentionRestore
+          : l.wifiSheetNetworkAttention;
+    case null:
+    case WifiAutoJoinStage.starting:
+    case WifiAutoJoinStage.joining:
+    case WifiAutoJoinStage.connected:
+    case WifiAutoJoinStage.leaving:
+    case WifiAutoJoinStage.restoring:
+      return null;
+  }
+}
+
+WifiExportResultTone _wifiResultNetworkTone(WifiExportResultSummary s) =>
+    s.networkStage == WifiAutoJoinStage.attention
+    ? WifiExportResultTone.caution
+    : WifiExportResultTone.success;
+
+IconData _wifiResultToneIcon(WifiExportResultTone tone) => switch (tone) {
+  WifiExportResultTone.success => Icons.check_circle_rounded,
+  WifiExportResultTone.caution => Icons.warning_amber_rounded,
+  WifiExportResultTone.error => Icons.error_outline_rounded,
+};
+
+Color _wifiResultToneColor(AppThemeColors colors, WifiExportResultTone tone) =>
+    switch (tone) {
+      WifiExportResultTone.success => colors.mint,
+      WifiExportResultTone.caution => colors.amber,
+      WifiExportResultTone.error => colors.coral,
+    };
+
+String _wifiResultStatusLabel(
+  AppLocalizations l,
+  WifiExportFileStatus status,
+) => switch (status) {
+  WifiExportFileStatus.integrityFailed => l.wifiResultStatusIntegrityFailed,
+  WifiExportFileStatus.wavConversionFailed =>
+    l.wifiResultStatusWavConversionFailed,
+  WifiExportFileStatus.ownershipUnconfirmed =>
+    l.wifiResultStatusOwnershipUnconfirmed,
+  WifiExportFileStatus.missingOrUnusable => l.wifiResultStatusMissingOrUnusable,
+};
+
+Color _wifiResultStatusColor(
+  AppThemeColors colors,
+  WifiExportFileStatus status,
+) => switch (status) {
+  WifiExportFileStatus.integrityFailed => colors.coral,
+  WifiExportFileStatus.missingOrUnusable => colors.coral,
+  WifiExportFileStatus.wavConversionFailed => colors.amber,
+  WifiExportFileStatus.ownershipUnconfirmed => colors.amber,
+};
+
+String _wifiDiagnosticsBlock(AppLocalizations l, WifiExportResultSummary s) {
+  final lines = <String>[
+    _wifiResultTitle(l, s),
+    _wifiResultConclusion(l, s),
+    ..._wifiResultReasonLines(l, s),
+  ];
+  final nextStep = _wifiResultNextStep(l, s);
+  if (nextStep != null) lines.add(nextStep);
+  final networkLine = _wifiResultNetworkLine(l, s);
+  if (networkLine != null) lines.add(networkLine);
+  for (final o in s.diagnostics) {
+    lines.add('${o.fileName}: ${_wifiResultStatusLabel(l, o.status)}');
+  }
+  return lines.join('\n');
 }
 
 class _ExportStep extends StatelessWidget {

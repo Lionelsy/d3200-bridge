@@ -730,12 +730,15 @@ class _FakeWifi extends WifiExportService {
     required WifiEndpoint endpoint,
     required List<OfflineFileEntry> files,
     bool useSsl = true,
+    BeforeTeardownHook? beforeTeardown,
   }) async {
     return rawPaths;
   }
 
   @override
-  Future<List<String>> continuePendingBatch() async {
+  Future<List<String>> continuePendingBatch({
+    BeforeTeardownHook? beforeTeardown,
+  }) async {
     continuePendingBatchCalls++;
     events.add('continuePendingBatch');
     final paths = rawPaths;
@@ -747,6 +750,7 @@ class _FakeWifi extends WifiExportService {
   Future<List<String>> continuePendingBatchTo(
     WifiEndpoint endpoint, {
     bool useSsl = true,
+    BeforeTeardownHook? beforeTeardown,
   }) async {
     continuePendingBatchToCalls++;
     return rawPaths;

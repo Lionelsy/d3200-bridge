@@ -19,7 +19,7 @@ extension _RecorderControllerFileTransport on RecorderController {
     }
     if (run.transportEpoch != _transportReportEpoch) return false;
     if (run.connectionEpoch != _connectionEpoch) return false;
-    if (run.deviceId != _currentDeviceId) return false;
+    if (!_ownershipMatchesCurrent(run.deviceId)) return false;
     if (run.requestedToken != _takeToken) return false;
 
     // Only a sink owned by *this* take may fast-path a page: a sink left
@@ -117,7 +117,7 @@ extension _RecorderControllerFileTransport on RecorderController {
   /// check are still merged into the inventory but mark the run suspect.
   bool _pageFitsCurrentTake(_FileListRun run, OfflineFileList list) {
     if (run.connectionEpoch != _connectionEpoch) return false;
-    if (run.deviceId != _currentDeviceId) return false;
+    if (!_ownershipMatchesCurrent(run.deviceId)) return false;
     if (run.transportEpoch != _transportReportEpoch) return false;
     if (run.requestedToken != _takeToken) return false;
     final live = _liveSinkOwnedByCurrentTake ? realtimeState.fileId : null;
@@ -488,7 +488,7 @@ extension _RecorderControllerFileTransport on RecorderController {
         generation: _fileListGeneration,
         startedAtElapsed: _deleteClock.elapsed,
         suspect: true,
-        deviceId: _currentDeviceId,
+        deviceId: _currentOwnershipId,
         connectionEpoch: _connectionEpoch,
       );
     }
@@ -520,7 +520,7 @@ extension _RecorderControllerFileTransport on RecorderController {
     final requestedToken = _takeToken;
     final requestedTransportEpoch = _transportReportEpoch;
     final requestedConnectionEpoch = _connectionEpoch;
-    final requestedDeviceId = _currentDeviceId;
+    final requestedDeviceId = _currentOwnershipId;
     // Serialise generation starts: two non-coalescing callers must each get
     // their own generation, not race into one or create two active runs.
     final previousStart = _fileListStartGate;
@@ -744,7 +744,7 @@ extension _RecorderControllerFileTransport on RecorderController {
         final unblocked = _pendingDeviceDeletes.values.any(
           (candidate) =>
               !candidate.deleteWritten &&
-              candidate.deviceId == _currentDeviceId &&
+              _ownershipMatchesCurrent(candidate.deviceId) &&
               _verifiedManifestFor(
                 candidate.fileId,
                 notBefore: candidate.finalizedAtElapsed,
@@ -921,8 +921,10 @@ extension _RecorderControllerFileTransport on RecorderController {
   }) {
     // Bind the pull's publish record and its verified-download record to the
     // device that owned this link: the active recorder can switch while a
-    // background pass is in flight.
-    final deviceId = _currentDeviceId;
+    // background pass is in flight. The captured key is resolved again when
+    // the pull finishes and by the publisher, so a same-raw-id MAC learn
+    // during the pull moves the record to the recorder's canonical key.
+    final deviceId = _currentOwnershipId;
     _blePull.deviceId = deviceId;
     final generation = ++_pullTransportGeneration;
     final future = _blePull.pullFile(
@@ -960,7 +962,9 @@ extension _RecorderControllerFileTransport on RecorderController {
     tracked.whenComplete(() {
       if (identical(_pullInFlight, tracked)) _pullInFlight = null;
     });
-    return future.then((path) => (path: path, deviceId: deviceId));
+    return future.then(
+      (path) => (path: path, deviceId: _ownershipIdForRawId(deviceId)),
+    );
   }
 
   /// Catch up completed recordings over BLE without interrupting the current

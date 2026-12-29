@@ -597,7 +597,7 @@ void main() {
   );
 
   testWidgets(
-    'Wi-Fi join sheet error SnackBar uses danger on dangerFill meeting WCAG AA >= 4.5:1 in Light and Dark',
+    'Wi-Fi join sheet result error text meets WCAG AA >= 4.5:1 in Light and Dark',
     (tester) async {
       for (final (label, theme, colors) in <(String, ThemeData, AppThemeColors)>[
         ('light', AppTheme.light, AppThemeColors.light),
@@ -626,19 +626,20 @@ void main() {
         await tester.tap(find.byKey(ValueKey('open-wifi-$label')));
         await tester.pumpAndSettle();
 
-        final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
-        expect(snackBar.backgroundColor, colors.dangerFill);
-        final contentText = snackBar.content as Text;
-        expect(contentText.data, 'Wi-Fi 导出失败');
-        expect(contentText.style?.color, colors.danger);
-        final ratio = _contrastRatio(
-          contentText.style!.color!,
-          snackBar.backgroundColor!,
+        expect(find.byType(SnackBar), findsNothing);
+        final reason = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('Wi-Fi 导出失败'),
         );
+        expect(reason, findsOneWidget);
+        final contentText = tester.widget<Text>(reason);
+        expect(contentText.style?.color, colors.textSecondary);
+        final ratio = _contrastRatio(colors.textSecondary, colors.bgElevated);
         expect(
           ratio,
           greaterThanOrEqualTo(4.5),
-          reason: '$label Wi-Fi error SnackBar contrast ${ratio.toStringAsFixed(2)} < 4.5',
+          reason:
+              '$label Wi-Fi error text contrast ${ratio.toStringAsFixed(2)} < 4.5',
         );
       }
     },

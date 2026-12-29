@@ -586,7 +586,7 @@ extension _RecorderControllerTakeIdentity on RecorderController {
     _deviceReportedFileId = fileId;
     if (transportEpoch != _transportReportEpoch) return;
     if (connectionEpoch != _connectionEpoch) return;
-    if (deviceId != _currentDeviceId) return;
+    if (!_ownershipMatchesCurrent(deviceId)) return;
     final boundAt = _takeBoundAtElapsed;
     if (boundAt == null || startedAtElapsed < boundAt) return;
     _setIdentityReportedFile(fileId);
@@ -1006,7 +1006,7 @@ extension _RecorderControllerTakeIdentity on RecorderController {
       phase: phase,
       startedAt: startedAt ?? _now(),
       updatedAt: _now(),
-      deviceSerial: _currentDeviceId,
+      deviceSerial: _currentOwnershipId,
       transportDurationMs: duration,
       preStartIds: preStartIds,
       exactPath: exactPath,

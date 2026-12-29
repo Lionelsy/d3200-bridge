@@ -31,10 +31,22 @@ extension _RecorderControllerExportIdentity on RecorderController {
   /// plus every device id recorded in the provenance index. Inventory scans
   /// never contribute.
   Set<String> _knownExportDeviceIds() => <String>{
-    if (activeDevice != null) activeDevice!.id,
-    if (lastKnownDevice != null) lastKnownDevice!.id,
+    if (activeDevice != null) _ownershipIdFor(activeDevice!)!,
+    if (lastKnownDevice != null) _ownershipIdFor(lastKnownDevice!)!,
     ..._exportProvenance.knownDeviceIds,
   };
+
+  /// Drops cached ownership proofs and read verdicts after records of
+  /// [from] moved to their canonical owner: replacement records are new
+  /// instances and a stale proof could pin `notOwned` or a sticky
+  /// `unknown`.
+  void _invalidateOwnershipAfterMigration(String from) {
+    _localOwnershipProofs.removeWhere(
+      (_, proof) => proof.record.deviceId == from,
+    );
+    _localFactsReadVerdicts.clear();
+    _localFactsReadStatusByKey.clear();
+  }
 
   ExportFileRole? _exportRoleForPath(String path) {
     if (path.endsWith('.wav')) return ExportFileRole.wav;
@@ -78,7 +90,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
         _localFactsKey(livePath) == _localFactsKey(path)) {
       return false;
     }
-    final deviceId = _currentDeviceId;
+    final deviceId = _currentOwnershipId;
     if (deviceId == null) return false;
     if (!_exportIndexSettledForAdoption()) return false;
     final known = knownDeviceIds ?? _knownExportDeviceIds();
@@ -180,7 +192,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
   /// fingerprint was already taken and remembered for the same record and
   /// the same facts.
   _LocalFactsOwnership _ownershipInMemory(String key, _LocalFileFacts facts) {
-    final currentDevice = _currentDeviceId;
+    final currentDevice = _currentOwnershipId;
     if (currentDevice == null) return _LocalFactsOwnership.owned;
     final record = _exportProvenance.recordForKey(key);
     if (record == null) {
@@ -279,7 +291,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
     _localOwnershipCheckCount++;
     // With no active recorder the check binds the copy to no device and says
     // nothing about a later one.
-    final currentDevice = _currentDeviceId;
+    final currentDevice = _currentOwnershipId;
     if (currentDevice == null) return _exportOwnedByCurrentDevice(path, facts);
     // The path a live take is writing is owned, or not, by the live record
     // alone: that verdict follows the take state and is never remembered.
@@ -330,7 +342,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
     Map<int, OfflineFileEntry> inventory, {
     required bool Function() stopped,
   }) async {
-    if (_currentDeviceId == null) return;
+    if (_currentOwnershipId == null) return;
     var fingerprints = 0;
     for (final path in paths) {
       final lookup = _localFactsPathOf(path);
@@ -366,25 +378,34 @@ extension _RecorderControllerExportIdentity on RecorderController {
     return inventory;
   }
 
-  /// Ownership: whether [path] is evidence of a local copy of the current
-  /// device's file.
-  bool _exportOwnedByCurrentDevice(String path, _LocalFileFacts facts) {
-    final currentDevice = _currentDeviceId;
-    // Without a current device there is nothing to bind the copy to.
-    if (currentDevice == null) return true;
+  /// Ownership: whether [path] is evidence of a local copy owned by [owner].
+  ///
+  /// [owner] null means nothing is bound and ownership is accepted;
+  /// otherwise the provenance record must belong to exactly [owner] and
+  /// match the disk. Unrecorded files are only attributed through legacy
+  /// adoption to the current owner while the index and the persisted device
+  /// are settled.
+  bool _exportOwnedByOwner(String path, _LocalFileFacts facts, String? owner) {
+    if (owner == null) return true;
     final record = _exportProvenance.recordFor(path);
     if (record != null) {
       // A record without a device is evidence for no device at all.
       if (record.deviceId == null) return false;
       // Another device's copy is never this device's copy.
-      if (record.deviceId != currentDevice) return false;
+      if (record.deviceId != owner) return false;
       return _provenanceRecordMatchesDisk(record, path, facts);
     }
-    // An unrecorded file is only attributed when the index and the persisted
-    // device are settled: fail closed.
-    if (!_exportIndexSettledForAdoption()) return false;
-    return _tryAdoptLegacyExport(path, facts);
+    // An unrecorded file is only attributed when the index and the
+    // persisted device are settled: fail closed.
+    return _exportIndexSettledForAdoption() &&
+        owner == _currentOwnershipId &&
+        _tryAdoptLegacyExport(path, facts);
   }
+
+  /// Ownership: whether [path] is evidence of a local copy of the current
+  /// device's file.
+  bool _exportOwnedByCurrentDevice(String path, _LocalFileFacts facts) =>
+      _exportOwnedByOwner(path, facts, _currentOwnershipId);
 
   /// Rank: a stale recorded WAV drops to 0 so the recorded `.opus` of its
   /// identity wins; every other record ranks by its identity; unrecorded
@@ -600,15 +621,44 @@ extension _RecorderControllerExportIdentity on RecorderController {
       expectedLength: facts.length,
     );
     if (fingerprint == null) return;
-    final deviceId = device != null ? device.id : _currentDeviceId;
+    // A transport captures its owner key at start; a same-raw-id MAC learn
+    // can move that key to `mac:<M>` while the transfer is in flight. Resolve
+    // the captured key through the live ownership map before recording so the
+    // saved copy stays an owned local copy of that recorder.
+    final deviceId = _ownershipIdForRawId(
+      device != null ? device.id : _currentOwnershipId,
+    );
     final existing = _exportProvenance.recordFor(path);
     if (existing != null &&
         existing.role == role &&
-        existing.deviceId == deviceId &&
+        _ownershipIdsMatch(existing.deviceId, deviceId) &&
         facts.length == existing.bytes &&
         (facts.mtimeUs == existing.modifiedUs ||
             (existing.sampleDigest.isNotEmpty &&
                 fingerprint.sampleDigest == existing.sampleDigest))) {
+      if (existing.deviceId == deviceId) return;
+      // The stored record belongs to the same recorder but still carries an
+      // earlier owner key (a same-raw-id MAC learn moved that key on). Keep
+      // its identity, version and id-keyed transcript state; re-key only the
+      // record to the canonical owner with the current file facts.
+      try {
+        _exportProvenance.recordVerified(
+          path: path,
+          role: role,
+          origin: existing.origin,
+          identity: existing.identity,
+          sourceVersion: existing.sourceVersion,
+          sourceBytes: existing.sourceBytes,
+          deviceId: deviceId,
+          bytes: fingerprint.length,
+          modifiedUs: fingerprint.modifiedUs,
+          changedUs: fingerprint.changedUs,
+          sampleDigest: fingerprint.sampleDigest,
+          liveToken: existing.liveToken,
+        );
+      } on ArgumentError {
+        // A path without a file id cannot be recorded; leave it unrecorded.
+      }
       return;
     }
     final id = ExportCatalog.fileIdFromPath(path);
@@ -675,15 +725,18 @@ extension _RecorderControllerExportIdentity on RecorderController {
           _exportProvenance.adoptResumedTake(
             path: path,
             liveToken: s.takeToken,
-            deviceId: _currentDeviceId,
+            deviceId: _currentOwnershipId,
           );
           _liveRecordEpochs[path] = epoch;
           return;
         }
       } else {
         // Fresh open: moved old paths no longer exist, so stale records of
-        // this id are dropped before the new identity is minted.
+        // this id are dropped before the new identity is minted. The fresh
+        // open recreates the canonical path, so its old record must go too
+        // even though a file exists there again.
         _exportProvenance.forgetMissingForFileId(id);
+        _exportProvenance.forget(path);
       }
       final fingerprint = LocalFileFingerprint.capture(
         path,
@@ -694,7 +747,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
       _exportProvenance.recordLiveOpen(
         path: path,
         fileId: id,
-        deviceId: _currentDeviceId,
+        deviceId: _currentOwnershipId,
         liveToken: s.takeToken,
         bytes: fingerprint.length,
         sourceVersion: 1,
@@ -718,7 +771,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
       _exportProvenance.recordLiveOpen(
         path: path,
         fileId: id,
-        deviceId: _currentDeviceId,
+        deviceId: _currentOwnershipId,
         liveToken: s.takeToken,
         bytes: fingerprint.length,
         sourceVersion: 1,
@@ -777,7 +830,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
     var sliceKnown = const <String>{};
     bool enterSlice() {
       if (stopped()) return false;
-      final device = _currentDeviceId;
+      final device = _currentOwnershipId;
       if (device == null) return false;
       if (!_exportIndexSettledForAdoption()) return false;
       final known = _knownExportDeviceIds();
@@ -808,7 +861,7 @@ extension _RecorderControllerExportIdentity on RecorderController {
   /// Binds the Wi-Fi service to the device that owns the current link before
   /// every journal probe and transfer (clearing it when none is known).
   void _syncWifiDeviceId() {
-    _wifi.deviceId = _currentDeviceId;
+    _wifi.deviceId = _currentOwnershipId;
   }
 
   /// A failed provenance load must not turn the background pass into

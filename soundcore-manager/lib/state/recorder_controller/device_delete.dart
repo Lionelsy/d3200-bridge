@@ -183,7 +183,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       );
       return;
     }
-    final deviceId = _currentDeviceId;
+    final deviceId = _currentOwnershipId;
     final finalizedAt = _deleteClock.elapsed;
     var opusExists = false;
     var opusLength = -1;
@@ -216,6 +216,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       realtimeActive: realtimeState.active,
       fileIdWasPreExisting: appTake.fileIdWasPreExisting,
       identityUnproven: appTake.identityUnproven || identityUnproven,
+      localCopyOwned: _autoDeleteLocalCopyOwned(opusPath),
     );
     if (!RecorderController._deletePolicy.shouldEnqueue(facts)) {
       stderr.writeln('[MicMode] keep device file $fileId: failed pre-check');
@@ -269,6 +270,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
   /// ([DeviceDeletePolicy.decide]'s local gate) and never from
   /// [hasLocalExportCopy].
   bool _factsLocalCopyConfirmed(DeviceDeleteFacts facts) =>
+      facts.localCopyOwned &&
       facts.bytesReceived > 0 &&
       facts.sequenceGaps == 0 &&
       !facts.resumedSession &&
@@ -277,12 +279,34 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       facts.opusLength == facts.bytesReceived;
 
   /// A candidate only exists after the local gate passed, so its stored facts
-  /// are the whole verdict; the file is not re-read for a display-only status.
+  /// are the whole verdict; the file is not re-read for a display-only status
+  /// except for the provenance ownership check below.
   bool _candidateLocalCopyConfirmed(_DeleteCandidate candidate) =>
       candidate.bytesReceived > 0 &&
       candidate.sequenceGaps == 0 &&
       !candidate.resumedSession &&
-      !candidate.integritySuspect;
+      !candidate.integritySuspect &&
+      _autoDeleteLocalCopyOwned(candidate.exactPath);
+
+  /// Whether the provenance index lets the local copy at [path] authorize a
+  /// device delete for the current recorder.
+  ///
+  /// A path without a record keeps the existing candidate behaviour. An
+  /// existing record must resolve to the current recorder (with a bound
+  /// recorder an unowned record never matches) and still match the disk
+  /// facts; another recorder's copy keeps the device file and writes no
+  /// delete frame.
+  bool _autoDeleteLocalCopyOwned(String path) {
+    final record = _exportProvenance.recordFor(path);
+    if (record == null) return true;
+    // An unowned record (deviceId null) only matches when no recorder is
+    // known at all; with a bound recorder it never proves this recorder's
+    // copy. Another recorder's record never matches.
+    if (!_ownershipMatchesCurrent(record.deviceId)) return false;
+    final facts = _localFileFactsFor(path);
+    if (facts == null) return false;
+    return _provenanceRecordMatchesDisk(record, path, facts);
+  }
 
   /// Re-checks the journal immediately before `1A/10`.
   ///
@@ -306,7 +330,9 @@ extension _RecorderControllerDeviceDelete on RecorderController {
     if (identity.fileIdWasPreExisting || identity.identityUnproven) {
       return false;
     }
-    if (identity.deviceSerial != candidate.deviceId) return false;
+    if (!_ownershipIdsMatch(identity.deviceSerial, candidate.deviceId)) {
+      return false;
+    }
     final exactPath = identity.exactPath;
     if (exactPath == null) return false;
     return p.equals(p.absolute(exactPath), p.absolute(candidate.exactPath));
@@ -367,7 +393,8 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       a.currentlyRecording == b.currentlyRecording &&
       a.realtimeActive == b.realtimeActive &&
       a.fileIdWasPreExisting == b.fileIdWasPreExisting &&
-      a.identityUnproven == b.identityUnproven;
+      a.identityUnproven == b.identityUnproven &&
+      a.localCopyOwned == b.localCopyOwned;
 
   bool _sameDeviceDeleteSnapshot(
     _DeviceDeleteStatusEntry entry,
@@ -405,7 +432,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
     String? exactPath,
   }) {
     if (_disposed) return;
-    final owner = deviceId ?? _currentDeviceId;
+    final owner = deviceId ?? _currentOwnershipId;
     // The snapshot is only meaningful as a whole; a partial record is stored
     // without one so recheck sees it as display-only.
     final hasSnapshot =
@@ -420,7 +447,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
     final existing = _deviceDeleteStatuses[fileId];
     final samePublic =
         existing != null &&
-        existing.deviceId == owner &&
+        _ownershipIdsMatch(existing.deviceId, owner) &&
         existing.status.stage == stage &&
         existing.status.reason == reason &&
         existing.status.localCopyConfirmed == localCopyConfirmed;
@@ -473,7 +500,9 @@ extension _RecorderControllerDeviceDelete on RecorderController {
   /// when a manual delete confirms a file that also had an auto intent.
   bool _storedLocalCopyConfirmed(int fileId) {
     final entry = _deviceDeleteStatuses[fileId];
-    if (entry == null || entry.deviceId != _currentDeviceId) return false;
+    if (entry == null || !_ownershipMatchesCurrent(entry.deviceId)) {
+      return false;
+    }
     return entry.status.localCopyConfirmed;
   }
 
@@ -483,7 +512,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
   ) async {
     final candidate = _pendingDeviceDeletes[fileId];
     if (candidate != null &&
-        candidate.deviceId == _currentDeviceId &&
+        _ownershipMatchesCurrent(candidate.deviceId) &&
         candidate.deleteWritten &&
         candidate.writeCompletedElapsed != null) {
       final evidence = await _confirmAutoDeleteWithList(candidate);
@@ -640,7 +669,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
           final id = candidate.fileId;
           if (!identical(_pendingDeviceDeletes[id], candidate)) continue;
           if (candidate.deleteWritten) continue;
-          if (candidate.deviceId != _currentDeviceId) continue;
+          if (!_ownershipMatchesCurrent(candidate.deviceId)) continue;
           if (!_candidateIdentityStillValid(candidate)) {
             // The journal no longer proves this is the same finalized take at
             // the same exact path (or its write was never persisted).
@@ -692,6 +721,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
             realtimeActive: realtimeState.active,
             fileIdWasPreExisting: candidate.fileIdWasPreExisting,
             identityUnproven: candidate.identityUnproven,
+            localCopyOwned: _autoDeleteLocalCopyOwned(candidate.exactPath),
           );
           // hold/drop: leave the candidate untouched. A successful `01`
           // retires it; a failed `01` lets the normal flush re-decide.
@@ -744,7 +774,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
           }
           final permit = _AutoDeletePermit(
             candidate: candidate,
-            deviceId: _currentDeviceId,
+            deviceId: _currentOwnershipId,
             connectionEpoch: _connectionEpoch,
             manifestBytes: manifest.payloadBytes,
             manifestGeneration: manifest.generation,
@@ -925,7 +955,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       .values
       .where(
         (c) =>
-            c.deviceId == _currentDeviceId &&
+            _ownershipMatchesCurrent(c.deviceId) &&
             !c.deleteWritten &&
             _candidateIdentityStillValid(c),
       )
@@ -1272,7 +1302,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
       // report the same (second-resolution) fileId and byte count; pulling it
       // here would overwrite the App take's local copy and then delete an
       // unrelated recording. Drop the intent instead of following it.
-      if (claim.deviceId != _currentDeviceId) {
+      if (!_ownershipMatchesCurrent(claim.deviceId)) {
         _offlineDeleteClaims.remove(id);
         stderr.writeln(
           '[MicMode] keep device file $id: claim belongs to another device '
@@ -1359,7 +1389,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
     for (final claim in _offlineDeleteClaims.values.toList()) {
       final id = claim.fileId;
       if (!identical(_offlineDeleteClaims[id], claim)) continue;
-      if (claim.deviceId != _currentDeviceId) {
+      if (!_ownershipMatchesCurrent(claim.deviceId)) {
         // The same fileId/byte count on another recorder is a different take.
         // Never turn this claim into a delete candidate there.
         _offlineDeleteClaims.remove(id);
@@ -1508,7 +1538,7 @@ extension _RecorderControllerDeviceDelete on RecorderController {
         _offlineDeleteClaims.clear();
         break;
       }
-      if (claim.deviceId != _currentDeviceId) {
+      if (!_ownershipMatchesCurrent(claim.deviceId)) {
         _offlineDeleteClaims.remove(id);
         stderr.writeln(
           '[MicMode] keep device file $id: device changed during completion',

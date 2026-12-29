@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/platform/bridge_health.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
+import 'package:anker_recorder/state/wifi_export_outcome.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
@@ -1326,17 +1327,35 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('Wi‑Fi 导出'), findsOneWidget);
+    expect(find.byKey(const ValueKey('wifi-result-title')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('导出未完成'),
+      ),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('wifi-export-error')), findsOneWidget);
-    // The same message also appears in the page banner and the failure toast.
-    expect(find.text('没有可用的导出文件，请重试'), findsWidgets);
-    expect(find.text('未通过完整性校验：1700000000.opus.bin'), findsOneWidget);
+    expect(find.text('本次导出没有保存任何文件。'), findsOneWidget);
+    expect(find.text('1 个文件没有保存到本机。'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('文件未能保存到本机，请重新导出。'), findsWidgets);
+    expect(find.textContaining('未通过完整性校验：'), findsNothing);
+    expect(find.text('查看详细信息（1）'), findsOneWidget);
+    expect(find.text('1700000000.opus.bin'), findsNothing);
+    expect(find.text('已保存 1 个文件'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('wifi-result-details-toggle')));
+    await tester.pump();
+    expect(find.text('1700000000.opus.bin'), findsOneWidget);
+    expect(find.text('未保存到本机'), findsOneWidget);
     expect(find.text('已保存 1 个文件'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('wifi-export-close')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Wi‑Fi 导出'), findsNothing);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('导出未完成'), findsNothing);
     expect(c.exportProgress.phase, ExportPhase.idle);
   });
 
@@ -1755,12 +1774,18 @@ class _WifiExportController extends RecorderController {
     wifiExportVerified = true;
     if (rejectAll) {
       wifiExportSavedPaths = const [];
+      wifiExportFileOutcomes = const [
+        WifiExportFileOutcome(
+          fileName: '1700000000.opus.bin',
+          status: WifiExportFileStatus.missingOrUnusable,
+        ),
+      ];
       wifiExportRejectedPaths = const ['1700000000.opus.bin'];
       exportProgress = exportProgress.copyWith(
         phase: ExportPhase.error,
         message: '导出完成但没有完整文件',
         savedPaths: const [],
-        error: '没有可用的导出文件，请重试',
+        error: '文件未能保存到本机，请重新导出。',
       );
       notifyListeners();
       return const [];

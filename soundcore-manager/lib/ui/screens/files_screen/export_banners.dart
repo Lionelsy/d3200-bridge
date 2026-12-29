@@ -45,28 +45,42 @@ class _ExportBanner extends StatelessWidget {
     final p = c.exportProgress;
     if (p.phase == ExportPhase.idle) return const SizedBox.shrink();
 
+    final verifying = c.wifiExportVerifying;
+    final s = c.wifiExportResultSummary;
+
     Color color;
     IconData icon;
-    switch (p.phase) {
-      case ExportPhase.error:
-        color = context.appColors.coral;
-        icon = Icons.error_outline_rounded;
-      case ExportPhase.done:
-        color = context.appColors.mint;
-        icon = Icons.check_circle_outline_rounded;
-      case ExportPhase.awaitJoin:
-        color = context.appColors.amber;
-        icon = Icons.wifi_rounded;
-      default:
-        color = context.appColors.accent;
-        icon = Icons.cloud_download_rounded;
+    if (verifying) {
+      color = context.appColors.accent;
+      icon = Icons.hourglass_top_rounded;
+    } else if (p.phase == ExportPhase.error ||
+        (p.phase == ExportPhase.done &&
+            c.wifiExportVerified &&
+            s.kind == WifiExportResultKind.failed)) {
+      color = context.appColors.coral;
+      icon = Icons.error_outline_rounded;
+    } else if (p.phase == ExportPhase.done &&
+        c.wifiExportVerified &&
+        s.kind == WifiExportResultKind.allSaved) {
+      color = context.appColors.mint;
+      icon = Icons.check_circle_outline_rounded;
+    } else if (p.phase == ExportPhase.done &&
+        c.wifiExportVerified &&
+        s.kind == WifiExportResultKind.partial) {
+      color = context.appColors.amber;
+      icon = Icons.warning_amber_rounded;
+    } else if (p.phase == ExportPhase.awaitJoin) {
+      color = context.appColors.amber;
+      icon = Icons.wifi_rounded;
+    } else {
+      color = context.appColors.accent;
+      icon = Icons.cloud_download_rounded;
     }
 
     // The Wi‑Fi service emits `done` with raw `savedPaths` before the
     // controller has converted and byte-verified them. Never render that raw
     // list as saved: until verification finishes show a neutral checking line,
     // afterwards trust only `wifiExportSavedPaths`.
-    final verifying = p.phase == ExportPhase.done && !c.wifiExportVerified;
     final savedPaths = c.wifiExportVerified
         ? c.wifiExportSavedPaths
         : const <String>[];
@@ -82,6 +96,27 @@ class _ExportBanner extends StatelessWidget {
         ? p.batchFraction
         : null;
 
+    final String title;
+    if (verifying) {
+      title = l.libraryVerifyingIntegrity;
+    } else if (p.phase == ExportPhase.error ||
+        (p.phase == ExportPhase.done &&
+            c.wifiExportVerified &&
+            s.kind == WifiExportResultKind.failed)) {
+      // An all-rejected transfer sets phase=error while the controller's
+      // message still reports a completed transfer with no usable files.
+      // Never echo a completion word for a failed transfer; the error line
+      // below carries the detail.
+      title = l.libraryExportIncomplete;
+    } else if (p.phase == ExportPhase.done &&
+        c.wifiExportVerified &&
+        s.kind == WifiExportResultKind.partial) {
+      title = _wifiResultTitle(l, s);
+    } else {
+      // All saved (and the in-progress phases): the controller's own message.
+      title = p.message.isNotEmpty ? p.message : p.phase.name;
+    }
+
     return SurfaceCard(
       key: const ValueKey('files-export-banner'),
       borderColor: color.withValues(alpha: 0.45),
@@ -95,17 +130,7 @@ class _ExportBanner extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  verifying
-                      ? l.libraryVerifyingIntegrity
-                      // An all-rejected transfer sets phase=error while the
-                      // controller's message still says 「导出完成但没有完整
-                      // 文件」. Never echo a completion word for a failed
-                      // transfer; the error line below carries the detail.
-                      : p.phase == ExportPhase.error
-                      ? l.libraryExportIncomplete
-                      : p.message.isNotEmpty
-                      ? p.message
-                      : p.phase.name,
+                  title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -162,7 +187,8 @@ class _ExportBanner extends StatelessWidget {
               ),
             ),
           ],
-          if (p.phase == ExportPhase.done &&
+          if (!verifying &&
+              p.phase == ExportPhase.done &&
               p.autoJoinStage != null &&
               (p.autoJoinStage == WifiAutoJoinStage.restored ||
                   p.autoJoinStage == WifiAutoJoinStage.left ||
@@ -202,7 +228,7 @@ class _ExportBanner extends StatelessWidget {
               ),
             ),
           ],
-          if (p.error != null) ...[
+          if (!verifying && p.error != null) ...[
             const SizedBox(height: 6),
             Tooltip(
               message: p.error!,

@@ -54,6 +54,7 @@ import 'app_settings_store.dart';
 import 'device_delete_outcome.dart';
 import 'device_delete_policy.dart';
 import 'device_delete_status.dart';
+import 'device_identity.dart';
 import 'device_store.dart';
 import 'export_catalog.dart';
 import 'export_provenance.dart';
@@ -71,6 +72,7 @@ import 'recording.dart';
 import 'self_test.dart';
 import 'take_identity.dart';
 import 'take_identity_store.dart';
+import 'wifi_export_outcome.dart';
 
 export 'recording.dart';
 export 'device_delete_outcome.dart';
@@ -342,30 +344,48 @@ class RecorderController extends ChangeNotifier {
         // `bound = true` from peripheral advertising bits.
         final saved = bound ? lastKnownDevice : null;
         if (saved != null) {
-          // Refresh MAC/name from ads for the bound saved unit only.
+          // A same-MAC rotated advertisement is gated on the same proof as
+          // the serial gate: a MAC match alone is not proof of the same unit
+          // when a saved serial is armed (`connect()` verifies it before
+          // migrating). Learning a MAC on the same raw id is never a
+          // rotation, so the serial gate does not apply to it.
+          final savedSerial = _savedSerialFor(saved);
           for (final d in list) {
-            if (d.id == saved.id ||
-                (d.macAddress != null &&
-                    saved.macAddress != null &&
-                    saved.macAddress!.isNotEmpty &&
-                    d.macAddress == saved.macAddress)) {
-              // When macOS rotates the CoreBluetooth peripheral UUID while the
-              // MAC matches our bound unit, preserve the saved info owner
-              // until a fresh `device_info` arrives so SN verification still
-              // knows the expected serial number.
-              if (d.id != saved.id &&
-                  lastKnownInfo != null &&
-                  _lastKnownInfoDeviceId == saved.id) {
-                _lastKnownInfoDeviceId = d.id;
+            if (sameRecorderDevice(d, saved)) {
+              _rememberKnownMac(saved);
+              _rememberKnownMac(d);
+              final effective = _withRememberedMac(d);
+              _rememberKnownMac(effective);
+              final rotated = d.id != saved.id;
+              final macLearned =
+                  normalizeMacAddress(saved.macAddress) == null &&
+                  normalizeMacAddress(effective.macAddress) != null;
+              if (macLearned || (savedSerial == null && rotated)) {
+                _startOwnershipMigration(saved.id, effective);
+                _startOwnershipMigration(effective.id, effective);
               }
-              lastKnownDevice = d;
-              // A scan advertisement for the previous device must not steal the
-              // active slot while another device is being connected.
-              if (!connected &&
-                  phase != AppPhase.connecting &&
-                  !_ble.isConnecting) {
-                activeDevice = d;
-                unawaited(_refreshPendingWifiExport());
+              // Armed saved serial: an unverified same-MAC rotated
+              // advertisement is only an auto-connect candidate. Keep the
+              // saved unit as active/lastKnown/info owner so connect()
+              // backs up and restores the saved unit (bound_device.json
+              // never names the rejected ad); _rememberKnownMac above
+              // still maps d.id -> MAC.
+              if (!(rotated && savedSerial != null)) {
+                if (rotated &&
+                    lastKnownInfo != null &&
+                    _lastKnownInfoDeviceId == saved.id) {
+                  _lastKnownInfoDeviceId = d.id;
+                }
+                lastKnownDevice = effective;
+                // A scan advertisement for the previous device must not
+                // steal the active slot while another device is being
+                // connected.
+                if (!connected &&
+                    phase != AppPhase.connecting &&
+                    !_ble.isConnecting) {
+                  activeDevice = effective;
+                  unawaited(_refreshPendingWifiExport());
+                }
               }
               break;
             }
@@ -411,7 +431,7 @@ class RecorderController extends ChangeNotifier {
           // `_currentRecording.paused` across the drop.
           final wasRecording = _appTakeStarted && recording && !recordingPaused;
           if (wasRecording) {
-            _deviceTakeMayBeOpenDevices.add(_currentDeviceId);
+            _deviceTakeMayBeOpenDevices.add(_currentOwnershipId);
           }
           // The link is gone: a queued frame must never surface on the next
           // connection. Abandon the queue, and invalidate every live-start /
@@ -604,7 +624,8 @@ class RecorderController extends ChangeNotifier {
           if (pendingAction != null &&
               (pendingAction.kind != _DeviceActionKind.reset ||
                   (pendingAction.deviceId != null &&
-                      pendingAction.deviceId != _currentDeviceId))) {
+                      _ownershipIdForRawId(pendingAction.deviceId) !=
+                          _currentOwnershipId))) {
             _pendingDeviceAction = null;
           }
           // A restored/system link has no connect() generation of its own; a
@@ -680,6 +701,7 @@ class RecorderController extends ChangeNotifier {
     _exportPublisher = LocalExportPublisher(
       index: _exportProvenance,
       onPublished: _onExportPublished,
+      resolveDeviceId: _ownershipIdForRawId,
     );
     _wifi =
         wifi ??
@@ -726,10 +748,13 @@ class RecorderController extends ChangeNotifier {
     final loadIdentity = loadPersistedState || takeIdentityStore != null;
     _settingsReady = !loadIdentity;
     _preferencesReady = !loadPersistedState;
+    _takeIdentityLoaded = loadIdentity
+        ? _loadTakeIdentity()
+        : Future<void>.value();
     _settingsLoaded = loadIdentity
         ? Future.wait<void>([
             if (loadPersistedState) _loadPersistedSettings(),
-            _loadTakeIdentity(),
+            _takeIdentityLoaded,
           ]).whenComplete(() => _settingsReady = true)
         : Future<void>.value();
     // The persisted device decides which recorder owns the library, so the
@@ -3630,6 +3655,7 @@ class RecorderController extends ChangeNotifier {
   final DateTime Function() _now;
 
   late final Future<void> _settingsLoaded;
+  late final Future<void> _takeIdentityLoaded;
   bool _settingsReady = false;
 
   /// Whether persisted app settings were adopted (or the load failed and fell
@@ -4697,7 +4723,7 @@ class RecorderController extends ChangeNotifier {
     if (_disposed || fileId == null) return null;
     final entry = _deviceDeleteStatuses[fileId];
     if (entry == null) return null;
-    if (entry.deviceId != _currentDeviceId) return null;
+    if (!_ownershipMatchesCurrent(entry.deviceId)) return null;
     return entry.status;
   }
 
@@ -4737,7 +4763,7 @@ class RecorderController extends ChangeNotifier {
       return const DeviceDeleteRecheckResult.unavailable();
     }
     final entry = _deviceDeleteStatuses[fileId];
-    if (entry == null || entry.deviceId != _currentDeviceId) {
+    if (entry == null || !_ownershipMatchesCurrent(entry.deviceId)) {
       return const DeviceDeleteRecheckResult.unavailable();
     }
     final stage = entry.status.stage;
@@ -4775,7 +4801,7 @@ class RecorderController extends ChangeNotifier {
     }
     if (identity.owner != TakeOwner.app ||
         identity.phase != TakePhase.finalized ||
-        identity.deviceSerial != entry.deviceId ||
+        !_ownershipIdsMatch(identity.deviceSerial, entry.deviceId) ||
         identity.fileIdWasPreExisting ||
         identity.identityUnproven ||
         snapFacts.fileIdWasPreExisting ||
@@ -4819,6 +4845,7 @@ class RecorderController extends ChangeNotifier {
       realtimeActive: false,
       fileIdWasPreExisting: snapFacts.fileIdWasPreExisting,
       identityUnproven: snapFacts.identityUnproven,
+      localCopyOwned: _autoDeleteLocalCopyOwned(snapPath),
     );
     final decision = _deletePolicy.decide(rebuiltFacts);
     if (decision == DeleteDecision.drop) {
@@ -4884,7 +4911,7 @@ class RecorderController extends ChangeNotifier {
         return const DeviceDeleteRecheckResult.unavailable();
       }
       final current = _deviceDeleteStatuses[fileId];
-      if (current == null || current.deviceId != _currentDeviceId) {
+      if (current == null || !_ownershipMatchesCurrent(current.deviceId)) {
         return const DeviceDeleteRecheckResult.unavailable();
       }
       final currentStage = current.status.stage;
@@ -4906,7 +4933,7 @@ class RecorderController extends ChangeNotifier {
     }
     if (_disposed) return const DeviceDeleteRecheckResult.unavailable();
     final after = _deviceDeleteStatuses[fileId];
-    if (after == null || after.deviceId != _currentDeviceId) {
+    if (after == null || !_ownershipMatchesCurrent(after.deviceId)) {
       return const DeviceDeleteRecheckResult.unavailable();
     }
     final status = after.status;
@@ -4932,7 +4959,7 @@ class RecorderController extends ChangeNotifier {
     required int manifestBytes,
     String? deviceId,
   }) {
-    final owner = deviceId ?? _currentDeviceId;
+    final owner = deviceId ?? _currentOwnershipId;
     _offlineDeleteClaims[fileId] = _OfflineDeleteClaim(
       deviceId: owner,
       fileId: fileId,
@@ -4960,7 +4987,7 @@ class RecorderController extends ChangeNotifier {
     int bytesReceived = 1,
   }) {
     _pendingDeviceDeletes[fileId] = _DeleteCandidate(
-      deviceId: deviceId ?? _currentDeviceId,
+      deviceId: deviceId ?? _currentOwnershipId,
       fileId: fileId,
       opusPath: opusPath,
       bytesReceived: bytesReceived,
@@ -4981,7 +5008,11 @@ class RecorderController extends ChangeNotifier {
 
   @visibleForTesting
   void beginDeviceActionScopeForTesting(String? targetId) =>
-      _beginDeviceActionScope(targetId);
+      _beginDeviceActionScope(
+        targetId == null
+            ? null
+            : ScannedDevice(id: targetId, name: targetId, rssi: 0),
+      );
 
   /// Stable snapshot of the queued auto-delete ids.
   List<int> get pendingDeviceDeleteIds =>
@@ -6002,8 +6033,101 @@ class RecorderController extends ChangeNotifier {
     return null;
   }
 
+  /// Remembered normalised MAC per raw BLE device id (in-memory only; see
+  /// [_rememberKnownMac]).
+  final Map<String, String> _knownMacByRawId = <String, String>{};
+
+  /// Dedupe keys (`"<from>>$to"`) of ownership migrations already started.
+  final Set<String> _ownershipMigrationsStarted = <String>{};
+
+  /// In-flight in-session ownership migrations (see
+  /// [settleOwnershipMigrationsForTesting]).
+  final Set<Future<void>> _ownershipMigrationFutures = <Future<void>>{};
+
   /// The device the current link/info belongs to.
   String? get _currentDeviceId => activeDevice?.id ?? lastKnownDevice?.id;
+
+  /// Canonical (hardware-stable) ownership id of the active recorder:
+  /// `mac:<normalised MAC>` when known, else the raw device id.
+  String? get _currentOwnershipId =>
+      _ownershipIdFor(activeDevice ?? lastKnownDevice);
+
+  String? _ownershipIdFor(ScannedDevice? device) {
+    if (device == null) return null;
+    final mac =
+        normalizeMacAddress(device.macAddress) ?? _knownMacByRawId[device.id];
+    return mac == null ? device.id : '$canonicalMacPrefix$mac';
+  }
+
+  String? _ownershipIdForRawId(String? rawId) {
+    if (rawId == null) return null;
+    final remembered = _knownMacByRawId[rawId];
+    if (remembered != null) return '$canonicalMacPrefix$remembered';
+    for (final d in <ScannedDevice?>[
+      activeDevice,
+      lastKnownDevice,
+      ...devices,
+    ]) {
+      if (d?.id == rawId) return _ownershipIdFor(d);
+    }
+    return rawId;
+  }
+
+  /// Whether [owner] names the same recorder as [_currentOwnershipId].
+  ///
+  /// Captured owner keys (delete candidates, claims, status entries, permits,
+  /// inventories, transport observations) may predate a same-raw-id MAC learn
+  /// (`<raw>` -> `mac:<M>`), so they resolve through [_ownershipIdForRawId]
+  /// before comparing. Another recorder's key still fails every compare.
+  bool _ownershipMatchesCurrent(String? owner) =>
+      _ownershipIdForRawId(owner) == _currentOwnershipId;
+
+  /// Whether [a] and [b] name the same recorder (both sides resolved).
+  bool _ownershipIdsMatch(String? a, String? b) =>
+      _ownershipIdForRawId(a) == _ownershipIdForRawId(b);
+
+  /// Whether an owner-scoped take latch holds for the current recorder; a
+  /// null entry is the unknown-owner wildcard.
+  bool _takeLatchHoldsForCurrentDevice(Set<String?> owners) => owners.any(
+    (id) => id == null || _ownershipIdForRawId(id) == _currentOwnershipId,
+  );
+
+  /// Removes the current recorder's resolved owner and the unknown-owner
+  /// wildcard from an owner-scoped take latch.
+  void _clearTakeLatchForCurrentDevice(Set<String?> owners) {
+    owners.removeWhere(
+      (id) => id == null || _ownershipIdForRawId(id) == _currentOwnershipId,
+    );
+  }
+
+  /// Records the usable MAC of [device]'s raw id so a MAC-less
+  /// advertisement under the same raw id cannot drop the known MAC or move
+  /// the key back to the raw id.
+  void _rememberKnownMac(ScannedDevice? device) {
+    final mac = normalizeMacAddress(device?.macAddress);
+    if (device != null && mac != null) _knownMacByRawId[device.id] = mac;
+  }
+
+  /// [d] carrying the remembered MAC when its own advertisement has none.
+  ScannedDevice _withRememberedMac(ScannedDevice d) {
+    if (normalizeMacAddress(d.macAddress) != null) return d;
+    final mac = _knownMacByRawId[d.id];
+    if (mac == null) return d;
+    return ScannedDevice(
+      id: d.id,
+      name: d.name,
+      rssi: d.rssi,
+      advName: d.advName,
+      productCode: d.productCode,
+      serviceUuid: d.serviceUuid,
+      macAddress: mac.toUpperCase(),
+      deviceColor: d.deviceColor,
+      channelId: d.channelId,
+      isBoundAdvertised: d.isBoundAdvertised,
+      isD3200: d.isD3200,
+      manufacturerMark: d.manufacturerMark,
+    );
+  }
 
   /// Firmware string of the device this link/info belongs to (owner-scoped).
   ///
@@ -6023,8 +6147,7 @@ class RecorderController extends ChangeNotifier {
   /// True when the current device may still hold an App-started take after a
   /// drop. Scoped by owner so a flag left on device A never blocks device B.
   bool get deviceTakeMayBeOpen =>
-      _deviceTakeMayBeOpenDevices.contains(_currentDeviceId) ||
-      _deviceTakeMayBeOpenDevices.contains(null);
+      _takeLatchHoldsForCurrentDevice(_deviceTakeMayBeOpenDevices);
 
   /// The last reset/sync result, but only while it still belongs to the
   /// current device. A late ACK for device A never appears on device B.
@@ -6032,7 +6155,9 @@ class RecorderController extends ChangeNotifier {
     final message = _deviceActionMessage;
     if (message == null) return null;
     final owner = _deviceActionMessageDeviceId;
-    if (owner != null && owner != _currentDeviceId) return null;
+    if (owner != null && _ownershipIdForRawId(owner) != _currentOwnershipId) {
+      return null;
+    }
     return message;
   }
 
@@ -6445,6 +6570,50 @@ class RecorderController extends ChangeNotifier {
   /// Files from the last transfer that failed validation (never registered).
   List<String> wifiExportRejectedPaths = const [];
 
+  /// Structured per-file outcomes of the last Wi‑Fi transfer.
+  List<WifiExportFileOutcome> wifiExportFileOutcomes = const [];
+
+  int _wifiExportAttemptedCount = 0;
+  int _wifiVerificationPasses = 0;
+  _WifiVerification? _wifiVerification;
+  int _wifiVerifyToken = 0;
+
+  /// True while a finished transfer's files are still being verified.
+  bool get wifiExportVerifying =>
+      exportProgress.phase == ExportPhase.done && !wifiExportVerified;
+
+  /// Pure summary of the last Wi‑Fi export result.
+  WifiExportResultSummary get wifiExportResultSummary =>
+      summarizeWifiExportResult(
+        verified: wifiExportVerified,
+        attemptedCount: _wifiExportAttemptedCount,
+        savedPaths: wifiExportSavedPaths,
+        rejectedPaths: wifiExportRejectedPaths,
+        outcomes: wifiExportFileOutcomes,
+        progress: exportProgress,
+        restoreUnconfirmed: wifiHotspotRestoreUnconfirmed,
+      );
+
+  @visibleForTesting
+  int get wifiExportVerificationPassCountForTesting => _wifiVerificationPasses;
+
+  @visibleForTesting
+  Future<WifiExportFileStatus?> localExportCopyProblemForTesting(
+    OfflineFileEntry file,
+    String path, {
+    ({String? id})? device,
+  }) => _localExportCopyProblem(file, path, device: device);
+
+  @visibleForTesting
+  Future<void> settleOwnershipMigrationsForTesting() async {
+    try {
+      await _persistedDeviceLoaded;
+    } catch (_) {}
+    while (_ownershipMigrationFutures.isNotEmpty) {
+      await Future.wait(_ownershipMigrationFutures.toList());
+    }
+  }
+
   bool get isExporting =>
       exportProgress.phase != ExportPhase.idle &&
       exportProgress.phase != ExportPhase.done &&
@@ -6737,6 +6906,12 @@ class RecorderController extends ChangeNotifier {
       return;
     }
 
+    // Ownership: record this advertisement's MAC under its raw id and carry
+    // a remembered MAC so every later use of `d` stays on the canonical
+    // key.
+    _rememberKnownMac(d);
+    d = _withRememberedMac(d);
+
     final blocked = _connectBlockedReason(d);
     if (blocked != null) {
       if (_recordingShortcutPending) {
@@ -6775,20 +6950,9 @@ class RecorderController extends ChangeNotifier {
     final savedInfoBeforeConnect = lastKnownInfo;
     final savedInfoOwnerBeforeConnect = _lastKnownInfoDeviceId;
     final savedBoundBeforeConnect = bound;
-    String? expectedSerial;
-    if (savedDeviceBeforeConnect != null &&
-        (d.id == savedDeviceBeforeConnect.id ||
-            (savedDeviceBeforeConnect.macAddress != null &&
-                savedDeviceBeforeConnect.macAddress!.isNotEmpty &&
-                d.macAddress == savedDeviceBeforeConnect.macAddress))) {
-      final savedInfo =
-          infoForDevice(savedDeviceBeforeConnect.id) ??
-          (savedInfoOwnerBeforeConnect == savedDeviceBeforeConnect.id
-              ? savedInfoBeforeConnect
-              : null);
-      final savedSn = savedInfo?.serialNumber.trim() ?? '';
-      if (savedSn.isNotEmpty) expectedSerial = savedSn;
-    }
+    final expectedSerial = sameRecorderDevice(d, savedDeviceBeforeConnect)
+        ? _savedSerialFor(savedDeviceBeforeConnect)
+        : null;
     _expectedReconnectSerial = expectedSerial;
     _awaitingReconnectSerialVerification = expectedSerial != null;
     _reconnectSerialVerificationCompleter = null;
@@ -6833,7 +6997,7 @@ class RecorderController extends ChangeNotifier {
       _currentRecording?.finalizing = false;
     }
 
-    _beginDeviceActionScope(d.id);
+    _beginDeviceActionScope(d);
     _scanTimeoutTimer?.cancel();
     errorMessage = null;
     activeDevice = d;
@@ -6950,6 +7114,19 @@ class RecorderController extends ChangeNotifier {
             throw StateError(AppL10n.current.errorConnectionNotKept);
           }
           verifiedFreshInfo = true;
+        }
+        // Ownership migration runs only after the serial gate passed (no
+        // saved serial armed, or a fresh device_info matched it).
+        if (expectedSerial == null || verifiedFreshInfo) {
+          if (normalizeMacAddress(d.macAddress) != null) {
+            _startOwnershipMigration(d.id, d);
+            final saved = savedDeviceBeforeConnect;
+            if (saved != null &&
+                sameRecorderDevice(d, saved) &&
+                saved.id != d.id) {
+              _startOwnershipMigration(saved.id, d);
+            }
+          }
         }
         connected = true;
         phase = AppPhase.ready;
@@ -7733,8 +7910,7 @@ class RecorderController extends ChangeNotifier {
 
   /// True while the current device may still hold an App-initiated take open.
   bool get _appDeviceTakeOpenForCurrentDevice =>
-      _appDeviceTakeOpenDevices.contains(_currentDeviceId) ||
-      _appDeviceTakeOpenDevices.contains(null);
+      _takeLatchHoldsForCurrentDevice(_appDeviceTakeOpenDevices);
 
   /// Serialises `resumeRecord` so two concurrent calls cannot both write `01`.
   bool _resumeInFlight = false;
@@ -10279,9 +10455,7 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
       return null;
     }
-    wifiExportVerified = false;
-    wifiExportSavedPaths = const [];
-    wifiExportRejectedPaths = const [];
+    _resetWifiExportResult();
     final run = ++_wifiExportRun;
     _wifiContinuePendingRun = null;
     _wifiContinueBusyRun = null;
@@ -10786,9 +10960,7 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
       return const [];
     }
-    wifiExportVerified = false;
-    wifiExportSavedPaths = const [];
-    wifiExportRejectedPaths = const [];
+    _resetWifiExportResult();
 
     phase = AppPhase.busy;
     _setStatus(
@@ -10798,14 +10970,41 @@ class RecorderController extends ChangeNotifier {
 
     try {
       _syncWifiDeviceId();
-      final boundDeviceId = _wifi.deviceId;
-      final rawPaths = await _wifi.transferFiles(endpoint: ep, files: targets);
+      final boundDevice = (id: _wifi.deviceId);
+      final hookToken = ++_wifiVerifyToken;
+      Future<void> beforeTeardown(List<String> committedPaths) async {
+        try {
+          if (_disposed ||
+              run != _wifiExportRun ||
+              _wifiVerification?.run == run) {
+            return;
+          }
+          await _verifyAndPublishWifiTransfer(
+            run: run,
+            token: hookToken,
+            targets: targets,
+            rawPaths: committedPaths,
+            device: boundDevice,
+          );
+        } catch (e) {
+          logAppError('Wi-Fi export verification', e);
+          if (run == _wifiExportRun && hookToken == _wifiVerifyToken) {
+            _wifiVerification = null;
+          }
+        }
+      }
+
+      final rawPaths = await _wifi.transferFiles(
+        endpoint: ep,
+        files: targets,
+        beforeTeardown: beforeTeardown,
+      );
       if (run != _wifiExportRun) return const [];
       final paths = await _applyWifiTransferResult(
         run: run,
         targets: targets,
         rawPaths: rawPaths,
-        device: (id: boundDeviceId),
+        device: boundDevice,
       );
       if (run != _wifiExportRun) return const [];
       _reconnectBleAfterWifiExport();
@@ -10816,9 +11015,7 @@ class RecorderController extends ChangeNotifier {
       logAppError('Wi-Fi export transfer', e);
       final message = wifiExportErrorText(e);
       // A failed transfer never leaves unverified paths looking saved.
-      wifiExportVerified = true;
-      wifiExportSavedPaths = const [];
-      wifiExportRejectedPaths = const [];
+      _resetWifiExportResult(verified: true);
       exportProgress = exportProgress.copyWith(
         phase: ExportPhase.error,
         message: M.exportFailed.text(AppL10n.current),
@@ -11124,9 +11321,7 @@ class RecorderController extends ChangeNotifier {
     final outcomeEpoch = _wifiOutcomeEpoch;
     // The cancelled run may not fire its stale progress tail afterwards.
     _resetWifiProgressThrottle();
-    wifiExportVerified = false;
-    wifiExportSavedPaths = const [];
-    wifiExportRejectedPaths = const [];
+    _resetWifiExportResult();
     await _wifi.cancel();
     if (_disposed || run != _wifiExportRun || outcomeEpoch != _wifiOutcomeEpoch) {
       return;
@@ -11162,9 +11357,7 @@ class RecorderController extends ChangeNotifier {
     // state that was just cleared.
     _resetWifiProgressThrottle();
     exportProgress = ExportProgress();
-    wifiExportVerified = false;
-    wifiExportSavedPaths = const [];
-    wifiExportRejectedPaths = const [];
+    _resetWifiExportResult();
     notifyListeners();
   }
 
@@ -11249,6 +11442,8 @@ class RecorderController extends ChangeNotifier {
     _wifiContinueHandshake = null;
     _wifiPrepareToken = null;
     _wifiExportRun++;
+    _wifiVerification = null;
+    _wifiVerifyToken++;
     _wifiOutcomeEpoch++;
     _hasPendingWifiExport = false;
     _liveStoragePath = null;

@@ -878,6 +878,36 @@ class ExportProvenanceIndex {
     return removed;
   }
 
+  /// Moves every record whose deviceId == [from] to [to]; returns the count
+  /// changed.
+  int migrateDeviceOwner({required String from, required String to}) {
+    if (from.isEmpty) {
+      throw ArgumentError.value(from, 'from', 'must not be empty');
+    }
+    if (to.isEmpty) {
+      throw ArgumentError.value(to, 'to', 'must not be empty');
+    }
+    if (from == to) return 0;
+    if (_loadFailed || (enabled && !_loaded)) return 0;
+    if ((_deviceIdCounts[from] ?? 0) == 0) return 0;
+    final keys = <String>[
+      for (final entry in _records.entries)
+        if (entry.value.deviceId == from) entry.key,
+    ];
+    var moved = 0;
+    for (final key in keys) {
+      final record = _records[key];
+      if (record == null || record.deviceId != from) continue;
+      _addRecord(key, record._copyWith(deviceId: to));
+      moved++;
+    }
+    if (moved > 0) {
+      _revision++;
+      _scheduleWrite();
+    }
+    return moved;
+  }
+
   /// Loads the index. A disabled index never reads or writes and is loaded
   /// from construction.
   Future<void> load() async {

@@ -110,6 +110,7 @@ class LocalExportPublisher {
     required this.index,
     this.onPublished,
     @visibleForTesting this.beforeCommitSeam,
+    this.resolveDeviceId,
   });
 
   static const int _compareChunkBytes = 64 * 1024;
@@ -117,6 +118,11 @@ class LocalExportPublisher {
   final ExportProvenanceIndex index;
   final ExportPublishHook? onPublished;
   final void Function()? beforeCommitSeam;
+
+  /// Resolves a captured [publish] owner key to its canonical recorder key at
+  /// publish time. A transport captures its owner when it starts; a
+  /// same-raw-id MAC learn can move that key to `mac:<M>` before the commit.
+  final String? Function(String? deviceId)? resolveDeviceId;
 
   Future<LocalExportPublishResult> publish({
     required String stagedPath,
@@ -135,6 +141,8 @@ class LocalExportPublisher {
         'must be positive',
       );
     }
+    final resolve = resolveDeviceId;
+    String? resolveOwner(String? key) => resolve == null ? key : resolve(key);
     final normalizedStaged = p.normalize(p.absolute(stagedPath));
     final normalizedTarget = p.normalize(p.absolute(targetPath));
     if (normalizedStaged == normalizedTarget) {
@@ -226,6 +234,11 @@ class LocalExportPublisher {
       }
     }
 
+    // Resolve the captured owner key at the moment of the classification: a
+    // same-raw-id MAC learn can move that key to `mac:<M>` while a transfer is
+    // in flight. The stored record's owner goes through the same resolver so
+    // its own record still compares equal while another recorder's does not.
+    final owner = resolveOwner(deviceId);
     final LocalExportPublishAction action;
     if (!snapshot.present) {
       action = LocalExportPublishAction.created;
@@ -239,7 +252,7 @@ class LocalExportPublisher {
           expectedBytes,
         );
       } else if (oldRec != null &&
-          oldRec.deviceId == deviceId &&
+          resolveOwner(oldRec.deviceId) == owner &&
           snapshot.length < expectedBytes) {
         prefix = await _prefixMatches(
           prefixPath: normalizedTarget,
@@ -440,20 +453,26 @@ class LocalExportPublisher {
       index.forget(movedWav);
     }
 
+    // Re-resolve the owner at the commit turn: the raw-id-to-MAC mapping may
+    // have learned the recorder's MAC while the files were compared above.
+    // The identity decision and the committed record use this owner.
+    final commitOwner = resolveOwner(deviceId);
     var identity = 0;
     var sourceVersion = 1;
     switch (action) {
       case LocalExportPublishAction.created:
         identity = index.allocateIdentity();
       case LocalExportPublishAction.replacedIdentical:
-        if (oldRec != null && oldRec.deviceId == deviceId) {
+        if (oldRec != null && resolveOwner(oldRec.deviceId) == commitOwner) {
           identity = oldRec.identity;
           sourceVersion = oldRec.sourceVersion;
         } else {
           identity = index.allocateIdentity();
         }
       case LocalExportPublishAction.repairedFragment:
-        if (oldRec != null && oldRec.identity >= 1) {
+        if (oldRec != null &&
+            resolveOwner(oldRec.deviceId) == commitOwner &&
+            oldRec.identity >= 1) {
           identity = oldRec.identity;
           sourceVersion = oldRec.sourceVersion + 1;
         } else {
@@ -483,7 +502,7 @@ class LocalExportPublisher {
       identity: identity,
       sourceVersion: sourceVersion,
       sourceBytes: expectedBytes,
-      deviceId: deviceId,
+      deviceId: commitOwner,
       bytes: expectedBytes,
       modifiedUs: modifiedUs,
       changedUs: changedUs,
