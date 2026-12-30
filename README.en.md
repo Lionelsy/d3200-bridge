@@ -4,17 +4,17 @@ Turn the Feishu/Lark edition Anker AI recorder (**D3200 / soundcore Work**) into
 
 [中文](README.md) · [Install Guide](INSTALL.en.md) · [Docs Index](docs/README.md) · [Build from Source](docs/install-from-source.en.md) · [Changelog](CHANGELOG.md)
 
-[![Release v1.8.0 · macOS 14+ Apple Silicon](https://img.shields.io/badge/release-v1.8.0%20%C2%B7%20macOS%2014%2B%20Apple%20Silicon-0066CC)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.8.0) [![legacy v1.3.0 · macOS 12+ universal](https://img.shields.io/badge/legacy-v1.3.0%20%C2%B7%20macOS%2012%2B%20universal-555555)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.en.md#gatekeeper) [![License: MIT + GPL-3.0-only](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only-555555)](#licensing-and-notices)
+[![Release v1.9.0 · macOS 14+ Apple Silicon](https://img.shields.io/badge/release-v1.9.0%20%C2%B7%20macOS%2014%2B%20Apple%20Silicon-2E5AD8)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.9.0) [![legacy v1.3.0 · macOS 12+ universal](https://img.shields.io/badge/legacy-v1.3.0%20%C2%B7%20macOS%2012%2B%20universal-555555)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.en.md#gatekeeper) [![License: MIT + GPL-3.0-only](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only-555555)](#licensing-and-notices)
 
 > **Unofficial project:** Community-built third-party tool. Not affiliated with, endorsed by, or sponsored by Anker Innovations, soundcore, or ByteDance / Feishu (Lark).
 >
-> **Platform & signing:** Latest **`v1.8.0`** requires **Apple Silicon + macOS 14.0+**. Intel Macs and macOS 12/13 users can use the legacy universal [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) release (without the local MLX engine). Packages are built by GitHub Actions and are **unsigned / not notarized**; see [INSTALL.en.md](INSTALL.en.md#gatekeeper) for one-time Gatekeeper approval (never disable SIP or Gatekeeper).
+> **Platform & signing:** Latest **`v1.9.0`** requires **Apple Silicon + macOS 14.0+**. Intel Macs and macOS 12/13 users can use the legacy universal [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) release (without the local MLX engine). Packages are built by GitHub Actions and are **unsigned / not notarized**; see [INSTALL.en.md](INSTALL.en.md#gatekeeper) for one-time Gatekeeper approval (never disable SIP or Gatekeeper).
 
 ---
 
 ## Quick Start
 
-1. **Download:** Open [v1.8.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.8.0) and download **`D3200Bridge-Installer.pkg`** (installs both the app and the virtual microphone driver). Optionally verify with `SHA256SUMS.txt`:
+1. **Download:** Open [v1.9.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.9.0) and download **`D3200Bridge-Installer.pkg`** (installs both the app and the virtual microphone driver). Optionally verify with `SHA256SUMS.txt`:
    ```bash
    shasum -a 256 -c --ignore-missing SHA256SUMS.txt
    ```
@@ -48,13 +48,13 @@ See [INSTALL.en.md](INSTALL.en.md) for full setup, upgrades, uninstallation, and
 
 ### Timestamped Paragraphs & Custom Hotword Dictionary
 - **Structured timeline transcripts:** Both live streaming and offline local transcription segment speech at natural pauses with millisecond timestamps. Legacy plain-text transcripts are automatically split into readable paragraphs on screen.
-- **Click-to-seek playback:** Click any timestamp to jump audio playback straight to that moment with active-segment highlighting; copy clean plain text or timestamped text in one click.
+- **Click-to-seek & per-segment copy:** Click any timestamp to jump audio playback straight to that moment with active-segment highlighting; hover or focus any segment to copy its plain text in one click, or copy the full transcript with or without timestamps.
 - **Hotword dictionary & CSV:** Search, add, edit, toggle, batch-paste, monitor the live UTF-8 2,048-byte budget bar, and import/export **UTF-8 BOM CSV** (including one-click template export) wired directly into Qwen3-ASR.
 
-### Native Apple macOS Polish & Multi-Device Safety
-- **Apple macOS design language:** Neutral Light & Dark Aqua palettes with System Blue accents, a unified transparent titlebar, macOS Source List sidebar, and Grouped Inset settings cards; instant **System / Light / Dark** switching, English & Simplified Chinese UI, and a clean 4-group Settings layout (**General & Appearance / Audio & Device / Speech & Hotwords / Storage & Diagnostics**).
-- **Safe multi-device BLE binding:** Scan results sort by RSSI and display MAC suffixes plus **Paired / Unpaired / Bound to another device** badges; never auto-claims nearby strangers' recorders, requires explicit confirmation for foreign bound units, and verifies serial numbers on reconnect.
-- **One-click Wi-Fi export & smart retention:** Automatically joins the recorder's SoftAP to pull recordings in bulk and restores your original Wi-Fi network afterward. Auto-delete removes only app-started sessions verified on disk and never touches independent hardware-button recordings.
+### Linen Cobalt Desktop Polish & Multi-Device Safety
+- **Linen Cobalt Light & Dark design system:** Warm linen light and warm charcoal dark palettes with cobalt accents, a unified transparent titlebar, macOS Source List sidebar, 8-second live input-level recording hero, two-column macOS Settings forms, and a unified inline batch-task progress strip; instant **System / Light / Dark** switching, English & Simplified Chinese UI, and 4 Settings groups (**General & Appearance / Audio & Device / Speech & Hotwords / Storage & Diagnostics**).
+- **Safe multi-device BLE binding:** Scan results sort by RSSI and display MAC suffixes plus **Paired / Unpaired / Bound to another device** badges; hardware MAC canonical ownership survives macOS BLE UUID rotation, never auto-claims nearby strangers' recorders, requires explicit confirmation for foreign bound units, and verifies serial numbers on reconnect.
+- **One-click Wi-Fi export & smart retention:** Automatically joins the recorder's SoftAP to pull recordings in bulk, verifies files before closing the hotspot, and restores your original Wi-Fi network afterward. Auto-delete removes only app-started sessions verified on disk and never touches independent hardware-button recordings.
 
 ---
 
@@ -82,7 +82,7 @@ Two different devices share the name **`soundcore Work`**:
 
 | Release | Supported Macs | Notes |
 |---|---|---|
-| **`v1.8.0` (Latest)** | Apple Silicon + **macOS 14.0+** | ModelScope/HF dual-source models, batch & device offline ASR, Apple macOS UI & full-stack hardening |
+| **`v1.9.0` (Latest)** | Apple Silicon + **macOS 14.0+** | Linen Cobalt Light/Dark theme & typography, Wi-Fi MAC ownership fix, unified batch-task strip & per-segment copy |
 | **[`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) (Legacy)** | Intel Mac or **macOS 12 / 13** (universal) | Bluetooth + virtual mic only (no `pcm2text` local engine) |
 
 Installing via `.pkg` requires no Xcode or Flutter (only an admin password for the audio driver). For source builds, see [Build from Source](docs/install-from-source.en.md). macOS only.
