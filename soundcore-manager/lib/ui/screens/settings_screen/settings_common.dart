@@ -25,7 +25,13 @@ void _showSettingsToast(BuildContext context, String text) {
 /// A 480 pt card has two 16 pt insets. Resizing or scaling text moves the
 /// label above the control so that the full line remains available to it.
 class _SettingsFieldRow extends StatelessWidget {
-  const _SettingsFieldRow({required this.label, required this.child});
+  const _SettingsFieldRow({
+    required this.label,
+    required this.child,
+    this.menu = false,
+  });
+
+  final bool menu;
 
   final String label;
   final Widget child;
@@ -60,7 +66,15 @@ class _SettingsFieldRow extends StatelessWidget {
             ),
             Expanded(
               flex: stack ? 0 : 1,
-              child: Semantics(label: label, child: child),
+              child: Semantics(
+                label: label,
+                child: menu && !stack
+                    ? Align(
+                        alignment: Alignment.centerRight,
+                        child: SizedBox(width: 225, height: 30, child: child),
+                      )
+                    : child,
+              ),
             ),
           ],
         );
@@ -113,6 +127,7 @@ class _SettingsDropdown<T> extends StatelessWidget {
     final colors = context.appColors;
     final style = AppType.body.copyWith(color: colors.textBody);
     return _SettingsFieldRow(
+      menu: true,
       label: label,
       child: _SettingsMenuSurface(
         child: DropdownButtonHideUnderline(
@@ -133,7 +148,7 @@ class _SettingsDropdown<T> extends StatelessWidget {
                 horizontal: 10,
                 vertical: AppSpacing.xs,
               ),
-              icon: const Icon(Icons.unfold_more_rounded),
+              icon: const AppIcon(AppGlyph.updown, size: 16),
               iconSize: 16,
               iconEnabledColor: colors.textSecondary,
               items: items,
@@ -249,6 +264,7 @@ class _LanguageRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SettingsFieldRow(
+          menu: true,
           label: l.settingsLanguageTitle,
           child: _SettingsMenuSurface(
             child: PopupMenuButton<AppLocale>(
@@ -284,8 +300,8 @@ class _LanguageRow extends StatelessWidget {
                       child: Text(_labelFor(context, value), style: style),
                     ),
                     const SizedBox(width: AppSpacing.xs),
-                    Icon(
-                      Icons.unfold_more_rounded,
+                    AppIcon(
+                      AppGlyph.updown,
                       size: 16,
                       color: colors.textSecondary,
                     ),

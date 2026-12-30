@@ -1506,16 +1506,19 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                           key: const PageStorageKey('local-recordings-scroll'),
                           padding: const EdgeInsets.only(bottom: 20),
                           itemCount: filtered.length,
-                          separatorBuilder: (_, _) => Divider(
-                            height: 1,
-                            indent: AppSpacing.md * 2 + AppLayout.audioIconSize,
-                            endIndent: AppSpacing.md,
-                            color: context.appColors.border.withValues(
-                              alpha: 0.65,
-                            ),
-                          ),
+                          separatorBuilder: (context, i) {
+                            bool highlighted(int index) {
+                              final path = filtered[index];
+                              return effectiveSelected.contains(path) ||
+                                  (!_selecting && _isHighlighted(c, path));
+                            }
+                            return _RecordingDivider(
+                              hidden: highlighted(i) || highlighted(i + 1),
+                            );
+                          },
                           itemBuilder: (context, i) {
                             final path = filtered[i];
+                            final canSelect = selectable(path);
                             final transcribingHere =
                                 c.localTranscriptionFor(path) != null;
                             return _LocalExportCard(
@@ -1524,7 +1527,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                               selected: effectiveSelected.contains(path),
                               current: _isHighlighted(c, path),
                               onSelect: widget.onSelect,
-                              onSelectRow: !selectable(path)
+                              onSelectRow: !canSelect
                                   ? null
                                   : () => _selectRow(path),
                               // Rename/delete are blocked while this row's bytes are
@@ -1549,7 +1552,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                                   _saving ||
                                       _deleting ||
                                       batchTranscribing ||
-                                      !selectable(path)
+                                      !canSelect
                                   ? null
                                   : () => setState(() {
                                       if (!_selected.add(path)) {
@@ -1560,7 +1563,7 @@ class _LocalExportsTabState extends State<_LocalExportsTab>
                                   _saving ||
                                       _deleting ||
                                       batchTranscribing ||
-                                      !selectable(path)
+                                      !canSelect
                                   ? null
                                   : () {
                                       HapticFeedback.selectionClick();

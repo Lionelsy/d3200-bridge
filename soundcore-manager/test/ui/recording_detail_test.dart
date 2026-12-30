@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:anker_recorder/audio/live_level_meter.dart';
 import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/asr_local_transcription.dart';
 import 'package:anker_recorder/platform/transcription_engine_service.dart';
@@ -15,6 +16,7 @@ import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/recording_presentation.dart';
 import 'package:anker_recorder/ui/screens/recording_detail_screen.dart';
 import 'package:anker_recorder/ui/shell.dart';
+import 'package:anker_recorder/ui/widgets/live_level_bars.dart';
 import 'package:anker_recorder/ui/widgets/inline_player.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
@@ -23,6 +25,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import '../support/settings_surface_isolation.dart';
+
+import 'app_icon_finder.dart';
 
 /// PCM16 little-endian bytes for [count] identical [amplitude] samples.
 Uint8List _constPcm(int count, int amplitude) {
@@ -33,25 +37,11 @@ Uint8List _constPcm(int count, int amplitude) {
   return data.buffer.asUint8List();
 }
 
-/// The colour the hero bar [index] is currently configured to paint.
-Color _heroBarColor(WidgetTester tester, Finder hero, int index) {
-  final widget = tester.widget(
-    find.descendant(
-      of: hero,
-      matching: find.byKey(ValueKey('live-level-bar-$index')),
-    ),
-  );
-  if (widget is AnimatedContainer) {
-    return ((widget.decoration)! as BoxDecoration).color!;
-  }
-  if (widget is Container) {
-    final decoration = widget.decoration;
-    if (decoration is BoxDecoration && decoration.color != null) {
-      return decoration.color!;
-    }
-    return widget.color!;
-  }
-  fail('unexpected bar widget: ${widget.runtimeType}');
+LiveLevelPainter _heroPainter(WidgetTester tester, Finder hero) {
+  final plot = find.descendant(of:hero,matching:find.byKey(const ValueKey('live-level-history')));
+  expect(plot, findsOneWidget);
+  expect(find.descendant(of:hero, matching:find.byType(LiveLevelBars)),findsNothing);
+  return tester.widget<CustomPaint>(plot).painter! as LiveLevelPainter;
 }
 
 void main() {
@@ -394,13 +384,9 @@ void main() {
     await tester.pump();
 
     final hero = find.byKey(const ValueKey('recording-detail-live-hero'));
-    final idle = AppThemeColors.light.waveIdleOnLiveHero;
-    for (var i = 0; i < 5; i++) {
-      expect(
-        _heroBarColor(tester, hero, i),
-        idle,
-        reason: 'no level data yet: the static five-bar baseline',
-      );
+    final history = _heroPainter(tester, hero).history;
+    for(var i=0;i<LiveLevelHistory.length;i++){
+      expect(history.rmsDbAt(i),LiveLevel.floorDb);
     }
 
     var notifies = 0;
@@ -410,18 +396,11 @@ void main() {
     c.handleRealtimePcmForTesting(_constPcm(4800, 16384));
     await tester.pump();
 
-    for (var i = 0; i < 4; i++) {
-      expect(
-        _heroBarColor(tester, hero, i),
-        AppThemeColors.light.waveOnLiveHero,
-        reason: 'bar $i must light up from the real 100 ms level window',
-      );
-    }
-    expect(
-      _heroBarColor(tester, hero, 4),
-      idle,
-      reason: '-6 dBFS does not cross the -3 dBFS top threshold',
-    );
+    expect(_heroPainter(tester,hero).color, AppThemeColors.light.waveOnLiveHero);
+    expect(history.rmsDbAt(79), closeTo(-6.02,.01));
+    expect(history.rmsDbAt(78),LiveLevel.floorDb);
+    expect(c.liveInputLevel.value.litBars, 4);
+    expect(c.liveInputLevel.value.rmsDb,lessThan(-3));
     expect(
       notifies,
       0,
@@ -431,7 +410,7 @@ void main() {
     );
   });
 
-  testWidgets('reduce motion keeps the five static bars in the live hero', (
+  testWidgets('reduce motion keeps a static history in the live hero', (
     tester,
   ) async {
     const reference = RecordingReference(sessionId: 'embedded-live-reduced');
@@ -459,15 +438,9 @@ void main() {
     c.handleRealtimePcmForTesting(_constPcm(4800, 32767));
     await tester.pump();
 
-    final idle = AppThemeColors.light.waveIdleOnLiveHero;
-    for (var i = 0; i < 5; i++) {
-      expect(
-        _heroBarColor(tester, hero, i),
-        idle,
-        reason:
-            'Reduce Motion keeps the static hero bars even when full-scale '
-            'PCM arrives (visual spec §9.1)',
-      );
+    final history = _heroPainter(tester,hero).history;
+    for(var i=0;i<LiveLevelHistory.length;i++){
+      expect(history.rmsDbAt(i),LiveLevel.floorDb);
     }
     expect(tester.takeException(), isNull);
   });
@@ -1684,12 +1657,12 @@ void main() {
 
       // Both compact actions keep the 18 pt glyph from the header language.
       expect(
-        tester.getSize(find.byIcon(Icons.ios_share_rounded)),
+        tester.getSize(appIcon(AppGlyph.share)),
         const Size(18, 18),
       );
       final moreGlyph = find.descendant(
         of: moreButton,
-        matching: find.byType(Icon),
+        matching: appIcon(AppGlyph.more),
       );
       expect(moreGlyph, findsOneWidget);
       expect(tester.getSize(moreGlyph), const Size(18, 18));
@@ -2921,7 +2894,7 @@ void main() {
     final timer = find.byKey(const ValueKey('recording-detail-live-timer'));
     expect(timer, findsOneWidget);
     final text = tester.widget<Text>(timer);
-    expect(text.data, '01:05');
+    expect(text.data, '00:01:05');
     expect(text.maxLines, 1);
     final style = text.style!;
     expect(style.fontSize, AppType.timer.fontSize);
@@ -2940,13 +2913,13 @@ void main() {
     c.elapsedValue = const Duration(minutes: 1, seconds: 6);
     await tester.pump(const Duration(milliseconds: 600));
     expect(
-      find.text('01:05'),
+      find.text('00:01:05'),
       findsOneWidget,
       reason: 'the hero timer must refresh at 1 Hz, not at a sub-second cadence',
     );
     await tester.pump(const Duration(milliseconds: 1000));
-    expect(find.text('01:06'), findsOneWidget);
-    expect(find.text('01:05'), findsNothing);
+    expect(find.text('00:01:06'), findsOneWidget);
+    expect(find.text('00:01:05'), findsNothing);
     expect(
       notifies,
       0,
@@ -2994,7 +2967,7 @@ void main() {
       c.elapsedValue = const Duration(seconds: 65);
       c.notifyListeners();
       await tester.pump();
-      expect(find.text('01:05'), findsOneWidget);
+      expect(find.text('00:01:05'), findsOneWidget);
 
       c.elapsedValue = null;
       c.notifyListeners();
@@ -3034,7 +3007,7 @@ void main() {
       find.byKey(const ValueKey('recording-detail-live-timer')),
       findsOneWidget,
     );
-    expect(find.text('1:02:03'), findsOneWidget);
+    expect(find.text('01:02:03'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
   });
@@ -3070,7 +3043,7 @@ void main() {
       find.byKey(const ValueKey('recording-detail-live-timer')),
       findsOneWidget,
     );
-    expect(find.text('1:02:03'), findsOneWidget);
+    expect(find.text('01:02:03'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -4141,7 +4114,7 @@ void main() {
       size: const Size(700, 600),
     );
 
-    final copyIcon = find.byIcon(Icons.copy_outlined);
+    final copyIcon = appIcon(AppGlyph.copy);
     expect(copyIcon, findsOneWidget);
     final copyFocus = Focus.of(tester.element(copyIcon));
     copyFocus.requestFocus();
@@ -4158,7 +4131,7 @@ void main() {
     expect(copied, '文字稿');
     expect(find.text('已复制原文'), findsOneWidget);
 
-    final playIcon = find.byIcon(Icons.play_arrow_rounded);
+    final playIcon = appIcon(AppGlyph.play);
     expect(playIcon, findsOneWidget);
     final playFocus = Focus.of(tester.element(playIcon));
     playFocus.requestFocus();
@@ -4217,7 +4190,7 @@ void main() {
       size: const Size(700, 600),
     );
 
-    final playIcon = find.byIcon(Icons.play_arrow_rounded);
+    final playIcon = appIcon(AppGlyph.play);
     expect(playIcon, findsOneWidget);
     await tester.tap(playIcon);
     await tester.pumpAndSettle();

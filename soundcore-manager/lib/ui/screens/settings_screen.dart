@@ -38,6 +38,7 @@ import '../../state/hotword_store.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/adaptive_segmented.dart';
+import '../widgets/app_icons.dart';
 import '../widgets/app_page_scaffold.dart';
 import '../widgets/section_group.dart';
 import '../widgets/self_test_dialog.dart';
@@ -288,26 +289,26 @@ class _CategoryTransition extends StatelessWidget {
   }
 }
 
-({String label, IconData icon}) _categoryMeta(
+({String label, AppGlyph icon}) _categoryMeta(
   SettingsCategory category,
   AppLocalizations l,
 ) {
   return switch (category) {
     SettingsCategory.general => (
       label: l.settingsCategoryGeneral,
-      icon: Icons.tune_rounded,
+      icon: AppGlyph.tune,
     ),
     SettingsCategory.audioDevice => (
       label: l.settingsCategoryAudioDevice,
-      icon: Icons.graphic_eq_rounded,
+      icon: AppGlyph.wave,
     ),
     SettingsCategory.speech => (
       label: l.settingsCategorySpeech,
-      icon: Icons.record_voice_over_outlined,
+      icon: AppGlyph.speech,
     ),
     SettingsCategory.storageDiagnostics => (
       label: l.settingsCategoryStorageDiagnostics,
-      icon: Icons.storage_rounded,
+      icon: AppGlyph.folder,
     ),
   };
 }
@@ -351,7 +352,7 @@ class _CategoryNavItem extends StatelessWidget {
             child: Row(
               mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
               children: [
-                Icon(meta.icon, size: 18, color: foreground),
+                AppIcon(meta.icon, size: 18, color: foreground),
                 const SizedBox(width: AppSpacing.sm),
                 Flexible(
                   child: Text(

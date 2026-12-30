@@ -6,6 +6,7 @@
 
 import 'dart:async';
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
@@ -539,7 +540,7 @@ void main() {
       )
       ..notifyListeners();
     await tester.pump();
-    expect(find.text('已连接'), findsOneWidget);
+    expect(find.bySemanticsLabel(AppL10n.current.menuStateConnected), findsOneWidget);
     expect(find.byTooltip('扫描'), findsNothing);
 
     // Stale playback messages never become the idle subtitle.
@@ -547,7 +548,7 @@ void main() {
       ..statusMessage = '正在播放 今日会议'
       ..notifyListeners();
     await tester.pump();
-    expect(find.text('已连接'), findsOneWidget);
+    expect(find.bySemanticsLabel(AppL10n.current.menuStateConnected), findsOneWidget);
     expect(find.textContaining('正在播放'), findsNothing);
 
     // Real status/error copy is shown.

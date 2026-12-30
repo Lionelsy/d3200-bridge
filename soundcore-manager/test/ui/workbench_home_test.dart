@@ -1,3 +1,4 @@
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/platform/audio_input_service.dart';
 import 'package:anker_recorder/platform/bridge_health.dart';
 import 'package:anker_recorder/protocol/models.dart';
@@ -10,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+
+import 'app_icon_finder.dart';
 
 /// Home (录音库) header contract: one page title, one primary record action,
 /// a read-only take pill, and a secondary scan entry while offline.
@@ -86,23 +89,26 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('workbench-header')),
-        matching: find.text('开始录音'),
+        matching: find.byTooltip(AppL10n.current.menuStartRecording),
       ),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('primary record action is 32 pt, guarded and calls startRecord', (
+  testWidgets('primary record action is 36 pt, guarded and calls startRecord', (
     tester,
   ) async {
     final c = _HomeController()..startAllowed = true;
     addTearDown(c.dispose);
     await pumpHome(tester, c);
 
-    expect(tester.getSize(find.byKey(recordControl)).height, 32);
-    final enabled = tester.widget<FilledButton>(find.byKey(recordControl));
+    expect(tester.getSize(find.byKey(recordControl)), const Size.square(36));
+    final enabled = tester.widget<IconButton>(find.byKey(recordControl));
     expect(enabled.onPressed, isNotNull);
+    expect(enabled.style!.shape!.resolve({}), isA<CircleBorder>());
+    expect(enabled.style!.foregroundColor!.resolve({}), Colors.white);
+    expect(appIcon(AppGlyph.record), findsOneWidget);
     await tester.tap(find.byKey(recordControl));
     expect(c.startCalls, 1);
 
@@ -110,7 +116,7 @@ void main() {
       ..startAllowed = false
       ..notifyListeners();
     await tester.pump();
-    final disabled = tester.widget<FilledButton>(find.byKey(recordControl));
+    final disabled = tester.widget<IconButton>(find.byKey(recordControl));
     expect(disabled.onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
@@ -285,14 +291,14 @@ void main() {
     );
     expect(find.byTooltip('开始录音'), findsOneWidget);
     expect(tester.widget(find.byKey(recordControl)), isA<IconButton>());
-    expect(tester.getSize(find.byKey(recordControl)).height, 32);
+    expect(tester.getSize(find.byKey(recordControl)), const Size.square(36));
     expect(find.text('录音库'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a 390 list pane keeps the text record action', (tester) async {
-    // 390 - 2*16 = 358 content is below the 360 threshold after padding, but
-    // the spec collapses by pane width, so the label must stay visible.
+  testWidgets('a 390 list pane keeps the circular record action', (
+    tester,
+  ) async {
     final c = _HomeController()..startAllowed = true;
     addTearDown(c.dispose);
     await pumpHome(tester, c, size: const Size(390, 740));
@@ -300,13 +306,13 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('workbench-header')),
-        matching: find.text('开始录音'),
+        matching: find.byTooltip(AppL10n.current.menuStartRecording),
       ),
       findsOneWidget,
     );
     expect(find.byTooltip('开始录音'), findsOneWidget);
-    expect(tester.widget(find.byKey(recordControl)), isA<FilledButton>());
-    expect(tester.getSize(find.byKey(recordControl)).height, 32);
+    expect(tester.widget(find.byKey(recordControl)), isA<IconButton>());
+    expect(tester.getSize(find.byKey(recordControl)), const Size.square(36));
     expect(tester.takeException(), isNull);
   });
 
@@ -554,8 +560,21 @@ void main() {
     await pumpHome(tester, c);
 
     expect(find.text('soundcore Work'), findsOneWidget);
-    expect(find.text('已连接'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(AppL10n.current.menuStateConnected),
+      findsOneWidget,
+    );
     expect(find.text('82%'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('soundcore Work')).dy,
+      tester.getCenter(find.text('82%')).dy,
+    );
+    expect(
+      tester.getTopLeft(find.text('soundcore Work')).dy,
+      greaterThan(
+        tester.getBottomLeft(find.text(AppL10n.current.homeWorkbenchTitle)).dy,
+      ),
+    );
     // The number alone does not say which pack it belongs to.
     expect(find.byTooltip('麦克风电量 82%'), findsOneWidget);
     expect(find.byTooltip('扫描'), findsNothing);
@@ -633,7 +652,7 @@ void main() {
     );
     expect(
       tester.getSize(find.byKey(const ValueKey('recording-row-$path'))).height,
-      greaterThanOrEqualTo(72),
+      equals(62),
     );
 
     await tester.tap(find.text('设备端 (1)'));
@@ -1119,11 +1138,7 @@ void main() {
     }
     c.updateBridgeHealth(health);
 
-    for (final size in const [
-      Size(520, 560),
-      Size(720, 560),
-      Size(900, 560),
-    ]) {
+    for (final size in const [Size(520, 560), Size(720, 560), Size(900, 560)]) {
       await pumpHome(tester, c, size: size, scale: 2);
       expect(
         find.byKey(const ValueKey('workbench-bridge-notice')),
@@ -1156,10 +1171,7 @@ void main() {
         final sortKey = find.byKey(const ValueKey('local-recording-sort'));
         expect(tester.getSize(sortKey), const Size(40, 40));
         expect(
-          find.descendant(
-            of: sortKey,
-            matching: find.byIcon(Icons.sort_rounded),
-          ),
+          find.descendant(of: sortKey, matching: appIcon(AppGlyph.list)),
           findsOneWidget,
         );
         expect(find.text('按时间 · 新→旧'), findsNothing);

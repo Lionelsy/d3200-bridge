@@ -9,6 +9,7 @@ import '../../platform/main_window_visibility.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
+import 'app_icons.dart';
 import 'live_level_bars.dart';
 
 /// Restrained breathing record dot for the live hero.
@@ -272,6 +273,12 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
     );
   }
 
+  // Keep the same eight positions while crossing the one-hour mark.
+  String _timecode(Duration elapsed) {
+    final value = formatRecordedDuration(elapsed);
+    return elapsed.inHours < 1 ? '00:$value' : value.padLeft(8, '0');
+  }
+
   Widget _console(RecorderController c, bool active, Duration? elapsed) {
     final l = context.l10n;
     final colors = context.appColors;
@@ -304,7 +311,7 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
                     fit: BoxFit.scaleDown,
                     alignment: Alignment.topLeft,
                     child: Text(
-                      formatRecordedDuration(elapsed),
+                      _timecode(elapsed),
                       key: const ValueKey('recording-detail-live-timer'),
                       maxLines: 1,
                       softWrap: false,
@@ -320,7 +327,7 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
                 IconButton(
                   key: const ValueKey('pause-recording'),
                   tooltip: l.detailPause,
-                  icon: const Icon(Icons.pause_rounded, size: 16),
+                  icon: const AppIcon(AppGlyph.pause, size: 16),
                   onPressed: busy ? null : c.pauseRecord,
                   style: IconButton.styleFrom(
                     minimumSize: const Size.square(34),
@@ -358,7 +365,7 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.stop_rounded, size: 14),
+                          const AppIcon(AppGlyph.stop, size: 13),
                           const SizedBox(width: 4),
                           Flexible(
                             child: FittedBox(
@@ -390,20 +397,11 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
       builder: (context, constraints) {
         final width = constraints.maxWidth / scale;
         final full = !compact && width >= 214;
-        final meter = LiveLevelBars(
-          level: c.liveInputLevel,
-          activeColor: colors.waveOnLiveHero,
-          idleColor: colors.waveIdleOnLiveHero,
-          enabled: active,
-          spacing: 2,
-        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                meter,
-                const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     l.detailInputLevel,
@@ -443,7 +441,10 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
                 ],
               ],
             ),
-            if (!compact) Divider(height: 20, color: colors.border),
+            if (compact)
+              const SizedBox(height: 6)
+            else
+              Divider(height: 21, thickness: 1, color: colors.border),
             Expanded(
               child: LiveLevelChart(level: c.liveInputLevel, enabled: active),
             ),

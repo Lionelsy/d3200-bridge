@@ -1,5 +1,8 @@
 import 'dart:ui' show Tristate;
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
+import 'package:anker_recorder/platform/audio_input_service.dart';
+import 'package:anker_recorder/platform/bridge_health.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
@@ -14,6 +17,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import '../support/settings_surface_isolation.dart';
+
+import 'app_icon_finder.dart';
 
 /// Navigation contract: 390 bottom, 1024 rail, 1180 sidebar; the three
 /// navigation keys keep their names, labels, icons and selected semantics in
@@ -59,9 +64,9 @@ void main() {
   const navKeys = [navHome, navDevice, navSettings];
   final navLabels = {navHome: '首页', navDevice: '设备', navSettings: '设置'};
   final navIcons = {
-    navHome: Icons.home_outlined,
-    navDevice: Icons.devices_outlined,
-    navSettings: Icons.settings_outlined,
+    navHome: AppGlyph.home,
+    navDevice: AppGlyph.mic,
+    navSettings: AppGlyph.gear,
   };
 
   const modes = <(String, Size, AppNavigationMode)>[
@@ -173,7 +178,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(key),
-            matching: find.byIcon(navIcons[key]!),
+            matching: appIcon(navIcons[key]!),
           ),
           findsOneWidget,
           reason: '$name $key must keep its icon',
@@ -286,9 +291,9 @@ void main() {
     // cut and the unselected one is 400.
     final homeIcon = find.descendant(
       of: find.byKey(navHome),
-      matching: find.byType(Icon),
+      matching: find.byType(AppIcon),
     );
-    expect(tester.widget<Icon>(homeIcon).size, 18);
+    expect(tester.widget<AppIcon>(homeIcon).size, 18);
     final homeLabelFinder = find.descendant(
       of: find.byKey(navHome),
       matching: find.text('首页'),
@@ -385,9 +390,9 @@ void main() {
 
     final icon = find.descendant(
       of: find.byKey(navHome),
-      matching: find.byType(Icon),
+      matching: find.byType(AppIcon),
     );
-    expect(tester.widget<Icon>(icon).size, 18);
+    expect(tester.widget<AppIcon>(icon).size, 18);
     final labelFinder = find.descendant(
       of: find.byKey(navHome),
       matching: find.text('首页'),
@@ -448,9 +453,9 @@ void main() {
 
     final icon = find.descendant(
       of: find.byKey(navHome),
-      matching: find.byType(Icon),
+      matching: find.byType(AppIcon),
     );
-    expect(tester.widget<Icon>(icon).size, 18);
+    expect(tester.widget<AppIcon>(icon).size, 18);
     final label = tester.widget<Text>(
       find.descendant(of: find.byKey(navHome), matching: find.text('首页')),
     );
@@ -462,33 +467,43 @@ void main() {
     // grouped device footer pill is inset by 8 pt and opens the Device tab.
     final brandIcon = find.descendant(
       of: sidebar,
-      matching: find.byIcon(Icons.graphic_eq_rounded),
+      matching: find.byKey(const ValueKey('sidebar-brand')),
     );
     expect(tester.getTopLeft(brandIcon).dx, AppSpacing.lg);
     expect(tester.getTopLeft(brandIcon).dy, greaterThanOrEqualTo(32));
-    final brand = find.descendant(of: sidebar, matching: find.text('录音豆'));
-    // 18 pt glyph + 8 pt gap: the wordmark starts one icon slot in.
-    expect(tester.getTopLeft(brand).dx, AppSpacing.lg + 18 + AppSpacing.sm);
+    final brand = find.descendant(
+      of: sidebar,
+      matching: find.text('D3200 Bridge'),
+    );
+    // 28 pt tile + 8 pt gap: the wordmark starts one icon slot in.
+    expect(tester.getTopLeft(brand).dx, AppSpacing.lg + 28 + AppSpacing.sm);
     final card = find.byKey(const ValueKey('sidebar-device-card'));
     expect(card, findsOneWidget);
     final cardRect = tester.getRect(card);
     expect(cardRect.height, greaterThanOrEqualTo(52));
     expect(cardRect.left, AppSpacing.sm);
     expect(cardRect.right, AppLayout.sidebarWidth - AppSpacing.sm);
-    expect(cardRect.bottom, 760 - AppSpacing.sm);
+    expect(cardRect.bottom, 760 - AppSpacing.sm - 46);
     final cardMaterial = tester.widget<Material>(card);
-    expect(cardMaterial.color, AppColors.surface);
+    expect(tester.getSize(brandIcon), const Size.square(28));
+    expect(
+      find.descendant(of: brandIcon, matching: appIcon(AppGlyph.wave)),
+      findsOneWidget,
+    );
+    expect(
+      tester.getSize(find.byKey(const ValueKey('sidebar-product'))),
+      const Size.square(108),
+    );
+    expect(
+      tester.getSize(find.byKey(const ValueKey('sidebar-bridge'))).height,
+      46,
+    );
+    expect(cardMaterial.color, Colors.transparent);
     final cardShape = cardMaterial.shape! as RoundedRectangleBorder;
     expect(cardShape.borderRadius, AppRadius.panelBorder);
-    expect(cardShape.side.color, AppColors.border);
-    final cardName = find.descendant(
-      of: card,
-      matching: find.text('未连接设备'),
-    );
-    final cardBattery = find.descendant(
-      of: card,
-      matching: find.text('未连接'),
-    );
+    expect(cardShape.side, BorderSide.none);
+    final cardName = find.descendant(of: card, matching: find.text('未连接设备'));
+    final cardBattery = find.descendant(of: card, matching: find.text('未连接'));
     expect(cardName, findsOneWidget);
     expect(cardBattery, findsOneWidget);
     expect(
@@ -645,7 +660,17 @@ void main() {
     expect(inSidebar(find.text('上次连接')), findsOneWidget);
     expect(inSidebar(find.text('已连接')), findsNothing);
     expect(inSidebar(find.text('90%')), findsNothing);
-    expect(inSidebar(find.textContaining('麦克风')), findsNothing);
+    for (final percent in ['90%', '80%']) {
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('sidebar-device-card')),
+          matching: find.byWidgetPredicate(
+            (w) => w is Tooltip && (w.message?.contains(percent) ?? false),
+          ),
+        ),
+        findsNothing,
+      );
+    }
 
     // Connected with the owner's info: mic and case batteries are labelled once
     // in the bottom device footer.
@@ -663,7 +688,18 @@ void main() {
       ..notifyListeners();
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(inSidebar(find.text('麦克风 82% · 充电盒 64%')), findsOneWidget);
+    expect(inSidebar(find.text('82%')), findsOneWidget);
+    expect(
+      inSidebar(
+        find.byTooltip(
+          [
+            AppL10n.current.menuMicBatteryShort('82%'),
+            AppL10n.current.menuBoxBatteryShort('64%'),
+          ].join(' · '),
+        ),
+      ),
+      findsOneWidget,
+    );
     expect(inSidebar(find.text('上次连接')), findsNothing);
     final nameParagraph = tester.renderObject<RenderParagraph>(
       inSidebar(find.text(longName)),
@@ -696,6 +732,64 @@ void main() {
     expect(inSidebar(find.text('上次连接')), findsNothing);
   });
 
+  testWidgets(
+    'compact sidebar preserves the device and truthful bridge states',
+    (tester) async {
+      final c = _TestController();
+      await pumpShell(tester, const Size(1180, 480), controller: c);
+      expect(find.byKey(const ValueKey('sidebar-product')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('sidebar-device-card')).hitTestable(),
+        findsOneWidget,
+      );
+      Text status() => tester.widget<Text>(
+        find.byKey(const ValueKey('sidebar-bridge-status')),
+      );
+      expect(status().data, c.bridgeHealth.label);
+      expect(status().style!.color, isNot(AppColors.success));
+      c.updateBridgeHealth(
+        const BridgeHealth.ready(
+          engineAxis: BridgeAxisState.up,
+          tcpAxis: BridgeAxisState.up,
+        ),
+      );
+      await tester.pump();
+      expect(status().style!.color, AppColors.warning);
+      c.updateBridgeHealth(
+        const BridgeHealth.ready(
+          engineAxis: BridgeAxisState.up,
+          tcpAxis: BridgeAxisState.up,
+          readbackAxis: BridgeAxisState.up,
+        ),
+      );
+      await tester.pump();
+      expect(status().style!.color, AppColors.success);
+      expect(status().data, c.bridgeHealth.label);
+      c.updateAudioInputStatus(
+        const AudioInputStatus(
+          supported: true,
+          pluginInstalled: true,
+          deviceId: 7,
+          isDefault: false,
+        ),
+      );
+      await tester.pump();
+      expect(status().data, AppL10n.current.menuDefaultInputNotDefault);
+      expect(status().style!.color, AppColors.warning);
+      c.updateAudioInputStatus(
+        const AudioInputStatus(
+          supported: true,
+          pluginInstalled: false,
+          isDefault: null,
+        ),
+      );
+      await tester.pump();
+      expect(status().data, AppL10n.current.connectionDriverNotInstalled);
+      expect(status().style!.color, AppColors.warning);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('sidebar rows grow with 2x text instead of clipping', (
     tester,
   ) async {
@@ -718,7 +812,12 @@ void main() {
     expect(
       find.descendant(
         of: sidebar,
-        matching: find.text('麦克风 82% · 充电盒 64%'),
+        matching: find.byTooltip(
+          [
+            AppL10n.current.menuMicBatteryShort('82%'),
+            AppL10n.current.menuBoxBatteryShort('64%'),
+          ].join(' · '),
+        ),
       ),
       findsOneWidget,
     );
@@ -829,10 +928,10 @@ double indicatorCenterX(WidgetTester tester) =>
 Color? navIconColor(WidgetTester tester, Key key) {
   final finder = find.descendant(
     of: find.byKey(key),
-    matching: find.byType(Icon),
+    matching: find.byType(AppIcon),
   );
   expect(finder, findsOneWidget);
-  return tester.widget<Icon>(finder).color;
+  return tester.widget<AppIcon>(finder).color;
 }
 
 Color? navSurfaceColor(WidgetTester tester, Key key) {

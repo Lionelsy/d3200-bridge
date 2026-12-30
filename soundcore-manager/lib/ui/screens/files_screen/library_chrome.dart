@@ -847,7 +847,8 @@ class _StorageOverviewCard extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Wrap(
-          spacing: AppSpacing.md,
+          alignment: WrapAlignment.spaceBetween,
+          spacing: AppSpacing.sm,
           runSpacing: AppSpacing.xxs,
           children: [
             _text(
@@ -858,10 +859,10 @@ class _StorageOverviewCard extends StatelessWidget {
               l.libraryStorageLocal(summary.localLabel),
               context.appColors.textMuted,
             ),
-            if (summary.pendingDeletes > 0)
-              _text(summary.pendingLabel, context.appColors.warning),
           ],
         ),
+        if (summary.pendingDeletes > 0)
+          _text(summary.pendingLabel, context.appColors.warning),
         LayoutBuilder(
           builder: (context, constraints) {
             // Keep the strip compact (2 lines total) at normal text scales
@@ -1202,8 +1203,8 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
     Widget fieldBody() => Row(
       children: [
         const SizedBox(width: AppSpacing.sm),
-        Icon(
-          Icons.search_rounded,
+        AppIcon(
+          AppGlyph.search,
           size: 16,
           color: context.appColors.iconMuted,
         ),
@@ -1327,8 +1328,8 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
-                                Icons.sort_rounded,
+                              AppIcon(
+                                AppGlyph.list,
                                 size: 18,
                                 color: context.appColors.textSecondary,
                               ),
@@ -1351,8 +1352,8 @@ class _RecordingSearchBarState extends State<_RecordingSearchBar> {
                           ),
                         )
                       : Center(
-                          child: Icon(
-                            Icons.sort_rounded,
+                          child: AppIcon(
+                            AppGlyph.list,
                             size: 18,
                             color: context.appColors.textSecondary,
                           ),
@@ -1417,4 +1418,21 @@ class _LibraryClearButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Hold the scroll extent steady when selection changes.
+class _RecordingDivider extends StatelessWidget {
+  const _RecordingDivider({required this.hidden});
+  final bool hidden;
+
+  @override
+  Widget build(BuildContext context) => hidden
+      ? const SizedBox(height: 1)
+      : Divider(
+          height: 1,
+          thickness: 1,
+          indent: 56,
+          endIndent: 8,
+          color: context.appColors.border,
+        );
 }

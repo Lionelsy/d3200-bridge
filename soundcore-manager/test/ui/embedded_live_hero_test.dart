@@ -176,6 +176,7 @@ void main() {
         final rect = bars[i][0] as RRect;
         final paint = bars[i][1] as Paint;
         expect(rect.bottom, closeTo(68, .01));
+        if (i < 47) expect(rect.width, 3);
         expect(
           rect.height,
           i == 47 ? greaterThan(60) : closeTo(rect.width, .01),
@@ -247,7 +248,7 @@ void main() {
               expect(_painter(tester).color, colors.accent);
               expect(tester.getSize(_chart).height, greaterThan(16));
               expect(find.text(l.detailInputLevel), findsOneWidget);
-              final timer = tester.widget<Text>(find.text('1:02:03')).style!;
+              final timer = tester.widget<Text>(find.text('01:02:03')).style!;
               expect(timer.fontSize, 28);
               expect(timer.height, 32 / 28);
               expect(timer.fontWeight, FontWeight.w500);

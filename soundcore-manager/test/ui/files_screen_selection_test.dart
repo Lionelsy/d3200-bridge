@@ -1307,7 +1307,7 @@ void main() {
       ),
       const Size(24, 24),
     );
-    expect(tester.getSize(row(path)).height, greaterThanOrEqualTo(72));
+    expect(tester.getSize(row(path)).height, equals(62));
     expect(tester.getSize(row(path)).height, lessThan(82));
 
     await tester.tap(find.text('设备端 (1)'));

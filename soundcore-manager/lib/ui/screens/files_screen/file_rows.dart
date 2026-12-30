@@ -2,10 +2,10 @@ part of '../files_screen.dart';
 
 /// Decorative audio glyph. The containing row owns the accessible label.
 class _AudioTileIcon extends StatelessWidget {
-  const _AudioTileIcon({required this.selected, this.loaded = false});
+  const _AudioTileIcon({required this.selected, required this.identity});
 
   final bool selected;
-  final bool loaded;
+  final String identity;
 
   @override
   Widget build(BuildContext context) {
@@ -17,11 +17,74 @@ class _AudioTileIcon extends StatelessWidget {
         color: selected ? colors.segmentThumb : colors.surface,
         borderRadius: AppRadius.controlBorder,
       ),
-      child: Icon(
-        Icons.graphic_eq_rounded,
-        size: 18,
-        color: selected || loaded ? colors.accent : colors.textSecondary,
+      child: Center(
+        child: CustomPaint(
+          key: ValueKey('audio-wave-$identity'),
+          size: const Size(27, 26),
+          painter: AudioWavePainter(
+            AudioEnvelope(identity, count: 10),
+            idle: selected ? colors.accent : colors.textSecondary,
+          ),
+        ),
       ),
+    );
+  }
+}
+
+/// Leave room for a long name and keep the clock at the trailing edge.
+/// The row remains readable at large text scales and in selection mode.
+class _AudioTitle extends StatelessWidget {
+  const _AudioTitle({
+    required this.name,
+    required this.duration,
+    required this.lines,
+  });
+  final String name;
+  final String duration;
+  final int lines;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final title = Tooltip(
+          message: name,
+          triggerMode: TooltipTriggerMode.manual,
+          excludeFromSemantics: true,
+          child: Text(
+            name,
+            maxLines: lines,
+            overflow: TextOverflow.ellipsis,
+            style: AppType.rowTitle.copyWith(color: colors.textPrimary),
+          ),
+        );
+        final clock = Text(
+          duration,
+          textAlign: TextAlign.end,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppType.meta.copyWith(color: colors.textSecondary),
+        );
+        if (MediaQuery.textScalerOf(context).scale(1) >= 1.3 &&
+            constraints.maxWidth <
+                MediaQuery.textScalerOf(context).scale(100)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [title, clock],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: title),
+            const SizedBox(width: AppSpacing.xs),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .48),
+              child: clock,
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -244,7 +307,6 @@ class _LocalExportCard extends StatelessWidget {
     // recording.text is already normalized by transcriptForPath; normalizing
     // the whole transcript again here only fed a 2-line preview.
     final text = recording.text;
-    final loaded = c.playingPath == path;
     final encryptedRaw = ExportCatalog.isEncryptedRawPath(path);
     final duration = FilesBody.formatDuration(c.localDurationForPath(path));
     // The unresolved take is scoped to its own row: after a drop the device
@@ -429,7 +491,7 @@ class _LocalExportCard extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.md,
-                        vertical: AppSpacing.sm,
+                        vertical: AppSpacing.xs,
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
@@ -456,8 +518,13 @@ class _LocalExportCard extends StatelessWidget {
                             )
                           else
                             Padding(
-                              padding: const EdgeInsets.only(right: AppSpacing.md),
-                              child: _AudioTileIcon(selected: decorated, loaded: loaded),
+                              padding: const EdgeInsets.only(
+                                right: AppSpacing.md,
+                              ),
+                              child: _AudioTileIcon(
+                                selected: decorated,
+                                identity: path,
+                              ),
                             ),
                           Expanded(
                             child: ExcludeSemantics(
@@ -465,22 +532,10 @@ class _LocalExportCard extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  // The row title stays one line, so a renamed long title
-                                  // is only readable from the hover tooltip. Manual
-                                  // trigger mode keeps the platform long-press gesture
-                                  // free for entering selection mode.
-                                  Tooltip(
-                                    message: recording.title,
-                                    triggerMode: TooltipTriggerMode.manual,
-                                    excludeFromSemantics: true,
-                                    child: Text(
-                                      recording.title,
-                                      maxLines: titleLines,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppType.rowTitle.copyWith(
-                                        color: context.appColors.textPrimary,
-                                      ),
-                                    ),
+                                  _AudioTitle(
+                                    name: recording.title,
+                                    duration: duration,
+                                    lines: titleLines,
                                   ),
                                   const SizedBox(height: AppSpacing.xxs),
                                   Row(
@@ -501,7 +556,7 @@ class _LocalExportCard extends StatelessWidget {
                                                       path,
                                                     );
                                                 final label = running == null
-                                                    ? '$duration${status == null ? '' : ' · $status'}'
+                                                    ? status
                                                     : running.cancelling
                                                     ? l.libraryCancellingTranscription
                                                     : running.starting
@@ -511,6 +566,9 @@ class _LocalExportCard extends StatelessWidget {
                                                             .round()
                                                             .clamp(0, 100),
                                                       );
+                                                if (label == null) {
+                                                  return const SizedBox.shrink();
+                                                }
                                                 return Text(
                                                   label,
                                                   maxLines: 1,
@@ -547,11 +605,10 @@ class _LocalExportCard extends StatelessWidget {
                                     Text(
                                       text,
                                       key: ValueKey('recording-preview-$path'),
-                                      // 18 + 16 + 18, two 2 pt gaps and 16 pt padding.
+                                      // 18 + 16 + 16, two 2 pt gaps and 8 pt padding.
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: AppType.body.copyWith(
-                                        height: AppType.rowTitle.height,
+                                      style: AppType.meta.copyWith(
                                         color: context.appColors.textSecondary,
                                       ),
                                     ),
@@ -576,18 +633,6 @@ class _LocalExportCard extends StatelessWidget {
                                   color: context.appColors.iconMuted,
                                   size: 12,
                                 ),
-                              ),
-                            ),
-                          if (!selecting)
-                            Padding(
-                              padding: EdgeInsets.only(
-                                top: AppSpacing.xxs,
-                                left: AppSpacing.sm,
-                              ),
-                              child: Icon(
-                                Icons.chevron_right_rounded,
-                                color: context.appColors.iconMuted,
-                                size: 16,
                               ),
                             ),
                           if (selecting) const SizedBox(width: AppSpacing.sm),
@@ -1068,7 +1113,10 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                             ),
                             const SizedBox(width: AppSpacing.sm),
                           ],
-                          _AudioTileIcon(selected: decorated),
+                          _AudioTileIcon(
+                            selected: decorated,
+                            identity: file.fileId.toString(),
+                          ),
                           const SizedBox(width: AppSpacing.md),
                           Expanded(
                             // The row Semantics node carries title/status;
@@ -1081,18 +1129,17 @@ class _DeviceFileTileState extends State<_DeviceFileTile> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Tooltip(
-                                    message: file.title,
-                                    triggerMode: TooltipTriggerMode.manual,
-                                    excludeFromSemantics: true,
-                                    child: Text(
-                                      file.title,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppType.rowTitle.copyWith(
-                                        color: context.appColors.textPrimary,
-                                      ),
+                                  _AudioTitle(
+                                    name: file.title,
+                                    duration: FilesBody.formatDuration(
+                                      Duration(milliseconds: file.durationMs),
                                     ),
+                                    lines:
+                                        MediaQuery.textScalerOf(context)
+                                                .scale(1) >=
+                                            1.3
+                                        ? 2
+                                        : 1,
                                   ),
                                   const SizedBox(height: AppSpacing.xxs),
                                   ValueListenableBuilder<

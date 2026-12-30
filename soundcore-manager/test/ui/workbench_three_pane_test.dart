@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import '../support/settings_surface_isolation.dart';
 
+import 'app_icon_finder.dart';
+
 /// Wide/medium Home is a real three-pane workbench; narrow keeps the
 /// single column + route push.
 void main() {
@@ -180,7 +182,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a long local filename keeps the 72 pt row and a full tooltip', (
+  testWidgets('a long local filename keeps the 62 pt row and a full tooltip', (
     tester,
   ) async {
     const path = '/tmp/1783917059_long.wav';
@@ -192,8 +194,8 @@ void main() {
 
     final row = find.byKey(const ValueKey('recording-row-$path'));
     expect(row, findsOneWidget);
-    // The one-line title never stretches the fixed 72 pt row.
-    expect(tester.getSize(row).height, greaterThanOrEqualTo(72));
+    // The one-line title never stretches the fixed 62 pt row.
+    expect(tester.getSize(row).height, equals(62));
     final title = find.descendant(of: row, matching: find.text(longTitle));
     expect(
       tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
@@ -442,11 +444,11 @@ void main() {
       greaterThanOrEqualTo(AppLayout.liveHeroHeight),
     );
     expect(
-      find.descendant(of: hero, matching: find.byIcon(Icons.pause_rounded)),
+      find.descendant(of: hero, matching: appIcon(AppGlyph.pause)),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: hero, matching: find.byIcon(Icons.stop_rounded)),
+      find.descendant(of: hero, matching: appIcon(AppGlyph.stop)),
       findsOneWidget,
     );
     expect(

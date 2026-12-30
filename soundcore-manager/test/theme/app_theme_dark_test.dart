@@ -245,6 +245,31 @@ void main() {
     });
   });
 
+  testWidgets(
+    'macOS uses the system face and CJK fallbacks at every theme weight',
+    (tester) async {
+      for (final theme in [AppTheme.light, AppTheme.dark]) {
+        for (final style in [
+          theme.textTheme.titleLarge,
+          theme.textTheme.bodyMedium,
+          theme.textTheme.labelSmall,
+        ]) {
+          expect(style!.fontFamily, '.AppleSystemUIFont');
+          expect(style.fontFamilyFallback, AppType.fallbacks);
+        }
+      }
+      for (final style in [AppType.pageTitle, AppType.timer, AppType.meta]) {
+        expect(
+          style.fontFeatures,
+          contains(const FontFeature.tabularFigures()),
+        );
+        expect(style.fontFamily, AppType.macFamily);
+        expect(style.fontFamilyFallback, contains('PingFang SC'));
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   group('Linen Cobalt palette', () {
     test('dark values match the approved palette and contain no pure black', () {
       const dark = AppThemeColors.dark;
@@ -643,7 +668,8 @@ void main() {
     expect(cardMaterial.color, AppThemeColors.dark.surface);
     final shape = cardMaterial.shape as RoundedRectangleBorder;
     expect(shape.borderRadius, AppRadius.panelBorder);
-    expect(shape.side.color, AppThemeColors.dark.border);
+    expect(shape.side.color, Colors.transparent);
+    expect(cardMaterial.elevation, 0);
   });
 
   testWidgets(

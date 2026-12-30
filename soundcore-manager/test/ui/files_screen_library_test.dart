@@ -9,6 +9,7 @@ import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/screens/files_screen.dart';
 import 'package:anker_recorder/ui/screens/recording_detail_screen.dart';
+import 'package:anker_recorder/ui/widgets/audio_wave.dart';
 import 'package:anker_recorder/ui/widgets/scan_sheet.dart';
 import 'package:anker_recorder/wifi/wifi_export_service.dart';
 import 'package:material_ui/material_ui.dart';
@@ -156,6 +157,47 @@ void main() {
     await tester.pumpAndSettle();
     expectVerticalOrder(tester, [row(alpha), row(beta)]);
   });
+
+  testWidgets(
+    'local and device separators skip both edges of the current row',
+    (tester) async {
+      final ids = [1783917054, 1783917053, 1783917052, 1783917051];
+      final c = RecorderController(loadPersistedState: false)
+        ..connected = true
+        ..exportedPaths = [for (final id in ids) '/tmp/$id.opus']
+        ..files = [
+          for (final id in ids)
+            OfflineFileEntry(fileId: id, sizeBytes: 2515000),
+        ];
+      addTearDown(c.dispose);
+      await pumpFiles(
+        tester,
+        c,
+        highlightReference: RecordingReference(
+          fileId: ids[1],
+          path: c.exportedPaths[1],
+        ),
+      );
+      void expectLine(Finder previous, Finder next) {
+        final line = find.byWidgetPredicate(
+          (w) => w is Divider && w.indent == 56 && w.endIndent == 8,
+        );
+        expect(line, findsOneWidget);
+        final divider = tester.widget<Divider>(line);
+        expect(divider.color, AppColors.border);
+        expect(divider.thickness, 1);
+        expect(tester.getRect(line).top, tester.getRect(previous).bottom);
+        expect(tester.getRect(line).bottom, tester.getRect(next).top);
+      }
+
+      expectLine(row(c.exportedPaths[2]), row(c.exportedPaths[3]));
+      await tester.tap(find.byType(Tab).last);
+      await tester.pumpAndSettle();
+      expect(find.text('41:55'), findsNWidgets(4));
+      expectLine(deviceRow(ids[2]), deviceRow(ids[3]));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('idle local list does not resolve selectability for every row', (
     tester,
@@ -581,12 +623,14 @@ void main() {
       of: row,
       matching: find.byIcon(Icons.chevron_right_rounded),
     );
-    // The date sits flush against the trailing chevron's 8 pt gutter instead
-    // of being squeezed by a half-width Expanded column.
+    expect(chevron, findsNothing);
     expect(
-      tester.getTopLeft(chevron).dx - tester.getTopRight(date).dx,
-      AppSpacing.sm,
+      tester.getTopRight(row).dx - tester.getTopRight(date).dx,
+      AppSpacing.md,
     );
+    final clock = find.descendant(of: row, matching: find.text('--:--'));
+    expect(tester.getTopRight(clock).dx, tester.getTopRight(date).dx);
+    expect(tester.getCenter(clock).dy, lessThan(tester.getCenter(date).dy));
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer();
@@ -636,10 +680,14 @@ void main() {
       of: row,
       matching: find.byIcon(Icons.chevron_right_rounded),
     );
+    expect(chevron, findsNothing);
     expect(
-      tester.getTopLeft(chevron).dx - tester.getTopRight(date).dx,
-      AppSpacing.sm,
+      tester.getTopRight(row).dx - tester.getTopRight(date).dx,
+      AppSpacing.md,
     );
+    final clock = find.descendant(of: row, matching: find.text('--:--'));
+    expect(tester.getTopRight(clock).dx, tester.getTopRight(date).dx);
+    expect(tester.getCenter(clock).dy, lessThan(tester.getCenter(date).dy));
     expect(tester.takeException(), isNull);
   });
 
@@ -930,37 +978,42 @@ void main() {
       return tester.widget<DecoratedBox>(finder).decoration as BoxDecoration;
     }
 
-    final localBarKey = 'recording-row-selection-bar-$path';
-    final localFillKey = 'recording-row-selection-fill-$path';
-    final localBar = find.byKey(ValueKey(localBarKey));
-    final localIcon = find.ancestor(
-      of: find.descendant(
-        of: row(path),
-        matching: find.byIcon(Icons.graphic_eq_rounded),
-      ),
-      matching: find.byType(Container),
-    ).first;
-    expect(tester.getSize(localIcon), const Size.square(34));
-    expect(
-      tester.widget<Icon>(
-        find.descendant(of: localIcon, matching: find.byType(Icon)),
-      ).size,
-      18,
-    );
-    final iconSurface = tester.widget<Container>(localIcon).decoration as BoxDecoration;
-    expect(iconSurface.color, AppColors.surface);
-    expect(iconSurface.borderRadius, AppRadius.controlBorder);
-    expect(
-      tester.widget<Container>(localBar).foregroundDecoration,
-      isNull,
-      reason: 'macOS list rows do not paint a 3 px left accent bar',
-    );
-    expect(fillOf(localFillKey), isNull);
-    expect(
-      tester.getTopLeft(localIcon).dx - tester.getTopLeft(localBar).dx,
-      12,
-    );
-    final localHeight = tester.getSize(row(path)).height;
+      final localBarKey = 'recording-row-selection-bar-$path';
+      final localFillKey = 'recording-row-selection-fill-$path';
+      final localBar = find.byKey(ValueKey(localBarKey));
+      final localIcon = find
+          .ancestor(
+            of: find.descendant(
+              of: row(path),
+              matching: find.byWidgetPredicate(
+                (w) => w is CustomPaint && w.painter is AudioWavePainter,
+              ),
+            ),
+            matching: find.byType(Container),
+          )
+          .first;
+      expect(tester.getSize(localIcon), const Size.square(34));
+      final badge = find.byKey(ValueKey('audio-wave-$path'));
+      expect(tester.getSize(badge), const Size(27, 26));
+      final wave =
+          tester.widget<CustomPaint>(badge).painter! as AudioWavePainter;
+      expect(wave.envelope.heights, hasLength(10));
+      expect(wave.idle, AppColors.textSecondary);
+      final iconSurface =
+          tester.widget<Container>(localIcon).decoration as BoxDecoration;
+      expect(iconSurface.color, AppColors.surface);
+      expect(iconSurface.borderRadius, AppRadius.controlBorder);
+      expect(
+        tester.widget<Container>(localBar).foregroundDecoration,
+        isNull,
+        reason: 'macOS list rows do not paint a 3 px left accent bar',
+      );
+      expect(fillOf(localFillKey), isNull);
+      expect(
+        tester.getTopLeft(localIcon).dx - tester.getTopLeft(localBar).dx,
+        12,
+      );
+      final localHeight = tester.getSize(row(path)).height;
 
     await tester.longPress(row(path));
     await tester.pumpAndSettle();
@@ -968,36 +1021,47 @@ void main() {
     expect(fillOf(localFillKey)?.borderRadius, AppRadius.rowBorder);
     expect(tester.getSize(row(path)).height, localHeight);
 
-    await tester.tap(find.text('设备端 (1)'));
-    await tester.pumpAndSettle();
-    final deviceBarKey = 'device-recording-row-selection-bar-${file.fileId}';
-    final deviceFillKey = 'device-recording-row-selection-fill-${file.fileId}';
-    final deviceBar = find.byKey(ValueKey(deviceBarKey));
-    final deviceBlock = find
-        .ancestor(
-          of: find.descendant(
-            of: deviceRow(file.fileId),
-            matching: find.byIcon(Icons.graphic_eq_rounded),
-          ),
-          matching: find.byType(Container),
-        )
-        .first;
-    expect(tester.getSize(deviceBlock), const Size.square(34));
-    expect(tester.widget<Container>(deviceBar).foregroundDecoration, isNull);
-    expect(fillOf(deviceFillKey), isNull);
-    expect(
-      tester.getTopLeft(deviceBlock).dx - tester.getTopLeft(deviceBar).dx,
-      12,
-    );
+      await tester.tap(find.text('设备端 (1)'));
+      await tester.pumpAndSettle();
+      final deviceBarKey = 'device-recording-row-selection-bar-${file.fileId}';
+      final deviceFillKey =
+          'device-recording-row-selection-fill-${file.fileId}';
+      final deviceBar = find.byKey(ValueKey(deviceBarKey));
+      final deviceBlock = find
+          .ancestor(
+            of: find.descendant(
+              of: deviceRow(file.fileId),
+              matching: find.byWidgetPredicate(
+                (w) => w is CustomPaint && w.painter is AudioWavePainter,
+              ),
+            ),
+            matching: find.byType(Container),
+          )
+          .first;
+      expect(tester.getSize(deviceBlock), const Size.square(34));
+      expect(tester.widget<Container>(deviceBar).foregroundDecoration, isNull);
+      expect(fillOf(deviceFillKey), isNull);
+      expect(
+        tester.getTopLeft(deviceBlock).dx - tester.getTopLeft(deviceBar).dx,
+        12,
+      );
 
-    await tester.longPress(deviceRow(file.fileId));
-    await tester.pumpAndSettle();
-    expect(fillOf(deviceFillKey)?.color, AppColors.selected);
-    expect(fillOf(deviceFillKey)?.borderRadius, AppRadius.rowBorder);
-    final selectedIcon = tester.widget<Container>(deviceBlock);
-    expect((selectedIcon.decoration as BoxDecoration).color, AppColors.segmentThumb);
-    expect((selectedIcon.child! as Icon).color, AppColors.accent);
-    final deviceHeight = tester.getSize(deviceRow(file.fileId)).height;
+      await tester.longPress(deviceRow(file.fileId));
+      await tester.pumpAndSettle();
+      expect(fillOf(deviceFillKey)?.color, AppColors.selected);
+      expect(fillOf(deviceFillKey)?.borderRadius, AppRadius.rowBorder);
+      final selectedIcon = tester.widget<Container>(deviceBlock);
+      expect(
+        (selectedIcon.decoration as BoxDecoration).color,
+        AppColors.segmentThumb,
+      );
+      final selectedPaint = tester.widget<CustomPaint>(
+        find.byKey(ValueKey('audio-wave-${file.fileId}')),
+      );
+      final selectedWave = selectedPaint.painter! as AudioWavePainter;
+      expect(selectedWave.idle, AppColors.accent);
+      expect(selectedWave.envelope.heights, hasLength(10));
+      final deviceHeight = tester.getSize(deviceRow(file.fileId)).height;
 
     // Entering selection mode hides the per-row actions, so compare toggling
     // inside the same mode: only the fill may change, not the height.

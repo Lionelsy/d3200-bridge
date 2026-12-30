@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
+import 'app_icons.dart';
+import 'audio_wave.dart';
 
 /// Play/pause a local exported file and report a *new* playback failure.
 ///
@@ -84,55 +86,61 @@ class InlinePlayer extends StatelessWidget {
             _timeRow(
               elapsed: loaded ? position : Duration.zero,
               total: total,
-              slider: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 3,
-                  thumbShape: const _Playhead(),
-                  thumbSize: const WidgetStatePropertyAll(Size(3, 16)),
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 10,
-                  ),
-                  activeTrackColor: colors.wavePlayed,
-                  inactiveTrackColor: colors.waveIdle,
-                  disabledInactiveTrackColor: colors.waveIdle,
-                  disabledThumbColor: colors.iconMuted,
-                  thumbColor: colors.accentHover,
-                  overlayColor: colors.accent.withValues(alpha: 0.12),
-                ),
-                // Merge the slider with its gesture overlay so the progress
-                // node keeps the label, value, and slider flag together.
-                child: MergeSemantics(
-                  child: Slider(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.xs,
+              slider: _WaveSeek(
+                path: path,
+                duration: total ?? Duration.zero,
+                progress: progress,
+                enabled: canSeek,
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 0,
+                    thumbShape: _Playhead(colors.surface),
+                    thumbSize: const WidgetStatePropertyAll(Size(3, 28)),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 10,
                     ),
-                    label: l.playerProgressLabel,
-                    showValueIndicator: ShowValueIndicator.never,
-                    semanticFormatterCallback: (value) {
-                      final totalMs = c.duration.inMilliseconds > 0
-                          ? c.duration.inMilliseconds
-                          : 0;
-                      final position = Duration(
-                        milliseconds: (value * totalMs).round(),
-                      );
-                      final knownTotal = c.playingPath == path
-                          ? c.duration
-                          : c.localDurationForPath(path);
-                      return '${_fmt(position)} / '
-                          '${knownTotal == null ? '--:--' : _fmt(knownTotal)}';
-                    },
-                    value: progress,
-                    onChanged: canSeek
-                        ? (v) {
-                            final totalMs = c.duration.inMilliseconds > 0
-                                ? c.duration.inMilliseconds
-                                : 1;
-                            c.seekTo(
-                              Duration(milliseconds: (v * totalMs).round()),
-                            );
-                          }
-                        : null,
+                    activeTrackColor: colors.wavePlayed,
+                    inactiveTrackColor: colors.waveIdle,
+                    disabledInactiveTrackColor: colors.waveIdle,
+                    disabledThumbColor: colors.iconMuted,
+                    thumbColor: colors.accentHover,
+                    overlayColor: colors.accent.withValues(alpha: 0.12),
+                  ),
+                  // Merge the slider with its gesture overlay so the progress
+                  // node keeps the label, value, and slider flag together.
+                  child: MergeSemantics(
+                    child: Slider(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.xs,
+                      ),
+                      label: l.playerProgressLabel,
+                      showValueIndicator: ShowValueIndicator.never,
+                      semanticFormatterCallback: (value) {
+                        final totalMs = c.duration.inMilliseconds > 0
+                            ? c.duration.inMilliseconds
+                            : 0;
+                        final position = Duration(
+                          milliseconds: (value * totalMs).round(),
+                        );
+                        final knownTotal = c.playingPath == path
+                            ? c.duration
+                            : c.localDurationForPath(path);
+                        return '${_fmt(position)} / '
+                            '${knownTotal == null ? '--:--' : _fmt(knownTotal)}';
+                      },
+                      value: progress,
+                      onChanged: canSeek
+                          ? (v) {
+                              final totalMs = c.duration.inMilliseconds > 0
+                                  ? c.duration.inMilliseconds
+                                  : 1;
+                              c.seekTo(
+                                Duration(milliseconds: (v * totalMs).round()),
+                              );
+                            }
+                          : null,
+                    ),
                   ),
                 ),
               ),
@@ -177,12 +185,10 @@ class InlinePlayer extends StatelessWidget {
                                   color: colors.accent,
                                   shape: BoxShape.circle,
                                 ),
-                                child: Icon(
-                                  playing
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
+                                child: AppIcon(
+                                  playing ? AppGlyph.pause : AppGlyph.play,
                                   color: colors.onAccent,
-                                  size: 24,
+                                  size: 17,
                                 ),
                               ),
                             ),
@@ -192,7 +198,7 @@ class InlinePlayer extends StatelessWidget {
                     ),
                     const SizedBox(width: AppSpacing.sm),
                     _IconBtn(
-                      icon: Icons.replay_5_rounded,
+                      icon: AppGlyph.back5,
                       tooltip: l.playerBack5Tooltip,
                       onPressed: canSeek
                           ? () => c.seekBy(const Duration(seconds: -5))
@@ -200,7 +206,7 @@ class InlinePlayer extends StatelessWidget {
                     ),
                     const SizedBox(width: AppSpacing.xs),
                     _IconBtn(
-                      icon: Icons.forward_5_rounded,
+                      icon: AppGlyph.forward5,
                       tooltip: l.playerForward5Tooltip,
                       onPressed: canSeek
                           ? () => c.seekBy(const Duration(seconds: 5))
@@ -242,9 +248,9 @@ class InlinePlayer extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: AppSpacing.xxs),
-                        Icon(
-                          Icons.expand_more_rounded,
-                          size: 18,
+                        AppIcon(
+                          AppGlyph.down,
+                          size: 14,
                           color: colors.accentHover,
                         ),
                       ],
@@ -297,18 +303,113 @@ class InlinePlayer extends StatelessWidget {
   }
 }
 
-/// Use the compact track's original layout extent for the bar-shaped handle.
-class _Playhead extends HandleThumbShape {
-  const _Playhead();
+/// The original slider owns hit testing, focus, keyboard and semantics. Its
+/// transparent track and the waveform share the same horizontal insets.
+class _WaveSeek extends StatefulWidget {
+  const _WaveSeek({
+    required this.path,
+    required this.duration,
+    required this.progress,
+    required this.enabled,
+    required this.child,
+  });
+  final String path;
+  final Duration duration;
+  final double progress;
+  final bool enabled;
+  final Widget child;
+  @override
+  State<_WaveSeek> createState() => _WaveSeekState();
+}
+
+class _WaveSeekState extends State<_WaveSeek> {
+  late AudioEnvelope envelope = _buildEnvelope();
+  AudioEnvelope _buildEnvelope() =>
+      AudioEnvelope(widget.path, durationMs: widget.duration.inMilliseconds);
+  @override
+  void didUpdateWidget(_WaveSeek oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.path != oldWidget.path ||
+        widget.duration != oldWidget.duration) {
+      envelope = _buildEnvelope();
+    }
+  }
 
   @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    return RepaintBoundary(
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: AppSpacing.md,
+            right: AppSpacing.md,
+            height: 28,
+            child: IgnorePointer(
+              child: CustomPaint(
+                key: const ValueKey('player-waveform'),
+                painter: AudioWavePainter(
+                  envelope,
+                  idle: colors.waveIdle,
+                  played: colors.wavePlayed,
+                  progress: widget.enabled ? widget.progress : 0,
+                  rtl: Directionality.of(context) == TextDirection.rtl,
+                ),
+              ),
+            ),
+          ),
+          widget.child,
+        ],
+      ),
+    );
+  }
+}
+
+class _Playhead extends HandleThumbShape {
+  const _Playhead(this.surface);
+  final Color surface;
+
+  // Preserve the 20 pt seek row (12 pt handle + 4 pt padding per edge).
+  // The longer painted needle extends into the clear space around the row.
+  @override
   Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(3, 12);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final needle = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: center, width: 3, height: 28),
+      const Radius.circular(1.5),
+    );
+    final ink = Color.lerp(
+      sliderTheme.disabledThumbColor,
+      sliderTheme.thumbColor,
+      enableAnimation.value,
+    )!;
+    context.canvas
+      ..drawRRect(needle.inflate(1), Paint()..color = surface)
+      ..drawRRect(needle, Paint()..color = ink);
+  }
 }
 
 class _IconBtn extends StatelessWidget {
   const _IconBtn({required this.icon, required this.tooltip, this.onPressed});
 
-  final IconData icon;
+  final AppGlyph icon;
   final String tooltip;
   final VoidCallback? onPressed;
 
@@ -318,7 +419,7 @@ class _IconBtn extends StatelessWidget {
       message: tooltip,
       child: IconButton(
         onPressed: onPressed,
-        icon: Icon(icon, size: 20),
+        icon: AppIcon(icon, size: 20),
         color: context.appColors.accent,
         disabledColor: context.appColors.iconMuted,
         style: IconButton.styleFrom(

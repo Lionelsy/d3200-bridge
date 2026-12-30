@@ -21,6 +21,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'app_icon_finder.dart';
+
 const _zhCopySegment = '复制此段';
 const _zhCopied = '已复制';
 const _zhCopyFailed = '复制失败，请重试';
@@ -76,8 +78,8 @@ Finder _timestamp(int index) =>
 IconButton _copyButtonWidget(WidgetTester tester, int index) =>
     tester.widget<IconButton>(_copyButton(index));
 
-Icon _copyIcon(WidgetTester tester, int index) => tester.widget<Icon>(
-  find.descendant(of: _row(index), matching: find.byType(Icon)),
+AppIcon _copyIcon(WidgetTester tester, int index) => tester.widget<AppIcon>(
+  find.descendant(of: _row(index), matching: find.byType(AppIcon)),
 );
 
 AnimatedOpacity _fade(WidgetTester tester, int index) =>
@@ -505,10 +507,10 @@ void main() {
           .map((call) => call.method),
       ['Clipboard.setData'],
     );
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     expect(_copyIcon(tester, 0).color, AppThemeColors.light.success);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
-    expect(_copyIcon(tester, 1).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 1).icon, AppGlyph.copy);
     expect(_copyButtonWidget(tester, 1).tooltip, _zhCopySegment);
     expect(_fade(tester, 0).opacity, 1);
     await mouse.moveTo(const Offset(2, 2));
@@ -520,10 +522,10 @@ void main() {
     );
     expect(_rowFill(tester, 0), isNull);
     await tester.pump(const Duration(milliseconds: 1199));
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
     await tester.pump(const Duration(milliseconds: 1));
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     expect(_copyIcon(tester, 0).color, isNull);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
     expect(_fade(tester, 0).opacity, 0);
@@ -540,17 +542,17 @@ void main() {
     await tester.tap(_copyButton(1));
     await tester.pump();
     await tester.pump();
-    expect(_copyIcon(tester, 1).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 1).icon, AppGlyph.copy);
     expect(probe.copies, [first]);
     gate.complete();
     probe.gate = null;
     await tester.pump();
     await tester.pump();
     expect(probe.copies, [first, second]);
-    expect(_copyIcon(tester, 1).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 1).icon, AppGlyph.check);
     expect(_copyButtonWidget(tester, 1).tooltip, _zhCopied);
     await tester.pump(const Duration(milliseconds: 1200));
-    expect(_copyIcon(tester, 1).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 1).icon, AppGlyph.copy);
     expect(tester.takeException(), isNull);
   });
 
@@ -609,7 +611,7 @@ void main() {
     expect(identical(row1Before, row1After), isTrue);
     expect(identical(icon1Before, icon1After), isTrue);
     await tester.pump(const Duration(milliseconds: 1200));
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     final text1AfterTimer = tester.widget<Text>(find.text('第二段。'));
     expect(
       identical(text1After, text1AfterTimer),
@@ -859,7 +861,7 @@ void main() {
         path,
       ], reason: 'Space on the copy button must not toggle playback');
       expect(c.isPlaying, isTrue);
-      expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.check);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
       expect(find.text('已复制原文'), findsNothing);
 
@@ -879,10 +881,10 @@ void main() {
         path,
       ], reason: 'Enter on the copy button must not toggle playback');
       expect(c.isPlaying, isTrue);
-      expect(_copyIcon(tester, 1).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 1).icon, AppGlyph.check);
       await tester.pump(const Duration(milliseconds: 1300));
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
-      expect(_copyIcon(tester, 1).icon, Icons.copy_outlined);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
+      expect(_copyIcon(tester, 1).icon, AppGlyph.copy);
       expect(tester.takeException(), isNull);
     },
   );
@@ -910,14 +912,14 @@ void main() {
       expect(probe.setDataCalls, 1);
       expect(probe.copies, isEmpty);
       expect(find.text(_zhCopyFailed), findsOneWidget);
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
       expect(_copyIcon(tester, 0).color, isNull);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(appIcon(AppGlyph.check), findsNothing);
       // The failure never arms the copied timer.
       await tester.pump(const Duration(milliseconds: 1300));
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
+      expect(appIcon(AppGlyph.check), findsNothing);
       // Let the first notice dismiss before showing the localised one.
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
@@ -942,7 +944,7 @@ void main() {
       expect(probe.setDataCalls, 2);
       expect(probe.copies, isEmpty);
       expect(find.text(_enCopyFailed), findsOneWidget);
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
       expect(tester.takeException(), isNull);
     },
   );
@@ -987,9 +989,9 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(probe.copies, ['甲段。']);
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     await tester.pump(const Duration(milliseconds: 1300));
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     expect(tester.takeException(), isNull);
   });
 
@@ -1027,7 +1029,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(probe.copies, ['已完成句。']);
-      expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.check);
       await tester.pump(const Duration(milliseconds: 1300));
       expect(tester.takeException(), isNull);
     },
@@ -1058,17 +1060,17 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(probe.copies, ['第一段。']);
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
     setHostState(() {
       segments = _segments([(0, 1000, '第一段。'), (4000, 5000, '第二段。')]);
     });
     await tester.pump();
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(appIcon(AppGlyph.check), findsNothing);
     await tester.pump(const Duration(milliseconds: 1300));
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(appIcon(AppGlyph.check), findsNothing);
 
     // (b) A text change bumps the reader epoch even though the segment list
     // stays the same instance.
@@ -1076,12 +1078,12 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(probe.copies, ['第一段。', '第一段。']);
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     setHostState(() {
       text = '第一段。\n\n第二段。\n\n补充的第三段。';
     });
     await tester.pump();
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
     await tester.pump(const Duration(milliseconds: 1300));
 
@@ -1107,19 +1109,19 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(probe.copies.last, '重复。');
-    expect(_copyIcon(tester, 1).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 1).icon, AppGlyph.check);
     setHostState(() {
       header = const Text('头部');
     });
     await tester.pump();
     expect(_copyButton(0), findsOneWidget);
     expect(_copyButton(1), findsOneWidget);
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
-    expect(_copyIcon(tester, 1).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
+    expect(_copyIcon(tester, 1).icon, AppGlyph.copy);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(appIcon(AppGlyph.check), findsNothing);
     await tester.pump(const Duration(milliseconds: 1300));
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(appIcon(AppGlyph.check), findsNothing);
 
     // (d) Resetting cancels the pending timer: an expired old timer must not
     // clear a fresh copied state.
@@ -1139,26 +1141,26 @@ void main() {
     await tester.tap(_copyButton(0));
     await tester.pump();
     await tester.pump();
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     await tester.pump(const Duration(milliseconds: 600));
     setHostState(() {
       text = '甲。\n\n乙。';
     });
     await tester.pump();
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     await tester.tap(_copyButton(0));
     await tester.pump();
     await tester.pump();
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     await tester.pump(const Duration(milliseconds: 600));
     expect(
       _copyIcon(tester, 0).icon,
-      Icons.check_rounded,
+      AppGlyph.check,
       reason: 'the cancelled timer from the earlier copy must not clear the new check',
     );
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
     await tester.pump(const Duration(milliseconds: 600));
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
     expect(tester.takeException(), isNull);
   });
@@ -1211,7 +1213,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(probe.copies, ['第一段。']);
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
     setHostState(() {
       current = refB;
@@ -1222,8 +1224,8 @@ void main() {
       find.byKey(ValueKey('recording-detail-${refB.key}')),
       findsOneWidget,
     );
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(appIcon(AppGlyph.check), findsNothing);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
     expect(
       tester
@@ -1235,7 +1237,7 @@ void main() {
     );
     expect(tester.widget<RecordingTextReader>(translationReader).resetToken, 1);
     await tester.pump(const Duration(milliseconds: 1300));
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(appIcon(AppGlyph.check), findsNothing);
 
     // The reader's resetToken also resets an unchanged row whose text and
     // segment list instance are identical, without recreating the row state.
@@ -1261,23 +1263,23 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(readerProbe.copies, ['甲段。']);
-    expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.check);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
     final focusBefore = _copyButtonWidget(tester, 0).focusNode;
     setReaderState(() {
       resetToken = 1;
     });
     await tester.pump();
-    expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+    expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
     expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(appIcon(AppGlyph.check), findsNothing);
     expect(
       identical(_copyButtonWidget(tester, 0).focusNode, focusBefore),
       isTrue,
       reason: 'the row state was reused; the reset came from the copy epoch',
     );
     await tester.pump(const Duration(milliseconds: 1300));
-    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(appIcon(AppGlyph.check), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1389,7 +1391,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(probe.copies, ['第一段。第二段。第三段。', '第一段。']);
-      expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.check);
       await tester.pump(const Duration(milliseconds: 1300));
       expect(tester.takeException(), isNull);
     },
@@ -1445,7 +1447,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(probe.copies, ['第三段。']);
-      expect(_copyIcon(tester, 2).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 2).icon, AppGlyph.check);
       expect(data().tooltip, _zhCopied);
       expect(data().label, '复制第 3 段，时间 03:57');
       // The row is not hovered: once the success state ends the button hides
@@ -1464,7 +1466,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(probe.copies, ['第三段。', '第三段。']);
-      expect(_copyIcon(tester, 2).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 2).icon, AppGlyph.check);
       expect(data().tooltip, _zhCopied);
       expect(data().label, '复制第 3 段，时间 03:57');
       expect(data().hasAction(SemanticsAction.tap), isTrue);
@@ -1498,7 +1500,7 @@ void main() {
     expect(copyKeys(), findsNothing);
     expect(find.byType(OverflowBox), findsNothing);
     expect(find.byType(AnimatedOpacity), findsNothing);
-    expect(find.byIcon(Icons.copy_outlined), findsNothing);
+    expect(appIcon(AppGlyph.copy), findsNothing);
     expect(find.byType(IconButton), findsNothing);
 
     const path = '/tmp/903.opus';
@@ -1900,7 +1902,7 @@ void main() {
         expect(bodyColor, colors.textBody, reason: label);
         final inkFinder = find.descendant(
           of: _row(1),
-          matching: find.byType(Icon),
+          matching: find.byType(AppIcon),
         );
         final defaultInk = IconTheme.of(tester.element(inkFinder)).color;
         expect(defaultInk, colors.textSecondary, reason: label);
@@ -1962,10 +1964,10 @@ void main() {
           isNull,
           reason: '$label copied hovered row drops the hover fill',
         );
-        final check = tester.widget<Icon>(
-          find.descendant(of: _row(1), matching: find.byType(Icon)),
+        final check = tester.widget<AppIcon>(
+          find.descendant(of: _row(1), matching: find.byType(AppIcon)),
         );
-        expect(check.icon, Icons.check_rounded, reason: label);
+        expect(check.icon, AppGlyph.check, reason: label);
         expect(check.color, colors.success, reason: label);
         expect(
           _contrastRatio(check.color!, colors.bgWindow),
@@ -1979,10 +1981,10 @@ void main() {
         await tester.pump();
         expect(probe.copies, ['第二段。', '第一段。']);
         expect(_rowFill(tester, 0), colors.readingHighlight, reason: label);
-        final activeCheck = tester.widget<Icon>(
-          find.descendant(of: _row(0), matching: find.byType(Icon)),
+        final activeCheck = tester.widget<AppIcon>(
+          find.descendant(of: _row(0), matching: find.byType(AppIcon)),
         );
-        expect(activeCheck.icon, Icons.check_rounded, reason: label);
+        expect(activeCheck.icon, AppGlyph.check, reason: label);
         expect(activeCheck.color, colors.success, reason: label);
         expect(
           _contrastRatio(activeCheck.color!, colors.readingHighlight),
@@ -2076,13 +2078,13 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(probe.copies, ['第一段。'], reason: reason);
-        expect(_copyIcon(tester, 0).icon, Icons.check_rounded, reason: reason);
+        expect(_copyIcon(tester, 0).icon, AppGlyph.check, reason: reason);
         expect(_renderedOpacity(tester, 0), closeTo(1, 1e-6), reason: reason);
         expect(tester.getRect(find.text('第一段。')), textRect, reason: reason);
 
         await mouse.moveTo(const Offset(2, 2));
         await tester.pump(const Duration(milliseconds: 1300));
-        expect(_copyIcon(tester, 0).icon, Icons.copy_outlined, reason: reason);
+        expect(_copyIcon(tester, 0).icon, AppGlyph.copy, reason: reason);
         expect(tester.takeException(), isNull, reason: reason);
       }
 
@@ -2177,7 +2179,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(probe.copies, ['第一段。']);
-      expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.check);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
 
       // The next press fails inside the 1.2 s window.
@@ -2190,7 +2192,7 @@ void main() {
       expect(probe.copies, ['第一段。'], reason: 'the failed write copies nothing');
       expect(
         _copyIcon(tester, 0).icon,
-        Icons.copy_outlined,
+        AppGlyph.copy,
         reason: 'a failed press must not keep the success check',
       );
       expect(_copyIcon(tester, 0).color, isNull);
@@ -2200,9 +2202,9 @@ void main() {
       // The original timer would have reverted the icon here anyway; nothing
       // brings the check back.
       await tester.pump(const Duration(milliseconds: 1300));
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(appIcon(AppGlyph.check), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2241,8 +2243,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text(_zhCopyFailed), findsOneWidget);
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
+      expect(appIcon(AppGlyph.check), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2377,7 +2379,7 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
       expect(probe.copies, isEmpty);
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(appIcon(AppGlyph.check), findsNothing);
     },
   );
 
@@ -2425,7 +2427,7 @@ void main() {
         await tester.tap(_copyButton(0));
         await tester.pump();
         expect(probe.setDataCalls, calls + 1, reason: reason);
-        expect(find.byIcon(Icons.check_rounded), findsNothing);
+        expect(appIcon(AppGlyph.check), findsNothing);
 
         // The recording switches before the platform answers.
         setHostState(() {
@@ -2447,7 +2449,7 @@ void main() {
           calls++;
           expect(
             _copyIcon(tester, 0).icon,
-            Icons.check_rounded,
+            AppGlyph.check,
             reason: reason,
           );
         }
@@ -2462,7 +2464,7 @@ void main() {
         expect(find.text(_zhCopyFailed), findsOneWidget, reason: reason);
         expect(
           _copyIcon(tester, 0).icon,
-          copiedAgain ? Icons.check_rounded : Icons.copy_outlined,
+          copiedAgain ? AppGlyph.check : AppGlyph.copy,
           reason: '$reason: the other recording\'s row is untouched',
         );
         expect(
@@ -2564,7 +2566,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(probe.copies, ['第一段。']);
-      expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.check);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
       // The older press fails now: it must not undo the newer success.
       probe.fail = true;
@@ -2574,13 +2576,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(
         _copyIcon(tester, 0).icon,
-        Icons.check_rounded,
+        AppGlyph.check,
         reason: 'the older failure does not clear the newer check',
       );
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopied);
       expect(find.text(_zhCopyFailed), findsNothing);
       await tester.pump(const Duration(milliseconds: 1300));
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
 
       // The reverse: the first press is in flight and will succeed; the
       // second one fails before it.
@@ -2596,7 +2598,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text(_zhCopyFailed), findsOneWidget);
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
       // The older press succeeds now: it must not claim the copy next to the
       // failure notice of the newer press.
       probe.fail = false;
@@ -2604,8 +2606,8 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+      expect(appIcon(AppGlyph.check), findsNothing);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
       expect(find.text(_zhCopyFailed), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -2659,7 +2661,7 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(probe.copies, hasLength(gone == 'reader' ? 1 : 2));
-        expect(find.byIcon(Icons.check_rounded), findsNothing);
+        expect(appIcon(AppGlyph.check), findsNothing);
         expect(tester.takeException(), isNull, reason: '$gone gone');
         await mouse.moveTo(const Offset(2, 2));
         await tester.pump();
@@ -2748,8 +2750,8 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(probe.copies, ['第一段。']);
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+      expect(appIcon(AppGlyph.check), findsNothing);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
 
       // (b) A check that is already showing goes the same way.
@@ -2757,12 +2759,12 @@ void main() {
       await tester.tap(_copyButton(0));
       await tester.pump();
       await tester.pump();
-      expect(_copyIcon(tester, 0).icon, Icons.check_rounded);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.check);
       segments[0] = TranscriptSegment(startMs: 0, endMs: 1000, text: '再次改写。');
       setHostState(() {});
       await tester.pump();
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
+      expect(appIcon(AppGlyph.check), findsNothing);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
 
       // (c) A header inserted in front shifts the row's index while it still
@@ -2780,9 +2782,9 @@ void main() {
       gate.complete();
       await tester.pump();
       await tester.pump();
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
-      expect(_copyIcon(tester, 1).icon, Icons.copy_outlined);
+      expect(appIcon(AppGlyph.check), findsNothing);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
+      expect(_copyIcon(tester, 1).icon, AppGlyph.copy);
 
       // (d) The recording switched (the detail page bumps resetToken) while
       // the text and the segment list stayed the same.
@@ -2794,7 +2796,7 @@ void main() {
       gate.complete();
       await tester.pump();
       await tester.pump();
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(appIcon(AppGlyph.check), findsNothing);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
       expect(tester.takeException(), isNull);
     },
@@ -2836,8 +2838,8 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(probe.copies, ['第一段。']);
-      expect(find.byIcon(Icons.check_rounded), findsNothing);
-      expect(_copyIcon(tester, 0).icon, Icons.copy_outlined);
+      expect(appIcon(AppGlyph.check), findsNothing);
+      expect(_copyIcon(tester, 0).icon, AppGlyph.copy);
       expect(_copyButtonWidget(tester, 0).tooltip, _zhCopySegment);
       expect(tester.takeException(), isNull);
     },

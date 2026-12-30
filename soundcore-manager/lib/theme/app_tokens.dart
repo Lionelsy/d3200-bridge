@@ -576,7 +576,14 @@ abstract final class AppRadius {
 abstract final class AppType {
   AppType._();
 
+  // Some controls (e.g. button labels and standalone DefaultTextStyle)
+  // receive these constants directly, bypassing ThemeData.textTheme.
+  static const macFamily = '.AppleSystemUIFont';
+  static const fallbacks = ['SF Pro Text', 'PingFang SC', 'Hiragino Sans GB'];
+
   static const TextStyle display = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 24,
     height: 30 / 24,
     fontWeight: FontWeight.w600,
@@ -584,23 +591,28 @@ abstract final class AppType {
   );
 
   static const TextStyle pageTitle = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 20,
+    fontFeatures: [FontFeature.tabularFigures()],
     height: 26 / 20,
     fontWeight: FontWeight.w600,
     letterSpacing: -0.20,
-    fontFamilyFallback: ['PingFang SC'],
   );
 
   // Compact modal heading, one step below a page title.
   static const TextStyle resultTitle = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 17,
     height: 22 / 17,
     fontWeight: FontWeight.w600,
     letterSpacing: -0.20,
-    fontFamilyFallback: ['PingFang SC'],
   );
 
   static const TextStyle sectionTitle = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 15,
     height: 20 / 15,
     fontWeight: FontWeight.w600,
@@ -608,6 +620,8 @@ abstract final class AppType {
   );
 
   static const TextStyle overline = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 13,
     height: 18 / 13,
     fontWeight: FontWeight.w600,
@@ -615,6 +629,8 @@ abstract final class AppType {
   );
 
   static const TextStyle rowTitle = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 13,
     height: 18 / 13,
     fontWeight: FontWeight.w500,
@@ -624,6 +640,8 @@ abstract final class AppType {
   static const TextStyle button = rowTitle;
 
   static const TextStyle body = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 13,
     height: 19 / 13,
     fontWeight: FontWeight.w400,
@@ -631,6 +649,8 @@ abstract final class AppType {
   );
 
   static const TextStyle secondary = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 12,
     height: 17 / 12,
     fontWeight: FontWeight.w400,
@@ -638,6 +658,8 @@ abstract final class AppType {
   );
 
   static const TextStyle meta = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 12,
     height: 16 / 12,
     fontWeight: FontWeight.w400,
@@ -646,6 +668,8 @@ abstract final class AppType {
   );
 
   static const TextStyle caption = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 11,
     height: 14 / 11,
     fontWeight: FontWeight.w500,
@@ -654,6 +678,8 @@ abstract final class AppType {
   );
 
   static const TextStyle transcript = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 16,
     height: 26 / 16,
     fontWeight: FontWeight.w400,
@@ -661,6 +687,8 @@ abstract final class AppType {
   );
 
   static const TextStyle timer = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 28,
     height: 32 / 28,
     fontWeight: FontWeight.w500,
@@ -669,6 +697,8 @@ abstract final class AppType {
   );
 
   static const TextStyle metaAction = TextStyle(
+    fontFamily: macFamily,
+    fontFamilyFallback: fallbacks,
     fontSize: 12,
     height: 16 / 12,
     fontWeight: FontWeight.w500,
@@ -689,12 +719,15 @@ abstract final class AppShadows {
     color: Color(0x29101828),
   );
 
-  /// `0 1 2 rgba(0,0,0,.08)` for the elevated macOS segmented control thumb
-  /// in light mode.
   static const BoxShadow segmentThumb = BoxShadow(
     offset: Offset(0, 1),
-    blurRadius: 2,
-    color: Color(0x14000000),
+    blurRadius: 3,
+    color: Color(0x1F000000),
+  );
+  static const BoxShadow segmentThumbDark = BoxShadow(
+    offset: Offset(0, 1),
+    blurRadius: 3,
+    color: Color(0x38000000),
   );
 }
 
@@ -781,7 +814,7 @@ abstract final class AppLayout {
   static const double switchSlotHeight = 24;
 
   /// Library rows (local rows carry a one-line preview).
-  static const double localRowHeight = 72;
+  static const double localRowHeight = 62;
   static const double deviceRowHeight = 56;
   static const double audioIconSize = 34;
 

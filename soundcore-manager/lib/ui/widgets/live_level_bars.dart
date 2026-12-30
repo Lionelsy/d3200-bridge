@@ -9,7 +9,7 @@ import '../../theme/app_tokens.dart';
 // Re-export the palette for callers that only build bars.
 export '../../theme/app_theme.dart' show AppColors;
 
-/// Five instantaneous level bars for the live input header and self-test.
+/// Five instantaneous level bars for the self-test.
 ///
 /// A leaf driven only by the narrow [LiveLevel] notifier: it owns no
 /// controller, no timer and no global notification. With no data it keeps the
@@ -178,11 +178,10 @@ class LiveLevelPainter extends CustomPainter {
     // number per second. Each bar preserves the loudest RMS window it spans.
     const seconds = LiveLevelHistory.seconds;
     const hz = LiveLevelHistory.windowsPerSecond;
-    final perSecond = (size.width / (8.5 * seconds)).round().clamp(1, hz);
+    final perSecond = (size.width / (4 * seconds)).floor().clamp(1, 6);
     final count = seconds * perSecond;
     final slot = size.width / count;
-    final width = math.min(7.0, math.min(slot * .7, size.height));
-    final radius = Radius.circular(width / 2);
+    final maxWidth = math.min(7.0, math.min(slot * .70, size.height));
     final past = color.withValues(alpha: .42);
     final paint = Paint();
     for (int i = 0; i < count; i++) {
@@ -193,6 +192,8 @@ class LiveLevelPainter extends CustomPainter {
       }
       // The display range is -60 .. 0 dBFS. Silence draws a baseline dot.
       final level = ((db + 60) / 60).clamp(0.0, 1.0);
+      final width = level == 0 ? math.min(3.0, maxWidth) : maxWidth;
+      final radius = Radius.circular(width / 2);
       final height = width + level * (size.height - width);
       final x = (i + .5) * slot - width / 2;
       final rect = Rect.fromLTWH(x, size.height - height, width, height);

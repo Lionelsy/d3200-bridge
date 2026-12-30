@@ -25,6 +25,8 @@ import '../recording_navigation.dart';
 import '../recording_presentation.dart';
 import '../../theme/app_tokens.dart';
 import '../../wifi/wifi_export_service.dart';
+import '../widgets/app_icons.dart';
+import '../widgets/audio_wave.dart';
 import '../widgets/adaptive_segmented.dart';
 import '../widgets/batch_rename_dialog.dart';
 import '../widgets/scan_sheet.dart';

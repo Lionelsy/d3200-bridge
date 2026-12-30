@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:anker_recorder/l10n/app_l10n.dart';
 import 'package:anker_recorder/ble/realtime_stream.dart';
 import 'package:anker_recorder/platform/bridge_health.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
@@ -792,7 +793,8 @@ void main() {
         find.byKey(const ValueKey('recording-preview-$path')),
       );
       expect(preview.data, '张三：你好\n说话人 2：欢迎');
-      expect(find.text('--:-- · 有文字稿'), findsOneWidget);
+      expect(find.text('--:--'), findsOneWidget);
+      expect(find.text(AppL10n.current.recordingRowHasTranscript), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('recording-row-$path')));
       await tester.pumpAndSettle();
@@ -826,14 +828,15 @@ void main() {
     addTearDown(controller.dispose);
     await pumpFiles(tester, controller);
 
-    expect(find.text('--:-- · 正在保存'), findsOneWidget);
+    expect(find.text('--:--'), findsOneWidget);
+    expect(find.text(AppL10n.current.commonSaving), findsOneWidget);
 
     controller
       ..recording = false
       ..realtimeState = const RealtimeStreamState()
       ..notifyListeners();
     await tester.pump();
-    expect(find.text('--:-- · 正在保存'), findsNothing);
+    expect(find.text(AppL10n.current.commonSaving), findsNothing);
     expect(find.text('--:--'), findsOneWidget);
   });
 

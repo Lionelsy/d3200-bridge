@@ -582,6 +582,13 @@ void main() {
     expect(notifications.settingsLoaded, isTrue);
     expect(resolverCalls, greaterThanOrEqualTo(1));
     expect(find.byKey(_notificationsGroup), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(_notificationsGroup),
+        matching: find.byType(Divider),
+      ),
+      findsNWidgets(_notificationRows.length - 1),
+    );
     expect(find.text('提醒'), findsOneWidget);
     for (final entry in _notificationRows.entries) {
       final key = entry.key;

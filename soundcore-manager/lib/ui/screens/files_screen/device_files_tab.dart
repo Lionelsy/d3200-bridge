@@ -1081,14 +1081,16 @@ class _DeviceFilesTabState extends State<_DeviceFilesTab>
                           key: const PageStorageKey('device-recordings-scroll'),
                           padding: const EdgeInsets.only(bottom: 20),
                           itemCount: filtered.length,
-                          separatorBuilder: (_, _) => Divider(
-                            height: 1,
-                            indent: AppSpacing.md * 2 + AppLayout.audioIconSize,
-                            endIndent: AppSpacing.md,
-                            color: context.appColors.border.withValues(
-                              alpha: 0.65,
-                            ),
-                          ),
+                          separatorBuilder: (context, i) {
+                            bool highlighted(int index) {
+                              final id = filtered[index].fileId;
+                              return c.selectedFileIds.contains(id) ||
+                                  (!c.selecting && widget.highlightFileId == id);
+                            }
+                            return _RecordingDivider(
+                              hidden: highlighted(i) || highlighted(i + 1),
+                            );
+                          },
                           itemBuilder: (context, i) {
                             final f = filtered[i];
                             final selected = c.selectedFileIds.contains(

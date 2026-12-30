@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_tokens.dart';
@@ -198,7 +199,10 @@ class AppTheme {
               shadow: Colors.transparent,
             );
 
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
     final base = ThemeData(
+      fontFamily: mac ? AppType.macFamily : null,
+      fontFamilyFallback: mac ? AppType.fallbacks : null,
       useMaterial3: true,
       brightness: brightness,
       scaffoldBackgroundColor: colors.bgWindow,
@@ -256,6 +260,9 @@ class AppTheme {
         labelLarge: AppType.button.copyWith(color: colors.textPrimary),
         labelMedium: AppType.metaAction.copyWith(color: colors.textSecondary),
         labelSmall: AppType.meta.copyWith(color: colors.textMuted),
+      ).apply(
+        fontFamily: mac ? AppType.macFamily : null,
+        fontFamilyFallback: mac ? AppType.fallbacks : null,
       ),
       iconTheme: IconThemeData(color: colors.textPrimary, size: 18),
       cardTheme: CardThemeData(

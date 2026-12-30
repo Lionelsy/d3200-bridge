@@ -1721,7 +1721,7 @@ class _AsrSectionState extends State<_AsrSection> {
           ],
         ],
         if (readyModels.isNotEmpty || offlineMissing) ...[
-          const SizedBox(height: AppSpacing.md),
+          const Divider(height: AppSpacing.md),
           _SettingsDropdown<String>(
             controlKey: const ValueKey(
               'settings-asr-local-offline-model-selector',
@@ -1810,7 +1810,7 @@ class _AsrSectionState extends State<_AsrSection> {
             ),
           ),
         ],
-        const SizedBox(height: AppSpacing.md),
+        const Divider(height: AppSpacing.md),
         _SettingsDropdown<TranscriptionModelDownloadSource>(
           controlKey: const ValueKey('settings-asr-local-download-source'),
           label: l.settingsAsrLocalDownloadSourceLabel,

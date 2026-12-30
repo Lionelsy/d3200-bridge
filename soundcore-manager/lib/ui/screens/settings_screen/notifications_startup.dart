@@ -110,7 +110,7 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
               ? null
               : (value) => _toggle(_NotificationPref.master, value),
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const Divider(height: AppSpacing.lg),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-recording-disconnected'),
           title: l.notifyRecordingInterruptedTitle,
@@ -123,7 +123,7 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
                   value,
                 ),
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const Divider(height: AppSpacing.lg),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-low-battery'),
           title: l.notifyLowBatteryTitle,
@@ -133,7 +133,7 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
               ? null
               : (value) => _toggle(_NotificationPref.lowBattery, value),
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const Divider(height: AppSpacing.lg),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-bridge-unhealthy'),
           title: l.notifyBridgeUnhealthyTitle,
@@ -143,7 +143,7 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
               ? null
               : (value) => _toggle(_NotificationPref.bridgeUnhealthy, value),
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const Divider(height: AppSpacing.lg),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-transcription-done'),
           title: l.notifyTranscriptionDoneTitle,
@@ -153,7 +153,7 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
               ? null
               : (value) => _toggle(_NotificationPref.transcriptionDone, value),
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const Divider(height: AppSpacing.lg),
         _SettingsSwitch(
           key: const ValueKey('settings-notify-input-guard-paused'),
           title: l.notifyInputGuardPausedTitle,
@@ -163,7 +163,7 @@ class _NotificationsSectionState extends State<_NotificationsSection> {
               ? null
               : (value) => _toggle(_NotificationPref.inputGuardPaused, value),
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const Divider(height: AppSpacing.lg),
         _SettingsSwitch(
           key: const ValueKey('settings-alert-sound'),
           title: l.notifyAlertSoundTitle,

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_tokens.dart';
+import 'app_icons.dart';
 
 enum SegmentWidth { fill, fit }
 
@@ -22,11 +23,12 @@ class SegmentTrack extends StatelessWidget {
       color: context.appColors.segmentThumb,
       borderRadius: AppRadius.segmentThumbBorder,
       border: Border.all(
+        width: dark ? 0.75 : 0.5,
         color: dark
-            ? Colors.white.withValues(alpha: 0.10)
+            ? Colors.white.withValues(alpha: 0.09)
             : Colors.black.withValues(alpha: 0.05),
       ),
-      boxShadow: dark ? null : const [AppShadows.segmentThumb],
+      boxShadow: [dark ? AppShadows.segmentThumbDark : AppShadows.segmentThumb],
     );
   }
 
@@ -329,8 +331,8 @@ class AdaptiveSegmented<T> extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppSpacing.xs),
-              Icon(
-                Icons.unfold_more_rounded,
+              AppIcon(
+                AppGlyph.updown,
                 size: 16,
                 color: colors.textSecondary,
               ),

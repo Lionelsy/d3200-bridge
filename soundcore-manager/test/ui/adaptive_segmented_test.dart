@@ -106,15 +106,16 @@ void main() {
 
           final trackStyle = _box(tester, colors.segmentTrack);
           final thumbStyle = _box(tester, colors.segmentThumb);
+          expect((thumbStyle.border! as Border).top.width, dark ? .75 : .5);
           expect(trackStyle.borderRadius, BorderRadius.circular(8));
           expect(thumbStyle.borderRadius, BorderRadius.circular(6));
           expect(
             thumbStyle.border!.top.color.a,
-            closeTo(dark ? 0.10 : 0.05, 0.001),
+            closeTo(dark ? 0.09 : 0.05, 0.001),
           );
           expect(
             thumbStyle.boxShadow,
-            dark ? isNull : [AppShadows.segmentThumb],
+            [dark ? AppShadows.segmentThumbDark : AppShadows.segmentThumb],
           );
           expect(
             colors.segmentThumb.computeLuminance(),

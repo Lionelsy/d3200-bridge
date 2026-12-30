@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/app_l10n.dart';
 import '../../theme/app_tokens.dart';
+import '../widgets/app_icons.dart';
 import '../widgets/widgets.dart';
 
 /// Narrow-window navigation.
@@ -42,21 +43,21 @@ class AppBottomNav extends StatelessWidget {
         children: [
           _BottomNavItem(
             key: const ValueKey('nav-home'),
-            icon: Icons.home_outlined,
+            icon: AppGlyph.home,
             label: l.navHome,
             selected: index == 0,
             onTap: () => onSelect(0),
           ),
           _BottomNavItem(
             key: const ValueKey('nav-device'),
-            icon: Icons.devices_outlined,
+            icon: AppGlyph.mic,
             label: l.navDevice,
             selected: index == 1,
             onTap: () => onSelect(1),
           ),
           _BottomNavItem(
             key: const ValueKey('nav-settings'),
-            icon: Icons.settings_outlined,
+            icon: AppGlyph.gear,
             label: l.navSettings,
             selected: index == 2,
             onTap: () => onSelect(2),
@@ -76,7 +77,7 @@ class _BottomNavItem extends StatefulWidget {
     required this.onTap,
   });
 
-  final IconData icon;
+  final AppGlyph icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -115,7 +116,7 @@ class _BottomNavItemState extends State<_BottomNavItem> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(widget.icon, color: color, size: 18),
+                  AppIcon(widget.icon, color: color, size: 18),
                   const SizedBox(height: AppSpacing.xs),
                   // The outer Semantics owns the button label; keep the
                   // visible copy out of the computed node.

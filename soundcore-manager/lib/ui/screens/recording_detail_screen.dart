@@ -25,6 +25,7 @@ import '../../state/transcript_text.dart';
 import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
 import '../widgets/adaptive_segmented.dart';
+import '../widgets/app_icons.dart';
 import '../widgets/embedded_live_hero.dart';
 import '../widgets/inline_player.dart';
 import '../widgets/pointer_shield.dart';
@@ -428,7 +429,8 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
               tapTargetSize: MaterialTapTargetSize.padded,
             )
           : null,
-      icon: const Icon(Icons.ios_share_rounded),
+      color: context.appColors.textSecondary,
+      icon: const AppIcon(AppGlyph.share),
     );
   }
 
@@ -469,6 +471,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
     final l = context.l10n;
     return PopupMenuButton<String>(
       tooltip: l.detailMoreTooltip,
+      icon: AppIcon(AppGlyph.more, color: context.appColors.textSecondary),
       onOpened: _markInteracted,
       iconSize: compact ? 18 : null,
       padding: compact ? EdgeInsets.zero : const EdgeInsets.all(8),
@@ -808,10 +811,10 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                         _markInteracted();
                         setState(() => _showTimestamps = !_showTimestamps);
                       },
-                      icon: Icon(
-                        _showTimestamps
-                            ? Icons.schedule_rounded
-                            : Icons.schedule_outlined,
+                      icon: AppIcon(
+                        AppGlyph.clock,
+                        size: 16,
+                        color: _showTimestamps ? context.appColors.accent : context.appColors.textSecondary,
                       ),
                     ),
                     IconButton(
@@ -828,7 +831,7 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                         );
                         _notice(l.detailCopiedTimestamped);
                       },
-                      icon: const Icon(Icons.copy_all_outlined),
+                      icon: AppIcon(AppGlyph.doc, color: context.appColors.textSecondary),
                     ),
                   ],
                   if (!_showTranslation &&
@@ -852,7 +855,8 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                           onPressed: busy
                               ? null
                               : () => _transcribe(recording),
-                          icon: const Icon(Icons.refresh_rounded),
+                          color: context.appColors.textSecondary,
+                          icon: const AppIcon(AppGlyph.refresh),
                         );
                       },
                     ),
@@ -889,7 +893,8 @@ class _RecordingDetailScreenState extends State<RecordingDetailScreen> {
                                   : l.detailCopiedOriginal,
                             );
                           },
-                    icon: const Icon(Icons.copy_outlined),
+                    color: context.appColors.textSecondary,
+                    icon: const AppIcon(AppGlyph.copy),
                   ),
                 ],
               ),
@@ -1778,8 +1783,8 @@ class _TranscriptSegmentRowState extends State<_TranscriptSegmentRow> {
                   : BorderSide.none,
             ),
           ),
-          icon: Icon(
-            _copied ? Icons.check_rounded : Icons.copy_outlined,
+          icon: AppIcon(
+            _copied ? AppGlyph.check : AppGlyph.copy,
             size: 16,
             color: _copied ? colors.success : null,
             semanticLabel: l.detailCopySegmentSemantics(
@@ -2304,14 +2309,14 @@ class _LiveControls extends StatelessWidget {
                   FilledButton.icon(
                     key: const ValueKey('pause-recording'),
                     onPressed: busy ? null : c.pauseRecord,
-                    icon: const Icon(Icons.pause_rounded),
+                    icon: const AppIcon(AppGlyph.pause),
                     label: Text(l.detailPause),
                   ),
                 if (showResume)
                   FilledButton.icon(
                     key: const ValueKey('resume-recording'),
                     onPressed: busy ? null : c.resumeRecord,
-                    icon: const Icon(Icons.play_arrow_rounded),
+                    icon: const AppIcon(AppGlyph.play),
                     label: Text(l.commonResume),
                   ),
                 if (showStop)
@@ -2322,7 +2327,7 @@ class _LiveControls extends StatelessWidget {
                       foregroundColor: context.appColors.stopAction,
                     ),
                     onPressed: busy ? null : c.stopRecord,
-                    icon: const Icon(Icons.stop_rounded, size: 18),
+                    icon: const AppIcon(AppGlyph.stop, size: 18),
                     label: Text(l.detailEnd),
                   ),
               ],

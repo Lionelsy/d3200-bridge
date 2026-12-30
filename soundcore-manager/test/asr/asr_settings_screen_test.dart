@@ -1382,7 +1382,9 @@ void main() {
                 expect(controlRect.right, group.right - 16);
                 if (wide) {
                   expect(titleRect.width, 144);
-                  expect(controlRect.left - titleRect.right, 16);
+                  expect(controlRect.width, 225);
+                  expect(controlRect.height, 30);
+                  expect(controlRect.left - titleRect.right, greaterThanOrEqualTo(16));
                   expect(controlRect.center.dy, titleRect.center.dy);
                 } else {
                   expect(controlRect.left, titleRect.left);

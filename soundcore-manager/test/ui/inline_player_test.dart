@@ -4,10 +4,14 @@ import 'package:anker_recorder/state/recorder_controller.dart';
 import 'package:anker_recorder/theme/app_theme.dart';
 import 'package:anker_recorder/theme/app_tokens.dart';
 import 'package:anker_recorder/ui/widgets/inline_player.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
+import 'package:anker_recorder/ui/widgets/audio_wave.dart';
+
+import 'app_icon_finder.dart';
 
 /// The detail transport is one compact row pair —
 /// time, slider and total duration on the first line; play, skip and speed on
@@ -54,6 +58,89 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'wave bars share the slider extent and cache the recording envelope',
+    (tester) async {
+      final c = _PlayerController();
+      addTearDown(c.dispose);
+      await pumpPlayer(tester, c, width: 820);
+      final wave = find.byKey(const ValueKey('player-waveform'));
+      final slider = find.byType(Slider);
+      AudioWavePainter painter() =>
+          tester.widget<CustomPaint>(wave).painter! as AudioWavePainter;
+      expect(painter().progress, 0);
+      await tester.tapAt(tester.getCenter(wave));
+      expect(c.seeks, isEmpty);
+      c
+        ..playingPath = path
+        ..duration = const Duration(seconds: 100)
+        ..position = const Duration(seconds: 25)
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      final bounds = tester.getRect(wave);
+      expect(bounds.left, tester.getRect(slider).left + AppSpacing.md);
+      expect(bounds.right, tester.getRect(slider).right - AppSpacing.md);
+      final first = painter();
+      expect(first.progress, .25);
+      expect(
+        first.envelope.heights,
+        AudioEnvelope(path, durationMs: 100000).heights,
+      );
+      expect(
+        first.envelope.heights,
+        isNot(AudioEnvelope('another', durationMs: 100000).heights),
+      );
+      const colors = AppThemeColors.light;
+      final canvas = TestRecordingCanvas();
+      first.paint(canvas, bounds.size);
+      final bars = canvas.invocations
+          .where((call) => call.invocation.memberName == #drawRRect)
+          .map((call) => call.invocation.positionalArguments)
+          .toList();
+      expect(bars, hasLength(128));
+      for (final (index, bar) in bars.indexed) {
+        final rect = bar[0] as RRect;
+        expect(rect.width, closeTo(2.5, .001));
+        expect(rect.tlRadiusX, 1.25);
+        expect(rect.center.dy, closeTo(bounds.height / 2, .001));
+        expect(
+          (bar[1] as Paint).color.toARGB32(),
+          (index < 32 ? colors.wavePlayed : colors.waveIdle).toARGB32(),
+        );
+      }
+      c.position = const Duration(seconds: 75);
+      await tester.pump();
+      expect(painter().envelope, same(first.envelope));
+      expect(painter().progress, .75);
+      await tester.tapAt(bounds.center);
+      await tester.pumpAndSettle();
+      expect(c.seeks.last, const Duration(seconds: 50));
+      await tester.dragFrom(bounds.center, Offset(bounds.width * .30, 0));
+      await tester.pumpAndSettle();
+      expect(c.seeks.last.inMilliseconds, closeTo(80000, 1));
+      final focus = tester
+          .widget<FocusableActionDetector>(
+            find.descendant(
+              of: slider,
+              matching: find.byType(FocusableActionDetector),
+            ),
+          )
+          .focusNode!;
+      focus.requestFocus();
+      await tester.pump();
+      c.seeks.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(c.seeks.last, greaterThan(const Duration(seconds: 75)));
+      c
+        ..duration = const Duration(seconds: 110)
+        ..notifyListeners();
+      await tester.pump();
+      expect(painter().envelope, isNot(same(first.envelope)));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('shows the library duration before the player loads', (
     tester,
@@ -116,11 +203,11 @@ void main() {
       ),
     );
     final theme = SliderTheme.of(tester.element(slider));
-    expect(theme.trackHeight, 3);
+    expect(theme.trackHeight, 0);
     expect(theme.activeTrackColor, AppThemeColors.light.wavePlayed);
     expect(theme.inactiveTrackColor, AppThemeColors.light.waveIdle);
     expect(theme.thumbColor, AppThemeColors.light.accentHover);
-    expect(theme.thumbSize!.resolve({}), const Size(3, 16));
+    expect(theme.thumbSize!.resolve({}), const Size(3, 28));
     expect(theme.overlayShape, isA<RoundSliderOverlayShape>());
     expect((theme.overlayShape! as RoundSliderOverlayShape).overlayRadius, 10);
     // 20 pt seek row + 8 pt gap + 40 pt control row = 68 pt two-row stack.
@@ -143,28 +230,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('primary transport is 40 pt with 24 pt glyphs, skips are 32 pt with 20 pt glyphs', (
-    tester,
-  ) async {
-    final c = _PlayerController();
-    addTearDown(c.dispose);
-    await pumpPlayer(tester, c);
+  testWidgets(
+    'primary transport is 40 pt with 17 pt glyphs, skips are 32 pt with 20 pt glyphs',
+    (tester) async {
+      final c = _PlayerController();
+      addTearDown(c.dispose);
+      await pumpPlayer(tester, c);
 
-    expect(tester.getSize(find.byTooltip('播放录音（空格）')), const Size(40, 40));
-    final disc = find.byKey(const ValueKey('player-play-disc'));
-    expect(tester.getSize(disc), const Size.square(36));
-    final decoration = tester.widget<Ink>(disc).decoration! as BoxDecoration;
-    expect(decoration.shape, BoxShape.circle);
-    expect(decoration.color, AppThemeColors.light.accent);
-    final playIcon = tester.widget<Icon>(find.byIcon(Icons.play_arrow_rounded));
-    expect(playIcon.size, 24);
-    for (final tooltip in const ['后退 5 秒（←）', '前进 5 秒（→）']) {
-      expect(tester.getSize(find.byTooltip(tooltip)), const Size(32, 32));
-    }
-    expect(tester.widget<Icon>(find.byIcon(Icons.replay_5_rounded)).size, 20);
-    expect(tester.widget<Icon>(find.byIcon(Icons.forward_5_rounded)).size, 20);
-    expect(tester.takeException(), isNull);
-  });
+      expect(tester.getSize(find.byTooltip('播放录音（空格）')), const Size(40, 40));
+      final disc = find.byKey(const ValueKey('player-play-disc'));
+      expect(tester.getSize(disc), const Size.square(36));
+      final decoration = tester.widget<Ink>(disc).decoration! as BoxDecoration;
+      expect(decoration.shape, BoxShape.circle);
+      expect(decoration.color, AppThemeColors.light.accent);
+      final playIcon = tester.widget<AppIcon>(appIcon(AppGlyph.play));
+      expect(playIcon.size, 17);
+      for (final tooltip in const ['后退 5 秒（←）', '前进 5 秒（→）']) {
+        expect(tester.getSize(find.byTooltip(tooltip)), const Size(32, 32));
+      }
+      expect(tester.widget<AppIcon>(appIcon(AppGlyph.back5)).size, 20);
+      expect(tester.widget<AppIcon>(appIcon(AppGlyph.forward5)).size, 20);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'play leads on the left edge and the rate chip ends on the right',
@@ -429,7 +517,7 @@ void main() {
       expect(theme.thumbColor, colors.accentHover);
       expect(theme.activeTrackColor, colors.wavePlayed);
       expect(theme.inactiveTrackColor, colors.waveIdle);
-      final icon = tester.widget<Icon>(find.byIcon(Icons.pause_rounded));
+      final icon = tester.widget<AppIcon>(appIcon(AppGlyph.pause));
       expect(icon.color, colors.onAccent);
       final rate = tester.widget<Text>(find.text('1×'));
       expect(rate.style!.color, colors.accentHover);

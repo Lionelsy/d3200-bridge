@@ -7,6 +7,7 @@ import '../../l10n/app_l10n.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
 import '../recording_presentation.dart';
+import '../widgets/app_icons.dart';
 import '../widgets/widgets.dart';
 import '../widgets/window_drag_area.dart';
 
@@ -131,8 +132,8 @@ class WorkbenchHeader extends StatelessWidget {
     final l = context.l10n;
     return Selector<RecorderController, _WorkbenchHeaderSnapshot>(
       selector: (_, c) => _snapshotOf(c),
-      builder: (context, s, _) => _buildHeader(context, l, s,
-          systemTextScaler: systemTextScaler),
+      builder: (context, s, _) =>
+          _buildHeader(context, l, s, systemTextScaler: systemTextScaler),
     );
   }
 
@@ -199,8 +200,18 @@ class WorkbenchHeader extends StatelessWidget {
       colors: context.appColors,
     );
 
+    final action = pillLabel == null
+        ? _RecordControl(controller: c)
+        : StatusPill(
+            key: const ValueKey('workbench-take-pill'),
+            label: pillLabel,
+            color: pillColor,
+            fillColor: pillFillColor,
+            textColor: pillTextColor,
+            icon: pillIcon,
+          );
     return MediaQuery.withClampedTextScaling(
-      // 20 pt pageTitle × 1.14 stays under the 32 pt control row; 12 pt
+      // 20 pt pageTitle × 1.14 stays under the 36 pt control row; 12 pt
       // secondary × 1.14 stays under the 20 pt status row. The header is
       // fixed chrome (visual spec: 68 pt), so larger system scales must not
       // turn it into 104 pt and steal the library's rows.
@@ -211,220 +222,293 @@ class WorkbenchHeader extends StatelessWidget {
           key: const ValueKey('workbench-header'),
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
-            AppSpacing.sm,
+            6,
             horizontalPadding,
-            AppSpacing.sm,
+            6,
           ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final clampedTextScaler = MediaQuery.textScalerOf(context);
-            final textScale = _scaleFactor(systemTextScaler, 13);
-            final fixedRowWidth = _fixedRowWidth(
-              context,
-              l: l,
-              title: titleFor(l),
-              pillLabel: pillLabel,
-              hasBattery: battery != null,
-              showScan: !online && onScan != null,
-              textScaler: clampedTextScaler,
-            );
-            // Collapse by pane width, by a large system text scale, or when
-            // the measured fixed row content (title, scan label, record label,
-            // battery/pill plus a minimum name slot) no longer fit; the icon
-            // controls keep the same 32 pt footprint.
-            final compact =
-                constraints.maxWidth + horizontalPadding * 2 <
-                    360 * textScale ||
-                systemTextScaler.scale(13) > 18 ||
-                fixedRowWidth + 48 * textScale > constraints.maxWidth;
-            // Both the title and the take pill are bounded so long copy
-            // ellipsizes instead of pushing the row past its edge. They stay
-            // non-flex so the device-name Expanded absorbs the remaining
-            // width and the trailing action stays on the row's right edge.
-            final titleText = titleFor(l);
-            final titleMaxWidth = constraints.maxWidth * 0.5;
-            final titleWidth = math.min(
-              titleMaxWidth,
-              _singleLineWidth(
-                context,
-                titleText,
-                style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
-                textScaler: clampedTextScaler,
-              ),
-            );
-            final batteryReserve = battery == null
-                ? 0.0
-                : AppSpacing.sm +
-                      14 +
-                      AppSpacing.xxs +
-                      _singleLineWidth(
-                        context,
-                        '100%',
-                        style: AppType.meta.copyWith(color: context.appColors.textMuted),
-                        textScaler: clampedTextScaler,
-                      );
-            final pillMaxWidth = math.max(
-              0.0,
-              constraints.maxWidth -
-                  titleWidth -
-                  AppSpacing.sm -
-                  batteryReserve -
-                  AppSpacing.sm -
-                  AppSpacing.xxs,
-            );
-            // The status line only gets its own tooltip when the single-line
-            // text actually truncates and differs from the dot's state word;
-            // an untruncated or identical short line is already fully covered
-            // by the dot's tooltip and semantic label.
-            final statusTruncated =
-                connectionLine != null &&
-                _exceedsSingleLine(
-                  context,
-                  connectionLine,
-                  maxWidth:
-                      constraints.maxWidth -
-                      AppLayout.statusDotBox -
-                      AppSpacing.sm,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final clampedTextScaler = MediaQuery.textScalerOf(context);
+              final titleText = titleFor(l);
+              final title = Tooltip(
+                message: titleText,
+                child: Text(
+                  titleText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.pageTitle.copyWith(
+                    color: context.appColors.textPrimary,
+                  ),
+                ),
+              );
+              // Give the idle device the entire second line. Keep higher-priority
+              // notices (scan, playback, export and errors) readable at full width.
+              if (online &&
+                  name.isNotEmpty &&
+                  (connectionLine == l.menuStateConnected ||
+                      (connectionLine == null && pillLabel != null))) {
+                final meta = AppType.meta.copyWith(
+                  color: context.appColors.textSecondary,
                 );
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // One identity/action row: title, device name, battery, scan and
-              // the single record action. 32 pt is the tallest control, so the
-              // header no longer spends a separate 32 pt row on the name.
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: AppLayout.controlMd,
-                ),
-                child: Row(
-                  children: [
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: titleMaxWidth),
-                      child: Tooltip(
-                        message: titleText,
-                        child: Text(
-                          titleText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    Expanded(
-                      child: Tooltip(
-                        message: name,
-                        child: Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppType.rowTitle.copyWith(
-                            color: context.appColors.textPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (battery != null) ...[
-                      const SizedBox(width: AppSpacing.sm),
-                      _BatteryLabel(
-                        percent: battery,
-                        mic: micBattery,
-                        charging: charging,
-                      ),
-                    ],
-                    if (!online && onScan != null) ...[
-                      const SizedBox(width: AppSpacing.sm),
-                      if (compact)
-                        IconButton(
-                          key: const ValueKey('workbench-scan'),
-                          tooltip: l.commonScan,
-                          onPressed: onScan,
-                          icon: const Icon(Icons.radar_rounded, size: 16),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size.square(AppLayout.controlMd),
-                            maximumSize: const Size.square(AppLayout.controlMd),
-                            padding: EdgeInsets.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                        )
-                      else
-                        Tooltip(
-                          message: l.commonScan,
-                          child: TextButton.icon(
-                            key: const ValueKey('workbench-scan'),
-                            onPressed: onScan,
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(0, AppLayout.controlMd),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.sm,
-                              ),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              textStyle: AppType.button,
-                            ),
-                            icon: const Icon(Icons.radar_rounded, size: 16),
-                            label: Text(l.commonScan),
-                          ),
-                        ),
-                    ],
-                    const SizedBox(width: AppSpacing.sm),
-                    if (pillLabel != null)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: pillMaxWidth),
-                        child: StatusPill(
-                          key: const ValueKey('workbench-take-pill'),
-                          label: pillLabel,
-                          color: pillColor,
-                          fillColor: pillFillColor,
-                          textColor: pillTextColor,
-                          icon: pillIcon,
-                        ),
-                      )
-                    else
-                      _RecordControl(compact: compact, controller: c),
-                  ],
-                ),
-              ),
-              // Status line: a 20 pt row keeps the dot's hit target and the
-              // connection text on one baseline. It stays allocated when the
-              // take pill already spells the state, so starting/stopping a
-              // recording never makes the library jump by 20 pt.
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: AppLayout.statusDotBox,
-                ),
-                child: connectionLine == null
-                    ? const SizedBox.shrink()
-                    : Row(
-                        children: [
-                          _StatusDot(color: dotColor, label: statusLabel),
-                          const SizedBox(width: AppSpacing.sm),
-                          Expanded(
-                            child: connectionLine != statusLabel &&
-                                    statusTruncated
-                                ? Tooltip(
-                                    message: connectionLine,
+                return SizedBox(
+                  height: 56,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            title,
+                            const SizedBox(height: 2),
+                            Row(
+                              children: [
+                                if (pillLabel == null) ...[
+                                  _StatusDot(
+                                    color: dotColor,
+                                    label: statusLabel,
+                                  ),
+                                  const SizedBox(width: AppSpacing.xxs),
+                                ],
+                                Flexible(
+                                  child: Tooltip(
+                                    message: name,
                                     child: Text(
-                                      connectionLine,
+                                      name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: AppType.meta.copyWith(color: context.appColors.textSecondary),
+                                      style: meta,
                                     ),
-                                  )
-                                : Text(
-                                    connectionLine,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: AppType.meta.copyWith(color: context.appColors.textSecondary),
                                   ),
+                                ),
+                                if (battery != null) ...[
+                                  Text(' · ', style: meta),
+                                  _BatteryLabel(
+                                    percent: battery,
+                                    mic: micBattery,
+                                    charging: charging,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: constraints.maxWidth * .42,
+                        ),
+                        child: action,
+                      ),
+                    ],
+                  ),
+                );
+              }
+              // Both the title and the take pill are bounded so long copy
+              // ellipsizes instead of pushing the row past its edge. They stay
+              // non-flex so the device-name Expanded absorbs the remaining
+              // width and the trailing action stays on the row's right edge.
+              final titleMaxWidth = constraints.maxWidth * 0.5;
+              final titleWidth = math.min(
+                titleMaxWidth,
+                _singleLineWidth(
+                  context,
+                  titleText,
+                  style: AppType.pageTitle.copyWith(
+                    color: context.appColors.textPrimary,
+                  ),
+                  textScaler: clampedTextScaler,
+                ),
+              );
+              // A labelled scan needs its icon, gap and padding, plus room
+              // for the device, the record disc and three gaps between them.
+              const scanReserve =
+                  16 + AppSpacing.sm * 3 + 48 + 36 + AppSpacing.sm * 3;
+              final compact =
+                  !online &&
+                  onScan != null &&
+                  (constraints.maxWidth + horizontalPadding * 2 <
+                          360 * systemTextScaler.scale(13) / 13 ||
+                      systemTextScaler.scale(13) > 18 ||
+                      constraints.maxWidth <
+                          scanReserve +
+                              titleWidth +
+                              _singleLineWidth(
+                                context,
+                                l.commonScan,
+                                style: AppType.button,
+                                textScaler: clampedTextScaler,
+                              ));
+              final batteryReserve = battery == null
+                  ? 0.0
+                  : AppSpacing.sm +
+                        14 +
+                        AppSpacing.xxs +
+                        _singleLineWidth(
+                          context,
+                          '100%',
+                          style: AppType.meta.copyWith(
+                            color: context.appColors.textMuted,
+                          ),
+                          textScaler: clampedTextScaler,
+                        );
+              final pillMaxWidth = math.max(
+                0.0,
+                constraints.maxWidth -
+                    titleWidth -
+                    AppSpacing.sm -
+                    batteryReserve -
+                    AppSpacing.sm -
+                    AppSpacing.xxs,
+              );
+              // The status line only gets its own tooltip when the single-line
+              // text actually truncates and differs from the dot's state word;
+              // an untruncated or identical short line is already fully covered
+              // by the dot's tooltip and semantic label.
+              final statusTruncated =
+                  connectionLine != null &&
+                  _exceedsSingleLine(
+                    context,
+                    connectionLine,
+                    maxWidth:
+                        constraints.maxWidth -
+                        AppLayout.statusDotBox -
+                        AppSpacing.sm,
+                  );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    height: 36,
+                    child: Row(
+                      children: [
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: titleMaxWidth),
+                          child: title,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Tooltip(
+                            message: name,
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppType.rowTitle.copyWith(
+                                color: context.appColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (battery != null) ...[
+                          const SizedBox(width: AppSpacing.sm),
+                          _BatteryLabel(
+                            percent: battery,
+                            mic: micBattery,
+                            charging: charging,
                           ),
                         ],
-                      ),
-              ),
-            ],
-          );
-          },
-        ),
+                        if (!online && onScan != null) ...[
+                          const SizedBox(width: AppSpacing.sm),
+                          if (compact)
+                            IconButton(
+                              key: const ValueKey('workbench-scan'),
+                              tooltip: l.commonScan,
+                              onPressed: onScan,
+                              icon: const Icon(Icons.radar_rounded, size: 16),
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size.square(
+                                  AppLayout.controlMd,
+                                ),
+                                maximumSize: const Size.square(
+                                  AppLayout.controlMd,
+                                ),
+                                padding: EdgeInsets.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            )
+                          else
+                            Tooltip(
+                              message: l.commonScan,
+                              child: TextButton.icon(
+                                key: const ValueKey('workbench-scan'),
+                                onPressed: onScan,
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(
+                                    0,
+                                    AppLayout.controlMd,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.sm,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  textStyle: AppType.button,
+                                ),
+                                icon: const Icon(Icons.radar_rounded, size: 16),
+                                label: Text(l.commonScan),
+                              ),
+                            ),
+                        ],
+                        const SizedBox(width: AppSpacing.sm),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: pillLabel == null ? 36 : pillMaxWidth,
+                          ),
+                          child: action,
+                        ),
+                      ],
+                    ),
+                  ),
+                  // Status line: a 20 pt row keeps the dot's hit target and the
+                  // connection text on one baseline. It stays allocated when the
+                  // take pill already spells the state, so starting/stopping a
+                  // recording never makes the library jump by 20 pt.
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: AppLayout.statusDotBox,
+                    ),
+                    child: connectionLine == null
+                        ? const SizedBox.shrink()
+                        : Row(
+                            children: [
+                              _StatusDot(color: dotColor, label: statusLabel),
+                              const SizedBox(width: AppSpacing.sm),
+                              Expanded(
+                                child:
+                                    connectionLine != statusLabel &&
+                                        statusTruncated
+                                    ? Tooltip(
+                                        message: connectionLine,
+                                        child: Text(
+                                          connectionLine,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppType.meta.copyWith(
+                                            color:
+                                                context.appColors.textSecondary,
+                                          ),
+                                        ),
+                                      )
+                                    : Text(
+                                        connectionLine,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppType.meta.copyWith(
+                                          color:
+                                              context.appColors.textSecondary,
+                                        ),
+                                      ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -442,7 +526,8 @@ bool _exceedsSingleLine(
 }) {
   if (text.isEmpty) return false;
   if (maxWidth <= 0) return true;
-  final style = DefaultTextStyle.of(context).style.merge(AppType.meta.copyWith(color: context.appColors.textSecondary));
+  final style = DefaultTextStyle.of(context).style
+      .merge(AppType.meta.copyWith(color: context.appColors.textSecondary));
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
     maxLines: 1,
@@ -452,12 +537,6 @@ bool _exceedsSingleLine(
   final exceeded = painter.didExceedMaxLines;
   painter.dispose();
   return exceeded;
-}
-
-/// Text scale multiplier relative to the base font size.
-double _scaleFactor(TextScaler scaler, double fontSize) {
-  if (fontSize <= 0) return 1;
-  return scaler.scale(fontSize) / fontSize;
 }
 
 /// Intrinsic one-line width of [text] in [style] at [textScaler].
@@ -480,141 +559,29 @@ double _singleLineWidth(
   return width;
 }
 
-/// Fixed (non-flex) width of the header's identity/action row when the
-/// labelled controls are shown. The device-name slot is reserved separately
-/// so a long name always keeps room to ellipsize.
-double _fixedRowWidth(
-  BuildContext context, {
-  required AppLocalizations l,
-  required String title,
-  required String? pillLabel,
-  required bool hasBattery,
-  required bool showScan,
-  required TextScaler textScaler,
-}) {
-  var width =
-      _singleLineWidth(
-        context,
-        title,
-        style: AppType.pageTitle.copyWith(color: context.appColors.textPrimary),
-        textScaler: textScaler,
-      ) +
-      AppSpacing.sm;
-  if (hasBattery) {
-    // 14 pt icon + 2 pt gap + the widest three-digit percentage readout.
-    width +=
-        AppSpacing.sm +
-        14 +
-        AppSpacing.xxs +
-        _singleLineWidth(
-          context,
-          '100%',
-          style: AppType.meta.copyWith(color: context.appColors.textMuted),
-          textScaler: textScaler,
-        );
-  }
-  if (showScan) {
-    width +=
-        AppSpacing.sm +
-        16 +
-        AppSpacing.sm +
-        _singleLineWidth(
-          context,
-          l.commonScan,
-          style: AppType.button,
-          textScaler: textScaler,
-        ) +
-        AppSpacing.sm * 2;
-  }
-  // Fixed gap before the pill/record action.
-  width += AppSpacing.sm;
-  if (pillLabel != null) {
-    width +=
-        10 * 2 +
-        13 +
-        5 +
-        _singleLineWidth(
-          context,
-          pillLabel,
-          style: AppType.metaAction,
-          textScaler: textScaler,
-        );
-  } else {
-    // 12 pt horizontal padding each side + 14 pt icon + 8 pt icon gap.
-    width +=
-        AppSpacing.md * 2 +
-        14 +
-        AppSpacing.sm +
-        _singleLineWidth(
-          context,
-          l.menuStartRecording,
-          style: AppType.button,
-          textScaler: textScaler,
-        );
-  }
-  return width;
-}
-
 class _RecordControl extends StatelessWidget {
-  const _RecordControl({required this.compact, required this.controller});
-
-  final bool compact;
+  const _RecordControl({required this.controller});
   final RecorderController controller;
-
-  static const _shape = RoundedRectangleBorder(
-    borderRadius: AppRadius.controlBorder,
-  );
-
   @override
   Widget build(BuildContext context) {
-    final enabled = controller.canStartRecording;
-    final onPressed = enabled ? controller.startRecord : null;
-    final l = context.l10n;
-
-    if (compact) {
-      return IconButton(
-        key: const ValueKey('workbench-record-control'),
-        tooltip: l.menuStartRecording,
-        onPressed: onPressed,
-        icon: const Icon(Icons.fiber_manual_record_rounded, size: 14),
-        style: IconButton.styleFrom(
-          minimumSize: const Size.square(AppLayout.controlMd),
-          maximumSize: const Size.square(AppLayout.controlMd),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          backgroundColor: context.appColors.record,
-          foregroundColor: context.appColors.onRecord,
-          disabledBackgroundColor: context.appColors.surfaceAlt,
-          disabledForegroundColor: context.appColors.textMuted,
-          shape: _shape,
-        ),
-      );
-    }
-
-    return Tooltip(
-      message: l.menuStartRecording,
-      child: FilledButton.icon(
-        key: const ValueKey('workbench-record-control'),
-        onPressed: onPressed,
-        icon: const Icon(Icons.fiber_manual_record_rounded, size: 14),
-        label: Text(
-          l.menuStartRecording,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(0, AppLayout.controlMd),
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          backgroundColor: context.appColors.record,
-          foregroundColor: context.appColors.onRecord,
-          disabledBackgroundColor: context.appColors.surfaceAlt,
-          disabledForegroundColor: context.appColors.textMuted,
-          textStyle: AppType.button.copyWith(
-            color: context.appColors.onRecord,
-          ),
-          shape: _shape,
-        ),
+    final colors = context.appColors;
+    return IconButton(
+      key: const ValueKey('workbench-record-control'),
+      tooltip: context.l10n.menuStartRecording,
+      onPressed: controller.canStartRecording ? controller.startRecord : null,
+      icon: const AppIcon(AppGlyph.record, size: 16),
+      style: IconButton.styleFrom(
+        fixedSize: const Size.square(36),
+        minimumSize: const Size.square(36),
+        maximumSize: const Size.square(36),
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        backgroundColor: colors.record,
+        foregroundColor: Colors.white,
+        disabledBackgroundColor: colors.surfaceAlt,
+        disabledForegroundColor: colors.textMuted,
+        shape: const CircleBorder(),
       ),
     );
   }
@@ -720,7 +687,6 @@ class _BatteryLabel extends StatelessWidget {
     final l = context.l10n;
     final value = percent.clamp(0, 100);
     final valueText = '$value%';
-    final color = value > 20 ? context.appColors.success : context.appColors.warning;
     return Tooltip(
       message: mic
           ? l.menuMicBatteryTooltip(valueText)
@@ -728,15 +694,13 @@ class _BatteryLabel extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            charging ? Icons.bolt_rounded : Icons.battery_5_bar_rounded,
-            size: 14,
-            color: charging ? context.appColors.accent : color,
-          ),
-          const SizedBox(width: AppSpacing.xxs),
+          if (charging)
+            Icon(Icons.bolt_rounded, size: 14, color: context.appColors.accent),
           Text(
             valueText,
-            style: AppType.meta.copyWith(color: context.appColors.textSecondary),
+            style: AppType.meta.copyWith(
+              color: context.appColors.textSecondary,
+            ),
           ),
         ],
       ),
