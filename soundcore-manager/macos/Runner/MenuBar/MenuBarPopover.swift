@@ -4,39 +4,156 @@ import SwiftUI
 
 /// Layout constants pinned by the native `MenuBarLayoutTests`.
 ///
-/// The panel is 300 pt wide and its height follows the hosting view's fitting
-/// size, clamped to 120–360. The content is one status header (52 pt minimum),
-/// one equal-height action row per command (34 pt, 2 pt apart), a permanent
-/// sound-field chip row, a permanent default-input row and an optional recent
-/// alerts block (16 pt caption + 38 pt per alert) between two 11 pt rules.
+/// The panel is 360 pt wide and its height follows the hosting view's fitting
+/// size, clamped to 200 to 520; `expectedHeight` is the single arithmetic
+/// model for that height. The content scrolls above a pinned footer.
 enum MenuBarPopoverMetrics {
-  /// Menu-like panel: narrow, one row per action, a compact alerts block.
-  static let width: CGFloat = 300
-  static let minHeight: CGFloat = 120
-  static let maxHeight: CGFloat = 360
-  /// Two-line status block (title + state). The padding inside the block makes
-  /// this the minimum height, so a wrapped value cannot clip the state line.
-  static let headerHeight: CGFloat = 52
-  /// Every action row is the same height; there is no primary/secondary
-  /// button hierarchy. The list stays scannable like a native menu.
-  static let rowHeight: CGFloat = 34
-  /// Vertical gap between the rows of one group.
-  static let rowGap: CGFloat = 2
-  /// The 「最近提醒」 caption strip above the alert rows.
+  // Panel
+  static let width: CGFloat = 360
+  static let minHeight: CGFloat = 200
+  static let maxHeight: CGFloat = 520
+  static let horizontalPadding: CGFloat = 19
+  static let topPadding: CGFloat = 16
+  static let bottomPadding: CGFloat = 8
+
+  // Brand and device rows
+  static let brandRowHeight: CGFloat = 28
+  static let deviceRowTopPadding: CGFloat = 15
+  static let deviceRowHeight: CGFloat = 18
+  static let deviceRowBottomPadding: CGFloat = 13
+
+  // Error banner
+  static let errorBannerPadding: CGFloat = 5
+  /// One line of the 11 pt error banner text, measured once on the live view
+  /// and pinned by `MenuBarLayoutTests`.
+  static let errorLineHeight: CGFloat = 14
+
+  // Live card
+  static let liveCardHeight: CGFloat = 90
+  static let liveCardRadius: CGFloat = 10
+  static let liveCardInset: CGFloat = 14
+  static let timerColumnWidth: CGFloat = 116
+  static let columnGap: CGFloat = 14
+  static let levelBarCount = 24
+  static let levelBarGap: CGFloat = 3
+  static let levelBarMinHeight: CGFloat = 3
+  static let levelPlotHeight: CGFloat = 56
+
+  // Action cards
+  static let opsMarginTop: CGFloat = 12
+  static let opsHeight: CGFloat = 34
+  static let opsGap: CGFloat = 10
+  static let buttonRadius: CGFloat = 7
+  static let actionRowHeight: CGFloat = 34
+  static let actionRowGap: CGFloat = 8
+
+  // Sound-field segmented control
+  static let sectionMarginTop: CGFloat = 16
+  static let sectionTitleHeight: CGFloat = 18
+  static let sectionTitleGap: CGFloat = 8
+  static let segmentHeight: CGFloat = 36
+  static let segmentInset: CGFloat = 2
+  static let segmentRadius: CGFloat = 8
+  static let segmentThumbHeight: CGFloat = 32
+  static let segmentThumbRadius: CGFloat = 6
+  static let segmentAnimationDuration: Double = 0.16
+
+  // Default-input row and recent alerts
+  static let defaultInputMarginTop: CGFloat = 16
+  static let defaultInputRowHeight: CGFloat = 40
+  static let alertsMarginTop: CGFloat = 12
   static let alertCaptionHeight: CGFloat = 16
-  /// One recent alert: time column plus a two-line title/body block.
   static let alertRowHeight: CGFloat = 38
-  /// The panel shows the newest alerts only; the service keeps more.
+  static let alertRowGap: CGFloat = 2
   static let maxRecentAlerts = 5
-  static let horizontalPadding: CGFloat = 10
-  static let verticalPadding: CGFloat = 8
-  /// Shared inset from the panel padding to the header and action-row content,
-  /// so titles start at 18 pt and trailing controls end at 282 pt on every
-  /// line (300 − 10 panel − 8 inset).
-  static let rowInset: CGFloat = 8
+
+  // Footer
+  static let contentBottomPadding: CGFloat = 12
   static let separatorHeight: CGFloat = 1
-  /// Gap between the "更多…" row and the top edge of the popped-up menu.
+  static let footerRowHeight: CGFloat = 40
+  /// Gap between the footer row and the top edge of the popped-up menu.
   static let menuAnchorGap: CGFloat = 4
+
+  /// The height arithmetic the live view must reproduce. Every block has an
+  /// explicit height except the error banner, whose lines are measured.
+  static func expectedHeight(
+    isLive: Bool,
+    rowCount: Int,
+    errorLines: Int = 0,
+    alertCount: Int = 0
+  ) -> CGFloat {
+    var height = topPadding + brandRowHeight
+      + deviceRowTopPadding + deviceRowHeight + deviceRowBottomPadding
+    if errorLines > 0 {
+      height += CGFloat(errorLines) * errorLineHeight
+        + 2 * errorBannerPadding + 10
+    }
+    if isLive {
+      height += liveCardHeight + opsMarginTop + opsHeight
+    } else {
+      let rows = CGFloat(max(rowCount, 0))
+      height += rows * actionRowHeight
+        + CGFloat(max(rows - 1, 0)) * actionRowGap
+    }
+    height += sectionMarginTop + sectionTitleHeight + sectionTitleGap
+      + segmentHeight
+    height += defaultInputMarginTop + separatorHeight + defaultInputRowHeight
+    if alertCount > 0 {
+      let count = CGFloat(alertCount)
+      height += alertsMarginTop + alertCaptionHeight
+        + count * alertRowHeight + (count - 1) * alertRowGap
+    }
+    height += contentBottomPadding + separatorHeight + footerRowHeight
+      + bottomPadding
+    return min(max(height, minHeight), maxHeight)
+  }
+}
+
+/// Geometry of the four-item sound-field segmented control.
+enum MenuBarSegmentMetrics {
+  /// Width of one slot inside a track of `width` with `inset` on both sides.
+  static func slotWidth(count: Int, width: CGFloat, inset: CGFloat) -> CGFloat {
+    guard count > 0 else { return 0 }
+    return max(0, (width - 2 * inset) / CGFloat(count))
+  }
+
+  /// Leading x of the floating thumb for the segment at `index`.
+  static func thumbOffset(
+    index: Int,
+    count: Int,
+    width: CGFloat,
+    inset: CGFloat
+  ) -> CGFloat {
+    guard count > 0 else { return inset }
+    let slot = slotWidth(count: count, width: width, inset: inset)
+    return inset + CGFloat(index) * slot
+  }
+}
+
+/// Level-bar scale and opacity: -60 dB maps to the minimum bar height, -6 dB
+/// to the full plot; the newest three bars are full strength while the older
+/// ones recede, and a paused take dims the whole plot.
+enum MenuBarLevelBarMetrics {
+  static let plotFloorDb: Double = -60
+  static let plotFullDb: Double = -6
+
+  /// Bar height in points for one RMS reading in dB.
+  static func height(db: Double) -> CGFloat {
+    let fraction = db.isFinite
+      ? (db - plotFloorDb) / (plotFullDb - plotFloorDb)
+      : 0
+    let clamped = min(max(fraction, 0), 1)
+    return max(
+      MenuBarPopoverMetrics.levelBarMinHeight,
+      MenuBarPopoverMetrics.levelPlotHeight * CGFloat(clamped)
+    )
+  }
+
+  /// Opacity for the bar at `index` (0 = oldest); paused dims every bar.
+  static func opacity(index: Int, paused: Bool) -> Double {
+    if paused { return 0.55 }
+    return index >= MenuBarPopoverMetrics.levelBarCount - 3 ? 1.0 : 0.42
+  }
 }
 
 /// One scanned device as the popover renders it. Mirrors the frozen
@@ -52,13 +169,18 @@ struct MenuBarPopoverDevice: Equatable, Identifiable {
 }
 
 /// One popover command. Raw values are deliberately absent: the controller
-/// forwards the case and `MenuBarController.handlePopoverAction` maps it to the
-/// existing menu bar channel method names. No new channel method is added.
+/// forwards the case and `MenuBarController.handlePopoverAction` maps it to a
+/// menu bar channel method.
 ///
 /// `.setAudioProfile` carries one of the four frozen sound-field ids and
 /// reuses the existing `setAudioProfile` channel method. `.fixDefaultInput` is
-/// the one native-only case: it calls the HAL probe and the System Settings
-/// deep link directly, never `soundcore/menubar`.
+/// native-only: it calls the HAL probe and the System Settings deep link
+/// directly, never `soundcore/menubar`. `.openSettings` is the brand-row gear
+/// and sends the new `openSettings` method from native to Dart.
+///
+/// The popover also uses three dedicated channel methods: `updateThemeMode`
+/// and `updateLiveLevel` from Dart to native, and `openSettings` from the
+/// brand-row gear to Dart.
 enum MenuBarPopoverAction: Equatable {
   case startRecording
   case pauseRecording
@@ -69,6 +191,7 @@ enum MenuBarPopoverAction: Equatable {
   case connectBoundDevice
   case setAudioProfile(String)
   case fixDefaultInput
+  case openSettings
 }
 
 /// The visual state classes shared by the status row and transport (technical
@@ -87,12 +210,34 @@ enum MenuBarPopoverPresentationState: Equatable {
 }
 
 /// Status-dot class derived only from `presentationState`, so the view cannot
-/// re-implement the priority order (technical spec §2.5).
+/// re-implement the priority order (technical spec §2.5). `.success` is the
+/// green connected dot; `.muted` stays the grey offline and scanning dot.
 enum MenuBarPopoverStatusDot: Equatable {
   case record
   case warning
   case accent
+  case success
   case muted
+}
+
+/// The theme mode pushed from Dart. `.system` leaves the popover appearance
+/// inherited; `.light` and `.dark` force the matching AppKit appearance.
+enum MenuBarThemeMode: String {
+  case system
+  case light
+  case dark
+
+  /// The appearance forced on the popover, or `nil` to follow the system.
+  var nsAppearance: NSAppearance? {
+    switch self {
+    case .system:
+      return nil
+    case .light:
+      return NSAppearance(named: .aqua)
+    case .dark:
+      return NSAppearance(named: .darkAqua)
+    }
+  }
 }
 
 /// One ordered transport row as the popover renders it. `transportRowIDs`
@@ -431,19 +576,41 @@ struct MenuBarPopoverContext: Equatable {
 
   /// Single source for the dot colour. Deriving it from `presentationState`
   /// makes scanning outrank a stale take-unknown label, as the spec requires.
+  /// Recording is vermilion, paused and an unknown take are amber, connecting
+  /// is cobalt, connected and saving are green, and everything else is grey.
   var statusDot: MenuBarPopoverStatusDot {
     switch presentationState {
     case .recording:
       return .record
-    case .takeUnknown:
+    case .paused, .takeUnknown:
       return .warning
     case .connecting:
       return .accent
-    case .paused, .scanning, .connectedIdle, .saving,
-         .disconnectedBound, .disconnectedUnbound:
+    case .connectedIdle, .saving:
+      return .success
+    case .scanning, .disconnectedBound, .disconnectedUnbound:
       return .muted
     }
   }
+
+  /// The live card (timer column plus level bars) replaces the stacked action
+  /// cards only while a take is recording or paused.
+  var showsLiveCard: Bool { recording || paused }
+
+  /// The first `mm:ss` or `h:mm:ss` clock embedded in `status`, e.g. the
+  /// elapsed time in the localized recorded-elapsed line. `nil` when the
+  /// status carries no clock (device-button take, paused, busy or idle).
+  var elapsedClockText: String? {
+    guard let status, !status.isEmpty else { return nil }
+    let range = NSRange(status.startIndex..<status.endIndex, in: status)
+    guard let match = Self.elapsedClockRegex.firstMatch(in: status, range: range),
+          let matchRange = Range(match.range, in: status) else { return nil }
+    return String(status[matchRange])
+  }
+
+  private static let elapsedClockRegex = try! NSRegularExpression(
+    pattern: "(?:[0-9]{1,2}:)?[0-9]{2}:[0-9]{2}"
+  )
 
   /// Single source for the popover's transport row order.
   ///
@@ -579,7 +746,7 @@ struct MenuBarPopoverContext: Equatable {
   /// Combined Device/State label (technical spec §2.10): the battery segment
   /// is omitted when unknown instead of reading the reading label or —. The
   /// box battery is announced at the same granularity; its visible segment
-  /// stays in the battery tooltip because the 300 pt header cannot fit two
+  /// stays in the battery tooltip because the 360 pt header cannot fit two
   /// percentages.
   var accessibilityLabel: String {
     let strings = MenuBarStrings.current
@@ -653,6 +820,59 @@ final class MenuBarPopoverModel: ObservableObject {
   }
 }
 
+/// Rolling RMS history for the live card's level bars: 24 samples, oldest at
+/// index 0 and newest at index `count - 1`. The controller feeds it from the
+/// live level channel and the view observes it only inside the small bars
+/// subview, so a level update never re-measures or redraws the whole popover.
+///
+/// `push` and `reset` always update the private buffer, but `samples` is only
+/// republished while `publishes` is true (the controller keeps it equal to
+/// `popover.isShown`). Opening the popover calls `publish()` once to copy the
+/// buffered history into the observable property.
+final class MenuBarLevelHistory: ObservableObject {
+  /// Number of bars; the buffer always holds exactly this many samples.
+  static let count = 24
+  /// The Dart meter's floor in dB; silent bars sit here.
+  static let floorDb: Double = -96
+
+  /// Oldest to newest, all `floorDb` at start.
+  @Published private(set) var samples: [Double]
+  /// When false, `push` and `reset` only update the private buffer.
+  var publishes: Bool = false
+
+  private var buffer: [Double]
+
+  init() {
+    let floor = [Double](repeating: Self.floorDb, count: Self.count)
+    buffer = floor
+    samples = floor
+  }
+
+  /// Appends one RMS value in dB, dropping the oldest, and republishes the
+  /// samples only while `publishes` is true.
+  func push(_ rmsDb: Double) {
+    buffer.removeFirst()
+    buffer.append(rmsDb)
+    publishIfNeeded()
+  }
+
+  /// Returns the history to all-floor; follows the same publish rule.
+  func reset() {
+    buffer = [Double](repeating: Self.floorDb, count: Self.count)
+    publishIfNeeded()
+  }
+
+  /// Copies the buffered history into `samples`; called once per show.
+  func publish() {
+    samples = buffer
+  }
+
+  private func publishIfNeeded() {
+    guard publishes else { return }
+    samples = buffer
+  }
+}
+
 /// Owns the NSPopover shell: anchoring, transient dismissal, ESC, the local
 /// event monitor and the status-item highlight. This type never talks to
 /// Flutter, BLE or the bridge; it only receives a value-type context and
@@ -691,6 +911,10 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   /// Set by a localization push while the popover is closed; the staged
   /// context is applied with `force` and re-measured when the panel opens.
   private var pendingForce = false
+  /// `showsLiveCard` of the most recently received context. The live to idle
+  /// edge resets the level history for every received context, including one
+  /// that is only staged while the popover is closed.
+  private var lastReceivedShowsLiveCard = false
   /// True between `popoverWillShow` and `popoverDidShow`. Updates that land in
   /// that window are applied instead of staged.
   private var isAboutToShow = false
@@ -707,6 +931,11 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   /// monitor and `.transient` must ignore menu clicks so the popover stays
   /// open after a command is chosen or the menu is dismissed.
   private(set) var isMenuTracking = false
+  /// Theme appearance forced on the popover; `.system` leaves it inherited.
+  private(set) var themeMode: MenuBarThemeMode = .system
+  /// Rolling RMS history for the live card. Writing it never measures or
+  /// reapplies the context; the bars subview observes it alone.
+  let levelHistory = MenuBarLevelHistory()
 #if DEBUG
   /// Native tests run without a status-item window. The legacy-menu path must
   /// still run its real showMenu guard/tracking code instead of XCTSkip.
@@ -717,6 +946,7 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   private lazy var hostingController: PopoverHostingController = {
     let root = MenuBarPopoverView(
       model: model,
+      levelHistory: levelHistory,
       onAction: { [weak self] action in self?.dispatch(action) },
       onShowWindow: { [weak self] in self?.onShowWindow?() },
       onShowAllCommands: { [weak self] anchor in
@@ -769,8 +999,16 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
       < lastCloseUptime + MenuBarPopoverController.reopenSuppressionInterval
   }
 
+  /// Applies a pushed theme mode. An unchanged mode is a no-op; a change only
+  /// swaps the popover's appearance, and never re-measures the panel.
+  func setThemeMode(_ mode: MenuBarThemeMode) {
+    guard mode != themeMode else { return }
+    themeMode = mode
+    popover.appearance = mode.nsAppearance
+  }
+
   /// Technical spec §2.6: the popover height follows the hosting view's
-  /// fitting size, clamped to 120–360. The size is pushed explicitly rather
+  /// fitting size, clamped to 200–520. The size is pushed explicitly rather
   /// than relying on NSHostingController content sizing.
   func updateContentSize() {
     guard let view = popover.contentViewController?.view else { return }
@@ -811,7 +1049,9 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   /// always overwrites the staged one, and a value equal to the applied one
   /// clears the stage instead of leaving a redundant replay behind. `force`
   /// (used by a localization push) bypasses the equality short-circuit and
-  /// marks the staged value for a forced re-measure on open.
+  /// marks the staged value for a forced re-measure on open. Every received
+  /// context is tracked by its live-card state, and a live to idle edge
+  /// resets the level history whether the context is shown or only staged.
   func update(context: MenuBarPopoverContext, force: Bool = false) {
     guard Thread.isMainThread else {
       DispatchQueue.main.async { [weak self] in
@@ -819,6 +1059,11 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
       }
       return
     }
+    let showsLive = context.showsLiveCard
+    if lastReceivedShowsLiveCard && !showsLive {
+      levelHistory.reset()
+    }
+    lastReceivedShowsLiveCard = showsLive
     if popover.isShown || isAboutToShow {
       apply(context, force: force)
     } else {
@@ -829,6 +1074,22 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
         pendingContext = nil
       }
     }
+  }
+
+  /// Feeds one meter window into the live-level history. The hop keeps the
+  /// Combine publication on the main thread; a non-finite reading is ignored
+  /// and everything else is clamped to the meter's `[floorDb, 0]` range.
+  /// It never touches the context, the content size or the layout.
+  func updateLiveLevel(rmsDb: Double) {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { [weak self] in
+        self?.updateLiveLevel(rmsDb: rmsDb)
+      }
+      return
+    }
+    guard rmsDb.isFinite else { return }
+    let clamped = min(max(rmsDb, MenuBarLevelHistory.floorDb), 0)
+    levelHistory.push(clamped)
   }
 
   /// Replaces the SwiftUI state only when the full 25+4-key context actually
@@ -1054,11 +1315,14 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   }
 
   /// The show path: replay whatever was staged while the panel was closed,
-  /// measure once against the current model so the first frame does not jump,
-  /// then fire the will-show hook exactly once.
+  /// publish the buffered level history once, measure against the current
+  /// model so the first frame does not jump, then fire the will-show hook
+  /// exactly once.
   func popoverWillShow(_ notification: Notification) {
     isAboutToShow = true
     flushPendingContext()
+    levelHistory.publishes = true
+    levelHistory.publish()
     updateContentSize()
     onWillShow?()
   }
@@ -1071,6 +1335,7 @@ final class MenuBarPopoverController: NSObject, NSPopoverDelegate {
   func popoverDidClose(_ notification: Notification) {
     isAboutToShow = false
     lastCloseUptime = ProcessInfo.processInfo.systemUptime
+    levelHistory.publishes = false
     (anchorView as? NSStatusBarButton)?.highlight(false)
   }
 }
@@ -1096,65 +1361,172 @@ final class PopoverHostingController: NSHostingController<MenuBarPopoverView> {
 /// the frozen 25-key snapshot and never reserve height when empty.
 // MARK: - Row design system
 
-/// One palette for the whole panel. No custom success/record fills: the row
-/// list keeps native menu semantics and only tints the state/record glyphs.
-///
-/// Text colours are resolved per appearance on purpose: AppKit's
-/// `secondaryLabelColor`/`tertiaryLabelColor` sit at 3.95:1 and 1.88:1 on the
-/// light panel, below the 4.5:1 floor for semantic text (visual spec §3 原则 5),
-/// so the Aqua branch pins darker warm greys and Dark Aqua keeps the system
-/// labels. `textDisabled` is the old tertiary colour and is only for genuinely
-/// disabled rows. The `*Color` values are exposed for the native contrast
-/// tests, which resolve them with an explicit `NSAppearance`.
+/// Fixed Linen Cobalt palette for the whole panel. Every token has an
+/// `NSColor` companion named `<token>Color`, resolved per appearance through
+/// `appearanceResolved(light:dark:)`, and a SwiftUI `Color` built from that
+/// companion. The `*Color` values are exposed for the native tests, which
+/// resolve them under an explicit `NSAppearance` for the hex pins and the WCAG
+/// contrast pairs.
 enum MenuBarPalette {
-  static let record = Color(nsColor: .systemRed)
-  static let warning = Color(nsColor: .systemOrange)
-  static let accent = Color(nsColor: .controlAccentColor)
-  static let surface = Color(nsColor: .windowBackgroundColor)
-  static let separator = Color(nsColor: .separatorColor)
-  static let hover = Color.primary.opacity(0.07)
+  // Surfaces and rules.
+  static let popoverBackgroundColor = appearanceResolved(
+    light: hex(0xF4ECE3),
+    dark: hex(0x24211D)
+  )
+  static let popoverBackground = Color(nsColor: popoverBackgroundColor)
 
-  /// State line and battery value: Aqua #565A52, 7.0:1 on white;
-  /// `labelColor` in Dark Aqua.
+  static let cardSurfaceColor = appearanceResolved(
+    light: hex(0xF1E7DE),
+    dark: hex(0x26231F)
+  )
+  static let cardSurface = Color(nsColor: cardSurfaceColor)
+
+  static let raisedSurfaceColor = appearanceResolved(
+    light: hex(0xE9DFD5),
+    dark: hex(0x312D28)
+  )
+  static let raisedSurface = Color(nsColor: raisedSurfaceColor)
+
+  static let trackColor = appearanceResolved(
+    light: hex(0xE6DBD0),
+    dark: hex(0x191714)
+  )
+  static let track = Color(nsColor: trackColor)
+
+  static let thumbColor = appearanceResolved(
+    light: hex(0xFFFBF6),
+    dark: hex(0x453F39)
+  )
+  static let thumb = Color(nsColor: thumbColor)
+
+  static let lineColor = appearanceResolved(
+    light: hex(0xE2D7CB),
+    dark: hex(0x3A352F)
+  )
+  static let line = Color(nsColor: lineColor)
+
+  // Ink and text.
+  static let inkColor = appearanceResolved(
+    light: inkLight,
+    dark: inkDark
+  )
+  static let ink = Color(nsColor: inkColor)
+
+  static let bodyColor = appearanceResolved(
+    light: hex(0x3A3631),
+    dark: hex(0xDDD6CC)
+  )
+  static let body = Color(nsColor: bodyColor)
+
   static let textSecondaryColor = appearanceResolved(
-    light: NSColor(
-      srgbRed: 0x56 / 255.0,
-      green: 0x5A / 255.0,
-      blue: 0x52 / 255.0,
-      alpha: 1
-    ),
-    dark: .labelColor
+    light: hex(0x595149),
+    dark: hex(0xDDD6CC)
   )
   static let textSecondary = Color(nsColor: textSecondaryColor)
 
-  /// Detail line, the 「·」 separator, chevrons and the muted state dot:
-  /// Aqua #64685F, 5.7:1 on white; `secondaryLabelColor` in Dark Aqua.
   static let textMutedColor = appearanceResolved(
-    light: NSColor(
-      srgbRed: 0x64 / 255.0,
-      green: 0x68 / 255.0,
-      blue: 0x5F / 255.0,
-      alpha: 1
-    ),
-    dark: .secondaryLabelColor
+    light: hex(0x645C53),
+    dark: hex(0xA39C92)
   )
   static let textMuted = Color(nsColor: textMutedColor)
 
-  /// Pending/warning state name: Aqua #8F5A12, 5.8:1 on white;
-  /// `systemOrange` in Dark Aqua.
+  // Cobalt and selection.
+  static let accentColor = appearanceResolved(
+    light: hex(0x2E5AD8),
+    dark: hex(0x86A4FF)
+  )
+  static let accent = Color(nsColor: accentColor)
+
+  static let accentHoverColor = appearanceResolved(
+    light: hex(0x254FC1),
+    dark: hex(0xA2BAFF)
+  )
+  static let accentHover = Color(nsColor: accentHoverColor)
+
+  static let selectedColor = appearanceResolved(
+    light: hex(0xDFE4F1),
+    dark: hex(0x30394F)
+  )
+  static let selected = Color(nsColor: selectedColor)
+
+  // Recording, success and warning.
+  static let recordColor = appearanceResolved(
+    light: hex(0xC54635),
+    dark: hex(0xFF7060)
+  )
+  static let record = Color(nsColor: recordColor)
+
+  static let recordTextColor = appearanceResolved(
+    light: hex(0xB53729),
+    dark: hex(0xFF8273)
+  )
+  static let recordText = Color(nsColor: recordTextColor)
+
+  static let recordTextOnThumbColor = appearanceResolved(
+    light: hex(0xB53729),
+    dark: hex(0xFF9488)
+  )
+  static let recordTextOnThumb = Color(nsColor: recordTextOnThumbColor)
+
+  static let successColor = appearanceResolved(
+    light: hex(0x23734B),
+    dark: hex(0x75D4A2)
+  )
+  static let success = Color(nsColor: successColor)
+
   static let warningTextColor = appearanceResolved(
-    light: NSColor(
-      srgbRed: 0x8F / 255.0,
-      green: 0x5A / 255.0,
-      blue: 0x12 / 255.0,
-      alpha: 1
-    ),
-    dark: .systemOrange
+    light: warningLight,
+    dark: warningDark
   )
   static let warningText = Color(nsColor: warningTextColor)
 
-  /// Disabled rows only; never used for readable body text.
-  static let textDisabled = Color(nsColor: .tertiaryLabelColor)
+  /// Translucent fill for the error banner. Light mode uses a 6% amber wash so
+  /// `warningText` over the composited `#F4ECE3` surface stays above 4.5:1
+  /// (WCAG AA); dark mode uses 14% over `#24211D` (7.3:1).
+  static let errorBannerFillColor = appearanceResolved(
+    light: warningLight.withAlphaComponent(0.06),
+    dark: warningDark.withAlphaComponent(0.14)
+  )
+  static let errorBannerFill = Color(nsColor: errorBannerFillColor)
+
+  static let onAccentColor = appearanceResolved(
+    light: hex(0xFFFFFF),
+    dark: hex(0x10182D)
+  )
+  static let onAccent = Color(nsColor: onAccentColor)
+
+  // Ink-derived washes.
+  static let hoverColor = appearanceResolved(
+    light: inkLight.withAlphaComponent(0.06),
+    dark: inkDark.withAlphaComponent(0.06)
+  )
+  static let hover = Color(nsColor: hoverColor)
+
+  static let textDisabledColor = appearanceResolved(
+    light: inkLight.withAlphaComponent(0.38),
+    dark: inkDark.withAlphaComponent(0.38)
+  )
+  static let textDisabled = Color(nsColor: textDisabledColor)
+
+  static let dividerColor = appearanceResolved(
+    light: inkLight.withAlphaComponent(0.21),
+    dark: inkDark.withAlphaComponent(0.21)
+  )
+  static let divider = Color(nsColor: dividerColor)
+
+  private static let inkLight = hex(0x1E1C19)
+  private static let inkDark = hex(0xF3EDE4)
+  private static let warningLight = hex(0x8F5A12)
+  private static let warningDark = hex(0xFFC479)
+
+  private static func hex(_ value: Int, alpha: CGFloat = 1) -> NSColor {
+    NSColor(
+      srgbRed: CGFloat((value >> 16) & 0xFF) / 255.0,
+      green: CGFloat((value >> 8) & 0xFF) / 255.0,
+      blue: CGFloat(value & 0xFF) / 255.0,
+      alpha: alpha
+    )
+  }
 
   private static func appearanceResolved(
     light: NSColor,
@@ -1168,7 +1540,7 @@ enum MenuBarPalette {
 
 /// One recent alert: the send time in a narrow left column, the title on one
 /// line and the body on up to two. Rows are a fixed 38 pt so the panel height
-/// is exactly `caption + n × (row + gap)` per alert.
+/// is exactly `caption + n x (row + gap)` per alert.
 private struct MenuBarAlertRow: View {
   let alert: MenuBarAlertPresentation
 
@@ -1193,109 +1565,9 @@ private struct MenuBarAlertRow: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
     .frame(height: MenuBarPopoverMetrics.alertRowHeight)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .combine)
-  }
-}
-
-/// A native-menu-like row: 34 pt tall, 18 pt icon column, one 13 pt title and
-/// an optional 11 pt trailing value. Every action uses this row, so there is no
-/// primary/secondary button hierarchy left to drift apart.
-private struct MenuBarRow: View {
-  let icon: String
-  let title: String
-  var detail: String? = nil
-  var showsChevron = false
-  var tint: Color? = nil
-  var isEnabled = true
-  var showsProgress = false
-  var unavailableSuffix: String = MenuBarStrings.current.rowUnavailableSuffix
-  var action: (() -> Void)? = nil
-  var identifier: String? = nil
-
-  @State private var hovering = false
-
-  var body: some View {
-    if let action {
-      Button(action: action) {
-        content
-      }
-      .buttonStyle(.plain)
-      .disabled(!isEnabled)
-      .onHover { inside in hovering = inside && isEnabled }
-      .accessibilityIdentifier(identifier ?? "menubar.popover.row")
-      .help(isEnabled ? title : title + unavailableSuffix)
-    } else {
-      // Read-only rows are addressable too: the permanent default-input row
-      // renders its title/detail without an action in two of three states.
-      content
-        .accessibilityIdentifier(identifier ?? "menubar.popover.row")
-    }
-  }
-
-  private var content: some View {
-    HStack(spacing: 8) {
-      ZStack {
-        if showsProgress {
-          // A small control in a 16 pt slot stays a readable spinner; the old
-          // 0.6 scale factor turned it into an unreadable smudge.
-          ProgressView()
-            .controlSize(.small)
-            .frame(width: 16, height: 16)
-        } else {
-          Image(systemName: icon)
-            .font(.system(size: 13, weight: .regular))
-        }
-      }
-      .frame(width: 18, height: 18)
-      .foregroundColor(iconColor)
-
-      Text(title)
-        .font(.system(size: 13))
-        .foregroundColor(titleColor)
-        .lineLimit(1)
-        .truncationMode(.tail)
-
-      Spacer(minLength: 8)
-
-      if let detail {
-        Text(detail)
-          .font(.system(size: 11).monospacedDigit())
-          .foregroundColor(MenuBarPalette.textMuted)
-          .lineLimit(1)
-      }
-      if showsChevron {
-        Image(systemName: "chevron.right")
-          .font(.system(size: 9, weight: .semibold))
-          .foregroundColor(MenuBarPalette.textMuted)
-      }
-    }
-    .padding(.horizontal, 8)
-    .frame(height: MenuBarPopoverMetrics.rowHeight)
-    .background(
-      RoundedRectangle(cornerRadius: 6)
-        .fill(hovering && action != nil ? MenuBarPalette.hover : Color.clear)
-    )
-    .contentShape(Rectangle())
-  }
-
-  /// Informational rows (no action) are read-only status lines, not disabled
-  /// commands: they keep readable secondary text instead of the disabled grey.
-  private var titleColor: Color {
-    if action == nil {
-      return MenuBarPalette.textSecondary
-    }
-    return isEnabled ? Color.primary : MenuBarPalette.textDisabled
-  }
-
-  private var iconColor: Color {
-    if action == nil {
-      return tint ?? MenuBarPalette.textMuted
-    }
-    guard isEnabled else { return MenuBarPalette.textDisabled }
-    return tint ?? Color.secondary
   }
 }
 
@@ -1305,21 +1577,347 @@ private struct MenuBarRowSpec {
   var title: String
   var action: MenuBarPopoverAction?
   var enabled: Bool
-  var tint: Color?
   var progress: Bool = false
-  /// Optional trailing 11 pt value, forwarded to `MenuBarRow.detail`.
-  var detail: String? = nil
+}
+
+/// Visual style of one action card: cobalt primary, neutral thumb, neutral
+/// with the recording red label, informational or disabled.
+private enum MenuBarActionStyle {
+  case primary
+  case neutral
+  case dangerNeutral
+  case informational
+  case disabled
+
+  var isInteractive: Bool {
+    switch self {
+    case .primary, .neutral, .dangerNeutral:
+      return true
+    case .informational, .disabled:
+      return false
+    }
+  }
+
+  var hasBorder: Bool {
+    switch self {
+    case .neutral, .dangerNeutral, .disabled:
+      return true
+    case .primary, .informational:
+      return false
+    }
+  }
+
+  var labelColor: Color {
+    switch self {
+    case .primary:
+      return MenuBarPalette.onAccent
+    case .neutral:
+      return MenuBarPalette.ink
+    case .dangerNeutral:
+      return MenuBarPalette.recordTextOnThumb
+    case .informational:
+      return MenuBarPalette.textSecondary
+    case .disabled:
+      return MenuBarPalette.textDisabled
+    }
+  }
+
+  func fill(hovering: Bool, pressed: Bool) -> Color {
+    switch self {
+    case .primary:
+      return hovering || pressed
+        ? MenuBarPalette.accentHover
+        : MenuBarPalette.accent
+    case .neutral, .dangerNeutral:
+      if pressed { return MenuBarPalette.selected }
+      return hovering ? MenuBarPalette.hover : MenuBarPalette.thumb
+    case .informational, .disabled:
+      return MenuBarPalette.raisedSurface
+    }
+  }
+}
+
+/// Draws an interactive action card with hover and pressed washes.
+private struct MenuBarActionButtonStyle: ButtonStyle {
+  let style: MenuBarActionStyle
+  let hovering: Bool
+  let height: CGFloat
+
+  func makeBody(configuration: Configuration) -> some View {
+    let radius = MenuBarPopoverMetrics.buttonRadius
+    return configuration.label
+      .frame(maxWidth: .infinity)
+      .frame(height: height)
+      .background(
+        RoundedRectangle(cornerRadius: radius)
+          .fill(style.fill(hovering: hovering, pressed: configuration.isPressed))
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: radius)
+          .strokeBorder(MenuBarPalette.line, lineWidth: style.hasBorder ? 1 : 0)
+      )
+      .contentShape(RoundedRectangle(cornerRadius: radius))
+  }
+}
+
+/// One transport action card. Interactive styles are buttons; informational
+/// and disabled rows render the same shape without an action.
+private struct MenuBarActionCard: View {
+  let spec: MenuBarRowSpec
+  let style: MenuBarActionStyle
+  let identifier: String
+  let unavailableSuffix: String
+  let height: CGFloat
+  let onTap: () -> Void
+
+  @State private var hovering = false
+
+  var body: some View {
+    if style.isInteractive || style == .disabled {
+      Button(action: onTap) {
+        content
+      }
+      .buttonStyle(
+        MenuBarActionButtonStyle(
+          style: style,
+          hovering: style.isInteractive && hovering,
+          height: height
+        )
+      )
+      .disabled(!style.isInteractive || !spec.enabled)
+      .onHover { inside in
+        hovering = inside && style.isInteractive
+      }
+      .help(style == .disabled ? spec.title + unavailableSuffix : spec.title)
+      .accessibilityIdentifier(identifier)
+    } else {
+      staticContent
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(spec.title)
+        .accessibilityIdentifier(identifier)
+    }
+  }
+
+  private var staticContent: some View {
+    let radius = MenuBarPopoverMetrics.buttonRadius
+    return content
+      .frame(maxWidth: .infinity)
+      .frame(height: height)
+      .background(
+        RoundedRectangle(cornerRadius: radius)
+          .fill(style.fill(hovering: false, pressed: false))
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: radius)
+          .strokeBorder(MenuBarPalette.line, lineWidth: style.hasBorder ? 1 : 0)
+      )
+      .contentShape(RoundedRectangle(cornerRadius: radius))
+  }
+
+  private var content: some View {
+    HStack(spacing: 6) {
+      if spec.progress {
+        ProgressView()
+          .controlSize(.small)
+          .frame(width: 16, height: 16)
+      } else {
+        Image(systemName: spec.icon)
+          .font(.system(size: 12, weight: .medium))
+          .accessibilityHidden(true)
+      }
+      Text(spec.title)
+        .font(.system(size: 13, weight: .medium))
+        .lineLimit(1)
+        .truncationMode(.tail)
+    }
+    .foregroundColor(style.labelColor)
+    .padding(.horizontal, 8)
+  }
+}
+
+/// The brand-row gear. The action is wired with the `openSettings` command;
+/// `label` is both the tooltip and the accessibility label.
+private struct MenuBarGearButton: View {
+  let label: String
+  let action: () -> Void
+
+  @State private var hovering = false
+
+  var body: some View {
+    let radius = MenuBarPopoverMetrics.buttonRadius
+    Button(action: action) {
+      Image(systemName: "gearshape")
+        .font(.system(size: 14, weight: .medium))
+        .foregroundColor(MenuBarPalette.textSecondary)
+        .frame(width: 28, height: 28)
+        .background(
+          RoundedRectangle(cornerRadius: radius)
+            .fill(hovering ? MenuBarPalette.hover : Color.clear)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: radius))
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .help(label)
+    .accessibilityLabel(label)
+    .accessibilityIdentifier("menubar.popover.settings")
+  }
+}
+
+/// One item of the sound-field segmented control. The selected item is the
+/// ink medium label on top of the floating thumb; unselected items get the
+/// hover wash and a 1 x 16 pt divider before a second unselected neighbour.
+private struct MenuBarSegmentButton: View {
+  let option: MenuBarProfileOption
+  let selected: Bool
+  let showsLeadingDivider: Bool
+  let action: () -> Void
+
+  @State private var hovering = false
+
+  var body: some View {
+    if selected {
+      buttonContent
+        .accessibilityAddTraits(.isSelected)
+    } else {
+      buttonContent
+    }
+  }
+
+  private var buttonContent: some View {
+    let id = option.id
+    return Button(action: action) {
+      Text(option.title)
+        .font(.system(size: 13, weight: selected ? .medium : .regular))
+        .foregroundColor(selected ? MenuBarPalette.ink : MenuBarPalette.body)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .frame(maxWidth: .infinity)
+        .frame(height: MenuBarPopoverMetrics.segmentThumbHeight)
+        .background(
+          RoundedRectangle(cornerRadius: MenuBarPopoverMetrics.segmentThumbRadius)
+            .fill(hovering && !selected ? MenuBarPalette.hover : Color.clear)
+        )
+        .overlay(alignment: .leading) {
+          if showsLeadingDivider {
+            Rectangle()
+              .fill(MenuBarPalette.divider)
+              .frame(width: 1, height: 16)
+              .offset(x: -0.5)
+              .accessibilityHidden(true)
+          }
+        }
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .help(option.title)
+    .accessibilityIdentifier("menubar.popover.profile." + id)
+  }
+}
+
+/// One footer link: plain button with a title and a trailing chevron.
+private struct MenuBarFooterButton: View {
+  let title: String
+  let identifier: String
+  let action: () -> Void
+
+  @State private var hovering = false
+
+  var body: some View {
+    let radius = MenuBarPopoverMetrics.buttonRadius
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Text(title)
+          .font(.system(size: 12, weight: .medium))
+          .foregroundColor(MenuBarPalette.ink)
+          .lineLimit(1)
+          .truncationMode(.tail)
+        Image(systemName: "chevron.right")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundColor(MenuBarPalette.textMuted)
+          .accessibilityHidden(true)
+      }
+      .frame(maxWidth: .infinity)
+      .frame(height: MenuBarPopoverMetrics.footerRowHeight)
+      .background(
+        RoundedRectangle(cornerRadius: radius)
+          .fill(hovering ? MenuBarPalette.hover : Color.clear)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .accessibilityIdentifier(identifier)
+  }
+}
+
+/// The 24 live level bars. This is the only observer of the rolling history,
+/// so a level update redraws the capsules without re-measuring or rebuilding
+/// the rest of the popover.
+private struct MenuBarLevelBars: View {
+  @ObservedObject var history: MenuBarLevelHistory
+  let paused: Bool
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var columnWidth: CGFloat {
+    let content = MenuBarPopoverMetrics.width
+      - 2 * MenuBarPopoverMetrics.horizontalPadding
+    let inner = content - 2 * MenuBarPopoverMetrics.liveCardInset
+    return inner - MenuBarPopoverMetrics.timerColumnWidth
+      - MenuBarPopoverMetrics.columnGap
+  }
+
+  private var barWidth: CGFloat {
+    let count = MenuBarPopoverMetrics.levelBarCount
+    let gap = MenuBarPopoverMetrics.levelBarGap
+    return (columnWidth - CGFloat(count - 1) * gap) / CGFloat(count)
+  }
+
+  var body: some View {
+    HStack(alignment: .bottom, spacing: MenuBarPopoverMetrics.levelBarGap) {
+      ForEach(0..<MenuBarPopoverMetrics.levelBarCount, id: \.self) { index in
+        Capsule()
+          .fill(MenuBarPalette.accent)
+          .frame(
+            width: barWidth,
+            height: MenuBarLevelBarMetrics.height(db: sample(at: index))
+          )
+          .opacity(MenuBarLevelBarMetrics.opacity(index: index, paused: paused))
+          .accessibilityHidden(true)
+      }
+    }
+    .frame(
+      height: MenuBarPopoverMetrics.levelPlotHeight,
+      alignment: .bottom
+    )
+    .animation(
+      reduceMotion ? nil : .easeOut(duration: 0.1),
+      value: history.samples
+    )
+    .accessibilityElement(children: .ignore)
+    .accessibilityIdentifier("menubar.popover.level")
+  }
+
+  private func sample(at index: Int) -> Double {
+    let samples = history.samples
+    guard samples.indices.contains(index) else {
+      return MenuBarLevelHistory.floorDb
+    }
+    return samples[index]
+  }
 }
 
 // MARK: - Popover
 
-/// Compact status panel: one two-line status header, then one row per action
-/// (结束/开始, 暂停/继续, 更多…, 打开工作台) plus a sound-field chip row, a
-/// permanent default-input row and an optional recent-alerts block. Advanced
-/// device management stays in the "更多…" native menu and the workbench; the
-/// popover adds no picker and no footer toolbar.
+/// Linen Cobalt menu-bar panel: brand row with the settings gear, device row
+/// with the state word and battery, optional error banner, the live card and
+/// ops row (or stacked action cards), the sound-field segmented control, the
+/// default-input row, optional recent alerts and the pinned footer.
 struct MenuBarPopoverView: View {
   @ObservedObject var model: MenuBarPopoverModel
+  let levelHistory: MenuBarLevelHistory
   var onAction: (MenuBarPopoverAction) -> Void
   var onShowWindow: () -> Void
   var onShowAllCommands: (NSView) -> Void
@@ -1329,9 +1927,14 @@ struct MenuBarPopoverView: View {
   @State private var menuAnchor = MenuBarMenuAnchor()
   @State private var connectingPulseOn = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorScheme) private var colorScheme
 
   private var context: MenuBarPopoverContext { model.context }
   private var strings: MenuBarStrings { model.strings }
+
+  private var contentWidth: CGFloat {
+    MenuBarPopoverMetrics.width - 2 * MenuBarPopoverMetrics.horizontalPadding
+  }
 
   private var errorText: String? {
     let text = context.error?
@@ -1342,6 +1945,10 @@ struct MenuBarPopoverView: View {
   /// Native-local default-input state; the row renders in every state.
   private var defaultInputState: MenuBarDefaultInputState {
     context.defaultInputState
+  }
+
+  private var selectedProfileID: String? {
+    MenuBarProfileOptions.selectedID(context.audioProfile)
   }
 
   /// The connecting dot breathes between 55% and 100% opacity on a 600 ms
@@ -1373,51 +1980,31 @@ struct MenuBarPopoverView: View {
     case .record:
       return MenuBarPalette.record
     case .warning:
-      return MenuBarPalette.warning
+      return MenuBarPalette.warningText
     case .accent:
       return MenuBarPalette.accent
+    case .success:
+      return MenuBarPalette.success
     case .muted:
       return MenuBarPalette.textMuted
     }
   }
 
-  private var stateSymbol: String {
-    switch context.presentationState {
-    case .recording:
-      return "record.circle.fill"
-    case .paused:
-      return "pause.circle.fill"
-    case .takeUnknown:
-      return "exclamationmark.triangle.fill"
-    case .connecting, .scanning:
-      return "dot.radiowaves.left.and.right"
-    case .connectedIdle, .saving, .disconnectedBound, .disconnectedUnbound:
-      return "waveform"
-    }
+  private var showsDeviceBattery: Bool {
+    context.connected || context.micBattery != nil
   }
 
-  private var stateSymbolColor: Color {
-    switch context.presentationState {
-    case .recording:
-      return MenuBarPalette.record
-    case .paused, .takeUnknown:
-      return MenuBarPalette.warning
-    case .connecting, .scanning:
-      return MenuBarPalette.accent
-    case .connectedIdle, .saving, .disconnectedBound, .disconnectedUnbound:
-      return Color.secondary
-    }
-  }
-
-  private var headerBatteryText: String? {
-    guard context.connected || context.micBattery != nil else { return nil }
-    return context.micBatteryText
-  }
-
-  private var headerBatteryHelp: String {
-    var parts = [strings.micBatteryShort.replacingOccurrences(of: "{value}", with: context.micBatteryText)]
+  private var deviceBatteryHelp: String {
+    var parts = [
+      strings.micBatteryTooltip.replacingOccurrences(
+        of: "{value}",
+        with: context.micBatteryText
+      ),
+    ]
     if let box = context.boxBatteryText {
-      parts.append(strings.boxBatteryShort.replacingOccurrences(of: "{value}", with: box))
+      parts.append(
+        strings.boxBatteryTooltip.replacingOccurrences(of: "{value}", with: box)
+      )
     }
     return parts.joined(separator: strings.axListSeparator)
   }
@@ -1426,230 +2013,345 @@ struct MenuBarPopoverView: View {
     VStack(spacing: 0) {
       ScrollView(.vertical, showsIndicators: true) {
         VStack(spacing: 0) {
-          header
-          // A failure is the first thing under the header, above the transport
-          // rule: it must not read as a footnote after the action rows.
+          brandRow
+          deviceRow
+          // A failure is the first thing under the device row, above the
+          // transport area: it must not read as a footnote after the actions.
           if let errorText {
-            errorRow(errorText)
+            errorBanner(errorText)
           }
-          separator
-          VStack(spacing: MenuBarPopoverMetrics.rowGap) {
-            ForEach(Array(context.transportRowIDs.enumerated()), id: \.offset) { index, id in
-              row(spec(for: id), identifier: transportRowIdentifier(at: index))
-            }
-            profileRow
-            defaultInputRow
+          if context.showsLiveCard {
+            liveSection
+          } else {
+            stackedActionRows
           }
+          soundFieldSection
+          defaultInputSection
           if !context.recentAlerts.isEmpty {
-            alertSection
+            alertsSection
           }
         }
-        .padding(.horizontal, MenuBarPopoverMetrics.horizontalPadding)
-        .padding(.top, MenuBarPopoverMetrics.verticalPadding)
-        .frame(width: MenuBarPopoverMetrics.width)
+        .padding(.bottom, MenuBarPopoverMetrics.contentBottomPadding)
+        .frame(width: contentWidth)
       }
-      VStack(spacing: 0) {
-        separator
-        VStack(spacing: MenuBarPopoverMetrics.rowGap) {
-          moreRow
-          workbenchRow
-        }
-      }
-      .padding(.horizontal, MenuBarPopoverMetrics.horizontalPadding)
-      .padding(.bottom, MenuBarPopoverMetrics.verticalPadding)
-      .frame(width: MenuBarPopoverMetrics.width)
+      footer
     }
+    .padding(.horizontal, MenuBarPopoverMetrics.horizontalPadding)
+    .padding(.top, MenuBarPopoverMetrics.topPadding)
+    .padding(.bottom, MenuBarPopoverMetrics.bottomPadding)
     .frame(width: MenuBarPopoverMetrics.width)
     .frame(maxHeight: MenuBarPopoverMetrics.maxHeight)
-    .background(MenuBarPalette.surface)
+    .background(MenuBarPalette.popoverBackground)
     .onExitCommand { onClose() }
-    .onChange(of: context.isConnecting) { connecting in
+    .onChange(of: context.isConnecting) { _, connecting in
       restartConnectingPulse(connecting)
     }
     .onAppear {
       restartConnectingPulse(context.isConnecting)
     }
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("menubar.popover")
   }
 
-  // MARK: Header
+  // MARK: Brand and device rows
 
-  private var header: some View {
+  private var brandRow: some View {
     HStack(spacing: 8) {
-      Image(systemName: stateSymbol)
-        .font(.system(size: 15, weight: .regular))
-        .foregroundColor(stateSymbolColor)
-        .frame(width: 18, height: 18)
+      ZStack {
+        RoundedRectangle(cornerRadius: 8)
+          .fill(MenuBarPalette.accent)
+          .frame(width: 28, height: 28)
+        Image(systemName: "waveform")
+          .font(.system(size: 15, weight: .medium))
+          .foregroundColor(MenuBarPalette.onAccent)
+          .accessibilityHidden(true)
+      }
+      .frame(width: 28, height: 28)
+
+      Text(verbatim: "D3200 Bridge")
+        .font(.system(size: 15, weight: .semibold))
+        .kerning(-0.25)
+        .foregroundColor(MenuBarPalette.ink)
+        .lineLimit(1)
+
+      Spacer(minLength: 8)
+
+      // The gear carries `menubar.popover.settings`; its action is wired with
+      // the `openSettings` command and its tooltip and accessibility label
+      // reuse the show-main-window copy.
+      MenuBarGearButton(
+        label: strings.showMainWindow,
+        action: { onAction(.openSettings) }
+      )
+    }
+    .frame(height: MenuBarPopoverMetrics.brandRowHeight)
+  }
+
+  private var deviceRow: some View {
+    let row = HStack(spacing: 8) {
+      Circle()
+        .fill(stateDotColor)
+        .frame(width: 7, height: 7)
+        .opacity(stateDotOpacity)
+        .animation(stateDotAnimation, value: connectingPulseOn)
         .accessibilityHidden(true)
 
-      VStack(alignment: .leading, spacing: 4) {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(context.deviceTitle)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundColor(Color.primary)
+      Text(context.deviceTitle)
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundColor(MenuBarPalette.ink)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        // Device name outranks the state label (1) and trailing status (0), so
+        // long status text truncates before `soundcore Work`.
+        .layoutPriority(2)
+
+      if !context.recording && !context.paused {
+        Text(context.displayStateLabel)
+          .font(.system(size: 11))
+          .foregroundColor(
+            context.statusDot == .warning
+              ? MenuBarPalette.warningText
+              : MenuBarPalette.textMuted
+          )
+          .lineLimit(1)
+          // The state word outranks trailing status text (priority 0).
+          .layoutPriority(1)
+
+        if let status = context.displayStatus {
+          Text(verbatim: "·")
+            .font(.system(size: 11))
+            .foregroundColor(MenuBarPalette.textMuted)
+            .accessibilityHidden(true)
+          Text(status)
+            .font(.system(size: 11))
+            .foregroundColor(MenuBarPalette.textMuted)
             .lineLimit(1)
             .truncationMode(.tail)
-
-          Spacer(minLength: 8)
-
-          if let battery = headerBatteryText {
-            Text(battery)
-              .font(.system(size: 11).monospacedDigit())
-              .foregroundColor(MenuBarPalette.textSecondary)
-              .lineLimit(1)
-              .help(headerBatteryHelp)
-          }
-        }
-
-        HStack(spacing: 4) {
-          Circle()
-            .fill(stateDotColor)
-            .frame(width: 6, height: 6)
-            .opacity(stateDotOpacity)
-            .animation(stateDotAnimation, value: connectingPulseOn)
-            .accessibilityHidden(true)
-
-          Text(context.displayStateLabel)
-            .font(.system(size: 11))
-            .foregroundColor(
-              context.statusDot == .warning
-                ? MenuBarPalette.warningText
-                : MenuBarPalette.textSecondary
-            )
-            .lineLimit(1)
-            // The state line outranks the trailing battery so a long device
-            // name can never truncate it.
-            .layoutPriority(1)
-
-          if let status = context.displayStatus {
-            Text("·")
-              .font(.system(size: 11))
-              .foregroundColor(MenuBarPalette.textMuted)
-              .accessibilityHidden(true)
-            Text(status)
-              .font(.system(size: 11))
-              .foregroundColor(MenuBarPalette.textMuted)
-              .lineLimit(1)
-              .truncationMode(.tail)
-          }
         }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+
+      Spacer(minLength: 8)
+
+      if showsDeviceBattery {
+        batteryGlyph
+        Text(context.micBatteryText)
+          .font(.system(size: 11).monospacedDigit())
+          .foregroundColor(MenuBarPalette.textSecondary)
+          .lineLimit(1)
+      }
     }
-    .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
-    .padding(.vertical, 8)
-    .frame(minHeight: MenuBarPopoverMetrics.headerHeight)
+    .frame(height: MenuBarPopoverMetrics.deviceRowHeight)
+    .padding(.top, MenuBarPopoverMetrics.deviceRowTopPadding)
+    .padding(.bottom, MenuBarPopoverMetrics.deviceRowBottomPadding)
+
+    return Group {
+      if showsDeviceBattery {
+        row.help(deviceBatteryHelp)
+      } else {
+        row
+      }
+    }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(context.accessibilityLabel)
     .accessibilityIdentifier("menubar.popover.header")
   }
 
-  // MARK: Action rows
+  private var batteryGlyph: some View {
+    let fraction = min(max(CGFloat(context.micBattery ?? 0) / 100, 0), 1)
+    return HStack(spacing: 0.5) {
+      ZStack(alignment: .leading) {
+        RoundedRectangle(cornerRadius: 3)
+          .strokeBorder(MenuBarPalette.textMuted, lineWidth: 1)
+          .frame(width: 17, height: 10)
+        RoundedRectangle(cornerRadius: 1.5)
+          .fill(MenuBarPalette.textSecondary)
+          .frame(width: 13 * fraction, height: 6)
+          .padding(.leading, 2)
+      }
+      .frame(width: 17, height: 10)
+      RoundedRectangle(cornerRadius: 0.75)
+        .fill(MenuBarPalette.textMuted)
+        .frame(width: 1.5, height: 4)
+    }
+    .frame(width: 19, height: 10)
+    .accessibilityHidden(true)
+  }
 
-  /// Resolves one transport row. `transportRowIDs` owns order and presence;
-  /// this switch keeps the existing icon/title/action/enabled/tint/progress
-  /// values verbatim.
-  private func spec(for id: MenuBarTransportRowID) -> MenuBarRowSpec {
+  // MARK: Error banner
+
+  private func errorBanner(_ text: String) -> some View {
+    let lineHeight = MenuBarPopoverMetrics.errorLineHeight
+    return Button(action: onShowWindow) {
+      HStack(alignment: .top, spacing: 6) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .font(.system(size: 11))
+          .foregroundColor(MenuBarPalette.warningText)
+          .frame(height: lineHeight)
+          .accessibilityHidden(true)
+        Text(text)
+          .font(.system(size: 11))
+          .foregroundColor(MenuBarPalette.warningText)
+          .lineLimit(2)
+          .multilineTextAlignment(.leading)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        Image(systemName: "chevron.right")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundColor(MenuBarPalette.warningText)
+          .frame(height: lineHeight)
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, MenuBarPopoverMetrics.errorBannerPadding)
+      .background(
+        RoundedRectangle(cornerRadius: 8)
+          .fill(MenuBarPalette.errorBannerFill)
+      )
+      .contentShape(RoundedRectangle(cornerRadius: 8))
+    }
+    .buttonStyle(.plain)
+    .padding(.bottom, 10)
+    .help(text)
+    .accessibilityLabel(strings.axError.replacingOccurrences(of: "{text}", with: text))
+    .accessibilityIdentifier("menubar.popover.error")
+  }
+
+  // MARK: Live card and actions
+
+  private var liveSection: some View {
+    VStack(spacing: 0) {
+      liveCard
+      liveOpsRow
+    }
+  }
+
+  private var liveCard: some View {
+    HStack(alignment: .center, spacing: MenuBarPopoverMetrics.columnGap) {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 6) {
+          Circle()
+            .fill(
+              context.recording
+                ? MenuBarPalette.record
+                : MenuBarPalette.warningText
+            )
+            .frame(width: 8, height: 8)
+            .accessibilityHidden(true)
+          Text(context.displayStateLabel)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundColor(MenuBarPalette.ink)
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
+        if let clock = context.elapsedClockText {
+          Text(clock)
+            .font(.system(size: 20, weight: .medium).monospacedDigit())
+            .foregroundColor(MenuBarPalette.ink)
+            .lineLimit(1)
+        } else if let status = context.displayStatus {
+          Text(status)
+            .font(.system(size: 11))
+            .foregroundColor(MenuBarPalette.textSecondary)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .frame(width: MenuBarPopoverMetrics.timerColumnWidth, alignment: .leading)
+      .overlay(alignment: .trailing) {
+        Rectangle()
+          .fill(MenuBarPalette.line)
+          .frame(width: 1, height: MenuBarPopoverMetrics.levelPlotHeight)
+      }
+
+      MenuBarLevelBars(history: levelHistory, paused: context.paused)
+    }
+    .padding(.horizontal, MenuBarPopoverMetrics.liveCardInset)
+    .frame(width: contentWidth, height: MenuBarPopoverMetrics.liveCardHeight)
+    .background(
+      RoundedRectangle(cornerRadius: MenuBarPopoverMetrics.liveCardRadius)
+        .fill(MenuBarPalette.cardSurface)
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: MenuBarPopoverMetrics.liveCardRadius)
+        .strokeBorder(MenuBarPalette.line, lineWidth: 1)
+    )
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("menubar.popover.liveCard")
+  }
+
+  private var liveOpsRow: some View {
+    let rows = context.transportRowIDs
+    let primary = rows.first
+    let secondary = rows.count > 1 ? rows[1] : nil
+    return HStack(spacing: MenuBarPopoverMetrics.opsGap) {
+      if let secondary {
+        actionCard(
+          for: secondary,
+          identifier: transportRowIdentifier(at: 1),
+          height: MenuBarPopoverMetrics.opsHeight
+        )
+      } else {
+        Color.clear.frame(maxWidth: .infinity)
+      }
+      if let primary {
+        actionCard(
+          for: primary,
+          identifier: transportRowIdentifier(at: 0),
+          height: MenuBarPopoverMetrics.opsHeight
+        )
+      }
+    }
+    .padding(.top, MenuBarPopoverMetrics.opsMarginTop)
+  }
+
+  private var stackedActionRows: some View {
+    VStack(spacing: MenuBarPopoverMetrics.actionRowGap) {
+      ForEach(Array(context.transportRowIDs.enumerated()), id: \.offset) { index, id in
+        actionCard(
+          for: id,
+          identifier: transportRowIdentifier(at: index),
+          height: MenuBarPopoverMetrics.actionRowHeight
+        )
+      }
+    }
+  }
+
+  private func actionCard(
+    for id: MenuBarTransportRowID,
+    identifier: String,
+    height: CGFloat
+  ) -> some View {
+    let rowSpec = spec(for: id)
+    return MenuBarActionCard(
+      spec: rowSpec,
+      style: actionStyle(for: id, spec: rowSpec),
+      identifier: identifier,
+      unavailableSuffix: strings.rowUnavailableSuffix,
+      height: height,
+      onTap: {
+        if let action = rowSpec.action {
+          onAction(action)
+        }
+      }
+    )
+  }
+
+  /// Resolves the card style from the row id and its spec. Informational rows
+  /// have no action; a disabled command renders the disabled style.
+  private func actionStyle(
+    for id: MenuBarTransportRowID,
+    spec: MenuBarRowSpec
+  ) -> MenuBarActionStyle {
+    guard spec.action != nil else { return .informational }
+    guard spec.enabled else { return .disabled }
     switch id {
-    case .wait:
-      // The operation itself (连接/同步/导出/保存/删除/下载) is already in the
-      // header state line via Dart `stateLabel`/`status`; a second hard-coded
-      // operation name here would mislabel every non-save busy window and
-      // repeat the header for saves.
-      return MenuBarRowSpec(
-        icon: "hourglass",
-        title: strings.busyPleaseWait,
-        action: nil,
-        enabled: false,
-        tint: nil,
-        progress: true
-      )
-    case .stopScan:
-      return MenuBarRowSpec(
-        icon: "stop.circle",
-        title: strings.stopScan,
-        action: .stopScan,
-        enabled: context.canStopScan,
-        tint: nil
-      )
-    case .stopRecording:
-      return MenuBarRowSpec(
-        icon: "stop.fill",
-        title: strings.stopRecording,
-        action: .stopRecording,
-        enabled: context.canStop,
-        tint: MenuBarPalette.record
-      )
-    case .takeStateUnknown:
-      return MenuBarRowSpec(
-        icon: "exclamationmark.triangle.fill",
-        title: strings.stateTakeUnknown,
-        action: nil,
-        enabled: false,
-        tint: MenuBarPalette.warning
-      )
-    case .cancelQueuedStart:
-      // No take to end: stop only cancels the parked start, and the row says
-      // so. It *replaces* the start row, so the row count and layout key stay
-      // unchanged.
-      return MenuBarRowSpec(
-        icon: "xmark.circle",
-        title: strings.cancelQueuedStart,
-        action: .stopRecording,
-        enabled: context.canStop,
-        tint: nil
-      )
-    case .startRecording:
-      return MenuBarRowSpec(
-        icon: "mic.fill",
-        title: strings.startRecording,
-        action: .startRecording,
-        enabled: context.canStart,
-        tint: MenuBarPalette.record
-      )
-    case .connectBoundDevice:
-      return MenuBarRowSpec(
-        icon: "link",
-        title: strings.connectNamed.replacingOccurrences(of: "{name}", with: context.deviceTitle),
-        action: .connectBoundDevice,
-        enabled: true,
-        tint: nil
-      )
-    case .scan:
-      return MenuBarRowSpec(
-        icon: "dot.radiowaves.left.and.right",
-        title: strings.scanNearby,
-        action: .startScan,
-        enabled: context.canScan,
-        tint: nil
-      )
-    case .pauseRecording:
-      return MenuBarRowSpec(
-        icon: "pause.fill",
-        title: strings.pauseRecording,
-        action: .pauseRecording,
-        enabled: context.canPause,
-        tint: nil
-      )
-    case .resumeRecording:
-      return MenuBarRowSpec(
-        icon: "play.fill",
-        title: strings.resumeRecording,
-        action: .resumeRecording,
-        enabled: context.canResume,
-        tint: nil
-      )
-    case .connectDevice:
-      // The offline take-unknown path only emits this row together with
-      // `canConnectBoundDevice == true`, so the shared enabled value matches
-      // the old unconditional `enabled: true` branch there.
-      return MenuBarRowSpec(
-        icon: "link",
-        title: strings.connectDevice,
-        action: .connectBoundDevice,
-        enabled: context.canConnectBoundDevice,
-        tint: nil
-      )
+    case .startRecording, .connectBoundDevice:
+      return .primary
+    case .stopRecording, .cancelQueuedStart:
+      return .dangerNeutral
+    case .wait, .takeStateUnknown, .pauseRecording, .resumeRecording,
+         .connectDevice, .scan, .stopScan:
+      return .neutral
     }
   }
 
@@ -1662,207 +2364,338 @@ struct MenuBarPopoverView: View {
       : "menubar.popover.transport.secondary"
   }
 
-  private func row(_ spec: MenuBarRowSpec, identifier: String) -> some View {
-    MenuBarRow(
-      icon: spec.icon,
-      title: spec.title,
-      detail: spec.detail,
-      tint: spec.tint,
-      isEnabled: spec.action != nil && spec.enabled,
-      showsProgress: spec.progress,
-      unavailableSuffix: strings.rowUnavailableSuffix,
-      action: spec.action.map { action in
-        { onAction(action) }
-      },
-      identifier: identifier
-    )
-  }
-
-  private var moreRow: some View {
-    MenuBarRow(
-      icon: "ellipsis.circle",
-      title: strings.more,
-      showsChevron: true,
-      unavailableSuffix: strings.rowUnavailableSuffix,
-      action: {
-        guard let anchor = menuAnchor.view else {
-          NSLog("[MenuBar] more menu anchor missing; skip legacy menu")
-          return
-        }
-        onShowAllCommands(anchor)
-      },
-      identifier: "menubar.popover.more"
-    )
-    .background(MenuBarMenuAnchorView(anchor: menuAnchor))
-  }
-
-  private var workbenchRow: some View {
-    MenuBarRow(
-      icon: "macwindow",
-      title: strings.openWorkbench,
-      unavailableSuffix: strings.rowUnavailableSuffix,
-      action: onShowWindow,
-      identifier: "menubar.popover.workbench"
-    )
-  }
-
-  // MARK: Error
-
-  private func errorRow(_ text: String) -> some View {
-    Button(action: onShowWindow) {
-      HStack(alignment: .top, spacing: 6) {
-        Image(systemName: "exclamationmark.triangle.fill")
-          .font(.system(size: 11))
-          .foregroundColor(MenuBarPalette.warning)
-          .padding(.top, 1)
-          .accessibilityHidden(true)
-        Text(text)
-          .font(.system(size: 11))
-          .foregroundColor(MenuBarPalette.warningText)
-          .lineLimit(2)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        Image(systemName: "chevron.right")
-          .font(.system(size: 9, weight: .semibold))
-          .foregroundColor(MenuBarPalette.textMuted)
-          .padding(.top, 2)
-          .accessibilityHidden(true)
-      }
-      .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
-      .padding(.vertical, 5)
-      // A 10% warning wash keeps the two-line error from reading like a muted
-      // detail line between the actions.
-      .background(
-        RoundedRectangle(cornerRadius: 6)
-          .fill(MenuBarPalette.warning.opacity(0.1))
+  /// Resolves one transport row. `transportRowIDs` owns order and presence;
+  /// this switch keeps each row's icon, title, action, enabled state and
+  /// progress spinner in one place.
+  private func spec(for id: MenuBarTransportRowID) -> MenuBarRowSpec {
+    switch id {
+    case .wait:
+      // The operation itself (connect/sync/export/save/delete/download) is
+      // already in the device state line via Dart `stateLabel`/`status`; a
+      // second hard-coded operation name here would mislabel every non-save
+      // busy window and repeat the state line for saves.
+      return MenuBarRowSpec(
+        icon: "hourglass",
+        title: strings.busyPleaseWait,
+        action: nil,
+        enabled: false,
+        progress: true
       )
-      .contentShape(Rectangle())
+    case .stopScan:
+      return MenuBarRowSpec(
+        icon: "stop.circle",
+        title: strings.stopScan,
+        action: .stopScan,
+        enabled: context.canStopScan
+      )
+    case .stopRecording:
+      return MenuBarRowSpec(
+        icon: "stop.fill",
+        title: strings.stopRecording,
+        action: .stopRecording,
+        enabled: context.canStop
+      )
+    case .takeStateUnknown:
+      return MenuBarRowSpec(
+        icon: "exclamationmark.triangle.fill",
+        title: strings.stateTakeUnknown,
+        action: nil,
+        enabled: false
+      )
+    case .cancelQueuedStart:
+      // No take to end: stop only cancels the parked start, and the row says
+      // so. It *replaces* the start row, so the row count and layout key stay
+      // unchanged.
+      return MenuBarRowSpec(
+        icon: "xmark.circle",
+        title: strings.cancelQueuedStart,
+        action: .stopRecording,
+        enabled: context.canStop
+      )
+    case .startRecording:
+      return MenuBarRowSpec(
+        icon: "mic.fill",
+        title: strings.startRecording,
+        action: .startRecording,
+        enabled: context.canStart
+      )
+    case .connectBoundDevice:
+      return MenuBarRowSpec(
+        icon: "link",
+        title: strings.connectNamed.replacingOccurrences(of: "{name}", with: context.deviceTitle),
+        action: .connectBoundDevice,
+        enabled: true
+      )
+    case .scan:
+      return MenuBarRowSpec(
+        icon: "dot.radiowaves.left.and.right",
+        title: strings.scanNearby,
+        action: .startScan,
+        enabled: context.canScan
+      )
+    case .pauseRecording:
+      return MenuBarRowSpec(
+        icon: "pause.fill",
+        title: strings.pauseRecording,
+        action: .pauseRecording,
+        enabled: context.canPause
+      )
+    case .resumeRecording:
+      return MenuBarRowSpec(
+        icon: "play.fill",
+        title: strings.resumeRecording,
+        action: .resumeRecording,
+        enabled: context.canResume
+      )
+    case .connectDevice:
+      // The offline take-unknown path only emits this row together with
+      // `canConnectBoundDevice == true`, so the shared enabled value matches
+      // the old unconditional `enabled: true` branch there.
+      return MenuBarRowSpec(
+        icon: "link",
+        title: strings.connectDevice,
+        action: .connectBoundDevice,
+        enabled: context.canConnectBoundDevice
+      )
     }
-    .buttonStyle(.plain)
-    .help(text)
-    .accessibilityLabel(strings.axError.replacingOccurrences(of: "{text}", with: text))
-    .accessibilityIdentifier("menubar.popover.error")
   }
 
-  private var separator: some View {
-    Rectangle()
-      .fill(MenuBarPalette.separator)
-      .frame(height: MenuBarPopoverMetrics.separatorHeight)
-      .padding(.vertical, 5)
-  }
+  // MARK: Sound-field segmented control
 
-  // MARK: Sound field, default input and recent alerts
-
-  /// The four frozen sound-field modes as one chip row. The current mode is
-  /// highlighted; tapping a chip sends `.setAudioProfile` with the frozen id,
-  /// so the legacy menu checkmark moves exactly as it does from that menu.
-  ///
-  /// The caption is the first layout candidate and drops out when the
-  /// localized caption and the four chips would not fit in the fixed row.
-  private var profileRow: some View {
-    profileRowLayout
-      .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
-      .frame(height: MenuBarPopoverMetrics.rowHeight)
-      .accessibilityIdentifier("menubar.popover.profile")
-  }
-
-  /// The caption is attempted first and the chip-only row is the fallback;
-  /// every label is still capped at one line.
-  private var profileRowLayout: some View {
-    ViewThatFits(in: .horizontal) {
-      profileRowContent(showLabel: true)
-      profileRowContent(showLabel: false)
+  private var soundFieldSection: some View {
+    VStack(alignment: .leading, spacing: MenuBarPopoverMetrics.sectionTitleGap) {
+      Text(strings.audioProfileMenuTitle)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundColor(MenuBarPalette.ink)
+        .lineLimit(1)
+        .frame(height: MenuBarPopoverMetrics.sectionTitleHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      soundFieldSegmentedControl
     }
+    .padding(.top, MenuBarPopoverMetrics.sectionMarginTop)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func profileRowContent(showLabel: Bool) -> some View {
-    HStack(spacing: 4) {
-      if showLabel {
-        Text(strings.soundFieldLabel)
-          .font(.system(size: 11))
-          .foregroundColor(MenuBarPalette.textMuted)
-          .lineLimit(1)
+  private var soundFieldSegmentedControl: some View {
+    let options = MenuBarProfileOptions.all
+    let width = contentWidth
+    let selected = selectedProfileID
+    let selectedIndex = options.firstIndex { $0.id == selected }
+    return ZStack(alignment: .topLeading) {
+      RoundedRectangle(cornerRadius: MenuBarPopoverMetrics.segmentRadius)
+        .fill(MenuBarPalette.track)
+      if let selectedIndex {
+        segmentThumb(
+          index: selectedIndex,
+          count: options.count,
+          width: width
+        )
       }
+      HStack(spacing: 0) {
+        ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+          let isSelected = option.id == selected
+          MenuBarSegmentButton(
+            option: option,
+            selected: isSelected,
+            showsLeadingDivider: !isSelected
+              && index > 0
+              && options[index - 1].id != selected,
+            action: { onAction(.setAudioProfile(option.id)) }
+          )
+        }
+      }
+      .padding(MenuBarPopoverMetrics.segmentInset)
+    }
+    .frame(width: width, height: MenuBarPopoverMetrics.segmentHeight)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(Text(strings.soundFieldLabel))
+    .accessibilityIdentifier("menubar.popover.profile")
+  }
+
+  private func segmentThumb(
+    index: Int,
+    count: Int,
+    width: CGFloat
+  ) -> some View {
+    let inset = MenuBarPopoverMetrics.segmentInset
+    let slot = MenuBarSegmentMetrics.slotWidth(
+      count: count,
+      width: width,
+      inset: inset
+    )
+    let offset = MenuBarSegmentMetrics.thumbOffset(
+      index: index,
+      count: count,
+      width: width,
+      inset: inset
+    )
+    let ringColor: Color = colorScheme == .dark
+      ? Color.white.opacity(0.09)
+      : Color.black.opacity(0.07)
+    let shadowColor: Color = colorScheme == .dark
+      ? Color.black.opacity(0.20)
+      : Color.black.opacity(0.13)
+    return RoundedRectangle(cornerRadius: MenuBarPopoverMetrics.segmentThumbRadius)
+      .fill(MenuBarPalette.thumb)
+      .overlay(
+        RoundedRectangle(cornerRadius: MenuBarPopoverMetrics.segmentThumbRadius)
+          .strokeBorder(ringColor, lineWidth: 0.5)
+      )
+      .frame(width: slot, height: MenuBarPopoverMetrics.segmentThumbHeight)
+      .shadow(color: shadowColor, radius: 3, x: 0, y: 1)
+      .offset(x: offset, y: inset)
+      .animation(
+        reduceMotion
+          ? nil
+          : .easeOut(duration: MenuBarPopoverMetrics.segmentAnimationDuration),
+        value: index
+      )
+      .accessibilityHidden(true)
+  }
+
+  // MARK: Default input, recent alerts and footer
+
+  private var defaultInputSection: some View {
+    VStack(spacing: 0) {
+      Rectangle()
+        .fill(MenuBarPalette.line)
+        .frame(height: MenuBarPopoverMetrics.separatorHeight)
+      defaultInputRow
+        .frame(height: MenuBarPopoverMetrics.defaultInputRowHeight)
+    }
+    .padding(.top, MenuBarPopoverMetrics.defaultInputMarginTop)
+  }
+
+  private var defaultInputRow: some View {
+    let state = defaultInputState
+    return Group {
+      switch state {
+      case .isDefault, .unknown:
+        defaultInputContent(state)
+          .accessibilityElement(children: .combine)
+      case .notDefault:
+        Button(action: { onAction(.fixDefaultInput) }) {
+          defaultInputContent(state)
+        }
+        .buttonStyle(.plain)
+        .help(state.title)
+      }
+    }
+    .accessibilityIdentifier("menubar.popover.defaultInput")
+  }
+
+  /// The row's leading name. `MenuBarDefaultInputState.title` is the action
+  /// label for `.notDefault`, so the leading label is the row name in every
+  /// state and the trailing action text carries the command.
+  private func defaultInputTitle(_ state: MenuBarDefaultInputState) -> String {
+    switch state {
+    case .isDefault, .unknown:
+      return state.title
+    case .notDefault:
+      return strings.defaultInput
+    }
+  }
+
+  private func defaultInputContent(_ state: MenuBarDefaultInputState) -> some View {
+    HStack(spacing: 8) {
+      Image(systemName: state.symbolName)
+        .font(.system(size: 14))
+        .foregroundColor(MenuBarPalette.textSecondary)
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
+      Text(defaultInputTitle(state))
+        .font(.system(size: 12))
+        .foregroundColor(MenuBarPalette.ink)
+        .lineLimit(1)
+        .truncationMode(.tail)
       Spacer(minLength: 8)
-      ForEach(MenuBarProfileOptions.all, id: \.id) { option in
-        profileChip(option)
-      }
+      defaultInputTrailing(state)
     }
+    .frame(maxWidth: .infinity)
+    .frame(height: MenuBarPopoverMetrics.defaultInputRowHeight)
+    .contentShape(Rectangle())
   }
 
   @ViewBuilder
-  private func profileChip(_ option: MenuBarProfileOption) -> some View {
-    let id = option.id
-    if MenuBarProfileOptions.selectedID(context.audioProfile) == id {
-      chip(option, id: id, selected: true)
-        .accessibilityAddTraits(.isSelected)
-    } else {
-      chip(option, id: id, selected: false)
-    }
-  }
-
-  /// One mode chip: the selected one is accented and bold, the others use the
-  /// readable secondary ink. No disabled or system-graphic colour is added, so
-  /// the palette keeps its pinned light/dark branches.
-  private func chip(
-    _ option: MenuBarProfileOption,
-    id: String,
-    selected: Bool
+  private func defaultInputTrailing(
+    _ state: MenuBarDefaultInputState
   ) -> some View {
-    Button(action: { onAction(.setAudioProfile(id)) }) {
-      Text(option.title)
-        .font(.system(size: 11, weight: selected ? .semibold : .regular))
-        .foregroundColor(
-          selected ? MenuBarPalette.accent : MenuBarPalette.textSecondary
-        )
-        .lineLimit(1)
-        .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(
-          RoundedRectangle(cornerRadius: 5)
-            .fill(selected ? MenuBarPalette.accent.opacity(0.18) : Color.clear)
-        )
-        // The 5 pt above and below keep the pill 24 pt tall while the whole
-        // 34 pt row stays clickable.
-        .padding(.vertical, 5)
-        .contentShape(Rectangle())
+    switch state {
+    case .isDefault:
+      HStack(spacing: 6) {
+        Circle()
+          .fill(MenuBarPalette.success)
+          .frame(width: 6, height: 6)
+          .accessibilityHidden(true)
+        Text(strings.defaultInputIsDefault)
+          .font(.system(size: 12))
+          .foregroundColor(MenuBarPalette.success)
+      }
+    case .notDefault:
+      HStack(spacing: 4) {
+        Text(strings.setDefaultInput)
+          .font(.system(size: 12))
+          .foregroundColor(MenuBarPalette.warningText)
+        Image(systemName: "chevron.right")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundColor(MenuBarPalette.textMuted)
+          .accessibilityHidden(true)
+      }
+    case .unknown:
+      Text(strings.defaultInputUnknown)
+        .font(.system(size: 12))
+        .foregroundColor(MenuBarPalette.textMuted)
     }
-    .buttonStyle(.plain)
-    .help(option.title)
-    .accessibilityIdentifier("menubar.popover.profile." + id)
   }
 
-  /// The permanent default-input row. The three fail-closed states all render;
-  /// only a known different default offers the switch command.
-  private var defaultInputRow: some View {
-    let state = defaultInputState
-    return row(
-      MenuBarRowSpec(
-        icon: state.symbolName,
-        title: state.title,
-        action: state.needsAction ? .fixDefaultInput : nil,
-        enabled: state.needsAction,
-        tint: state.needsAction ? MenuBarPalette.warning : nil,
-        detail: state.detail
-      ),
-      identifier: "menubar.popover.defaultInput"
-    )
-  }
-
-  /// The newest alerts, newest first. Rendered only when the list is
-  /// non-empty: an empty alert service leaves no placeholder strip behind.
-  private var alertSection: some View {
-    VStack(spacing: MenuBarPopoverMetrics.rowGap) {
+  private var alertsSection: some View {
+    VStack(spacing: 0) {
       Text(strings.recentAlerts)
         .font(.system(size: 11))
         .foregroundColor(MenuBarPalette.textMuted)
+        .lineLimit(1)
         .frame(height: MenuBarPopoverMetrics.alertCaptionHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, MenuBarPopoverMetrics.rowInset)
-      ForEach(context.recentAlerts) { alert in
-        MenuBarAlertRow(alert: alert)
+      VStack(spacing: MenuBarPopoverMetrics.alertRowGap) {
+        ForEach(context.recentAlerts) { alert in
+          MenuBarAlertRow(alert: alert)
+        }
       }
     }
-    .padding(.top, MenuBarPopoverMetrics.rowGap)
+    .padding(.top, MenuBarPopoverMetrics.alertsMarginTop)
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("menubar.popover.alerts")
+  }
+
+  private var footer: some View {
+    VStack(spacing: 0) {
+      Rectangle()
+        .fill(MenuBarPalette.line)
+        .frame(height: MenuBarPopoverMetrics.separatorHeight)
+      HStack(spacing: 0) {
+        MenuBarFooterButton(
+          title: strings.openWorkbench,
+          identifier: "menubar.popover.workbench",
+          action: onShowWindow
+        )
+        Rectangle()
+          .fill(MenuBarPalette.line)
+          .frame(width: 1, height: 16)
+        MenuBarFooterButton(
+          title: strings.more,
+          identifier: "menubar.popover.more",
+          action: {
+            guard let anchor = menuAnchor.view else {
+              NSLog("[MenuBar] more menu anchor missing; skip legacy menu")
+              return
+            }
+            onShowAllCommands(anchor)
+          }
+        )
+        .background(MenuBarMenuAnchorView(anchor: menuAnchor))
+      }
+      .frame(height: MenuBarPopoverMetrics.footerRowHeight)
+    }
+    .accessibilityElement(children: .contain)
   }
 }

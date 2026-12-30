@@ -1154,7 +1154,12 @@ final class MenuBarLocalizationTests: XCTestCase {
     XCTAssertEqual(popover.stringsForTesting, MenuBarStrings.zh)
     let measuresBefore = popover.layoutMeasureCountForTesting
     let heightBefore = popover.popover.contentSize.height
-    XCTAssertEqual(heightBefore, 266, accuracy: 0.5)
+    XCTAssertEqual(
+      heightBefore,
+      MenuBarPopoverMetrics.expectedHeight(isLive: false, rowCount: 1),
+      accuracy: 0.5
+    )
+    XCTAssertEqual(heightBefore, 320, accuracy: 0.5)
 
     let push = invokeLocalization(
       localizationPayload(englishStrings, locale: "en")
@@ -1195,8 +1200,13 @@ final class MenuBarLocalizationTests: XCTestCase {
       controller.popoverLayoutMeasureCountForTesting,
       measuresBefore
     )
-    XCTAssertEqual(popover.popover.contentSize.width, 300)
-    XCTAssertEqual(popover.popover.contentSize.height, 266, accuracy: 0.5)
+    XCTAssertEqual(popover.popover.contentSize.width, 360)
+    XCTAssertEqual(
+      popover.popover.contentSize.height,
+      MenuBarPopoverMetrics.expectedHeight(isLive: false, rowCount: 1),
+      accuracy: 0.5
+    )
+    XCTAssertEqual(popover.popover.contentSize.height, 320, accuracy: 0.5)
     XCTAssertGreaterThanOrEqual(
       popover.popover.contentSize.height,
       MenuBarPopoverMetrics.minHeight
@@ -1252,7 +1262,7 @@ final class MenuBarLocalizationTests: XCTestCase {
     XCTAssertEqual(popover.contextForTesting, newer)
     XCTAssertGreaterThan(popover.layoutMeasureCountForTesting, measuresBefore)
     _ = spinRunLoop(until: { false }, timeout: 0.05)
-    XCTAssertEqual(popover.popover.contentSize.width, 300)
+    XCTAssertEqual(popover.popover.contentSize.width, 360)
     XCTAssertGreaterThanOrEqual(
       popover.popover.contentSize.height,
       MenuBarPopoverMetrics.minHeight

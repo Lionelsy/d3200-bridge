@@ -1,4 +1,6 @@
 import Cocoa
+import Combine
+import FlutterMacOS
 import SwiftUI
 import XCTest
 @testable import Soundcore_Manager
@@ -275,8 +277,8 @@ final class MenuBarPopoverControllerTests: XCTestCase {
   }
 
   /// A closed controller stages the context; the open flush re-measures it.
-  /// The panel is 266 pt with one transport row, plus a single-line error
-  /// banner that measures 24 pt on the live view.
+  /// The idle panel is 320 pt with one transport row; the single-line error
+  /// banner adds `errorLineHeight` plus 20 pt of padding and margin.
   func testContextUpdateKeepsThePopoverInsideTheHeightBudget() {
     let devices = (0..<8).map {
       MenuBarPopoverDevice(
@@ -296,12 +298,19 @@ final class MenuBarPopoverControllerTests: XCTestCase {
     // The deferred measurement runs after SwiftUI applies the new model.
     _ = spinRunLoop(until: { false }, timeout: 0.1)
 
-    XCTAssertEqual(controller.popover.contentSize.width, 300)
+    let oracle = MenuBarPopoverMetrics.expectedHeight(
+      isLive: false,
+      rowCount: 1,
+      errorLines: 1,
+      alertCount: 0
+    )
+    XCTAssertEqual(oracle, 320 + MenuBarPopoverMetrics.errorLineHeight + 20)
+    XCTAssertEqual(controller.popover.contentSize.width, 360)
     XCTAssertEqual(
       controller.popover.contentSize.height,
-      290,
+      oracle,
       accuracy: 0.5,
-      "one transport row (266 pt) plus a single-line error block (24 pt)"
+      "one transport row (320 pt) plus a single-line error banner"
     )
     XCTAssertGreaterThanOrEqual(
       controller.popover.contentSize.height,
@@ -313,11 +322,11 @@ final class MenuBarPopoverControllerTests: XCTestCase {
     )
   }
 
-  /// The live hosting view owns the row budget: one transport row plus the
-  /// permanent sound-field/default-input rows and two footer rows is 266 pt;
-  /// two transport rows are 302 pt. Measuring the view (instead of only
-  /// recomputing the constants) catches a row that wraps, gains padding or
-  /// loses its fixed frame.
+  /// The live hosting view owns the row budget: a one-row idle context is the
+  /// 320 pt oracle; a recording context replaces that row with the live card
+  /// and lands at 422 pt. Measuring the view (instead of only recomputing the
+  /// constants) catches a row that wraps, gains padding or loses its fixed
+  /// frame.
   func testEachTransportRowAddsExactlyTheRowHeight() {
     let oneRow = MenuBarPopoverContext(
       connected: true,
@@ -338,30 +347,43 @@ final class MenuBarPopoverControllerTests: XCTestCase {
     controller.update(context: oneRow)
     controller.flushPendingContextForTesting()
     _ = spinRunLoop(until: { false }, timeout: 0.1)
-    XCTAssertEqual(controller.popover.contentSize.width, 300)
+    XCTAssertEqual(controller.popover.contentSize.width, 360)
     let oneRowHeight = controller.popover.contentSize.height
 
     controller.update(context: twoRows)
     controller.flushPendingContextForTesting()
     _ = spinRunLoop(until: { false }, timeout: 0.1)
-    XCTAssertEqual(controller.popover.contentSize.width, 300)
+    XCTAssertEqual(controller.popover.contentSize.width, 360)
     let twoRowHeight = controller.popover.contentSize.height
 
+    let oneRowOracle = MenuBarPopoverMetrics.expectedHeight(
+      isLive: false,
+      rowCount: 1
+    )
+    let twoRowOracle = MenuBarPopoverMetrics.expectedHeight(
+      isLive: true,
+      rowCount: 2
+    )
+    XCTAssertEqual(oneRowOracle, 320)
+    XCTAssertEqual(twoRowOracle, 422)
     XCTAssertEqual(
       oneRowHeight,
-      266,
+      oneRowOracle,
       accuracy: 0.5,
-      "idle panel must use the 266 pt header + rows + rule budget"
+      "idle panel must match the 320 pt oracle"
     )
     XCTAssertEqual(
       twoRowHeight,
-      302,
+      twoRowOracle,
       accuracy: 0.5,
-      "recording panel must add exactly one 34 pt row plus the 2 pt gap"
+      "recording panel swaps the 34 pt action row for the 90 + 12 + 34 live block"
     )
     XCTAssertEqual(
       twoRowHeight - oneRowHeight,
-      MenuBarPopoverMetrics.rowHeight + MenuBarPopoverMetrics.rowGap,
+      MenuBarPopoverMetrics.liveCardHeight
+        + MenuBarPopoverMetrics.opsMarginTop
+        + MenuBarPopoverMetrics.opsHeight
+        - MenuBarPopoverMetrics.actionRowHeight,
       accuracy: 0.5
     )
     for height in [oneRowHeight, twoRowHeight] {
@@ -456,8 +478,8 @@ final class MenuBarPopoverControllerTests: XCTestCase {
     )
   }
 
-  /// The alert section is measured by the live view: one alert is 324 pt, two
-  /// alerts exceed the ceiling and the popover stops at 360 pt.
+  /// The alert section is measured by the live view: one alert is 386 pt and
+  /// two alerts are 426 pt; only five alerts reach the 520 pt ceiling.
   func testRecentAlertsGrowThePanelAndClampAtTheCeiling() {
     let base = MenuBarPopoverContext(connected: true, stateLabel: "已连接")
     let oneAlert = MenuBarPopoverContext(
@@ -475,26 +497,40 @@ final class MenuBarPopoverControllerTests: XCTestCase {
     controller.flushPendingContextForTesting()
     _ = spinRunLoop(until: { false }, timeout: 0.1)
     let baseHeight = controller.popover.contentSize.height
-    XCTAssertEqual(baseHeight, 266, accuracy: 0.5)
+    XCTAssertEqual(baseHeight, 320, accuracy: 0.5)
 
     controller.update(context: oneAlert)
     controller.flushPendingContextForTesting()
     _ = spinRunLoop(until: { false }, timeout: 0.1)
+    let oneAlertOracle = MenuBarPopoverMetrics.expectedHeight(
+      isLive: false,
+      rowCount: 1,
+      errorLines: 0,
+      alertCount: 1
+    )
+    XCTAssertEqual(oneAlertOracle, 386)
     XCTAssertEqual(
       controller.popover.contentSize.height,
-      324,
+      oneAlertOracle,
       accuracy: 0.5,
-      "one alert adds an 18 pt caption strip plus a 40 pt row"
+      "one alert adds a 12 pt margin, a 16 pt caption strip and a 38 pt row"
     )
 
     controller.update(context: twoAlerts)
     controller.flushPendingContextForTesting()
     _ = spinRunLoop(until: { false }, timeout: 0.1)
+    let twoAlertOracle = MenuBarPopoverMetrics.expectedHeight(
+      isLive: false,
+      rowCount: 1,
+      errorLines: 0,
+      alertCount: 2
+    )
+    XCTAssertEqual(twoAlertOracle, 426)
     XCTAssertEqual(
       controller.popover.contentSize.height,
-      MenuBarPopoverMetrics.maxHeight,
+      twoAlertOracle,
       accuracy: 0.5,
-      "a second alert pushes the panel into the 360 pt ceiling"
+      "two alerts add a 38 pt row and the 2 pt gap without reaching the ceiling"
     )
 
     let fiveAlerts = MenuBarPopoverContext(
@@ -510,10 +546,10 @@ final class MenuBarPopoverControllerTests: XCTestCase {
       controller.popover.contentSize.height,
       MenuBarPopoverMetrics.maxHeight,
       accuracy: 0.5,
-      "five alerts stay clamped to the 360 pt ceiling"
+      "five alerts stay clamped to the 520 pt ceiling"
     )
-    // Verify the pinned footer ("更多…" / "打开工作台") stays inside the 360 pt
-    // viewport rather than being pushed below the fold by recent alerts.
+    // Verify the pinned footer stays at the bottom of the 520 pt panel rather
+    // than being pushed below the fold by recent alerts.
     if let rootView = controller.popover.contentViewController?.view {
       rootView.frame = NSRect(
         origin: .zero,
@@ -532,17 +568,17 @@ final class MenuBarPopoverControllerTests: XCTestCase {
       }
       if let scrollView = findScrollView(in: rootView) {
         let scrollRectInRoot = scrollView.convert(scrollView.bounds, to: rootView)
-        // The pinned footer occupies separator (11) + two rows (34+2+34) +
-        // bottom padding (8) = 89 pt outside the scroll view.
+        // The pinned footer occupies separator (1) + the 40 pt link row plus
+        // the 8 pt bottom padding = 49 pt outside the scroll view.
         let expectedFooterHeight =
-          (MenuBarPopoverMetrics.separatorHeight + 10)
-          + 2 * MenuBarPopoverMetrics.rowHeight
-          + MenuBarPopoverMetrics.rowGap
-          + MenuBarPopoverMetrics.verticalPadding
+          MenuBarPopoverMetrics.separatorHeight
+          + MenuBarPopoverMetrics.footerRowHeight
+          + MenuBarPopoverMetrics.bottomPadding
+        XCTAssertEqual(expectedFooterHeight, 49)
         XCTAssertLessThanOrEqual(
           scrollRectInRoot.height,
           MenuBarPopoverMetrics.maxHeight - expectedFooterHeight + 2.0,
-          "scroll area must leave room for the pinned footer inside 360 pt"
+          "scroll area must leave room for the pinned footer inside 520 pt"
         )
       }
     }
@@ -695,6 +731,359 @@ final class MenuBarPopoverControllerTests: XCTestCase {
       "the popover must stay open after the footer menu closes"
     )
     controller.close(animated: false)
+  }
+
+  // MARK: - Theme mode
+
+  /// The controller starts in `.system` and maps each mode to its AppKit
+  /// appearance without ever measuring the panel.
+  func testThemeModeDefaultsToSystemAndAppliesEachAppearance() {
+    XCTAssertEqual(controller.themeMode, .system)
+    XCTAssertNil(controller.popover.appearance)
+    XCTAssertEqual(MenuBarThemeMode.system.rawValue, "system")
+    XCTAssertNil(MenuBarThemeMode.system.nsAppearance)
+    XCTAssertEqual(MenuBarThemeMode.light.rawValue, "light")
+    XCTAssertEqual(MenuBarThemeMode.light.nsAppearance?.name, .aqua)
+    XCTAssertEqual(MenuBarThemeMode.dark.rawValue, "dark")
+    XCTAssertEqual(MenuBarThemeMode.dark.nsAppearance?.name, .darkAqua)
+
+    let measuresBefore = controller.layoutMeasureCountForTesting
+    controller.setThemeMode(.light)
+    XCTAssertEqual(controller.themeMode, .light)
+    XCTAssertEqual(controller.popover.appearance?.name, .aqua)
+    controller.setThemeMode(.dark)
+    XCTAssertEqual(controller.themeMode, .dark)
+    XCTAssertEqual(controller.popover.appearance?.name, .darkAqua)
+    controller.setThemeMode(.system)
+    XCTAssertEqual(controller.themeMode, .system)
+    XCTAssertNil(controller.popover.appearance)
+    XCTAssertEqual(
+      controller.layoutMeasureCountForTesting,
+      measuresBefore,
+      "changing the theme must never re-measure the popover"
+    )
+  }
+
+  /// Reapplying the current mode is a true no-op: it does not reassign the
+  /// popover's appearance, so a foreign appearance installed in the meantime
+  /// survives a redundant `.system` push.
+  func testSettingTheSameThemeModeIsANoOp() throws {
+    let marker = try XCTUnwrap(NSAppearance(named: .vibrantDark))
+    controller.popover.appearance = marker
+    let measuresBefore = controller.layoutMeasureCountForTesting
+
+    controller.setThemeMode(.system)
+    XCTAssertEqual(controller.themeMode, .system)
+    XCTAssertTrue(
+      controller.popover.appearance === marker,
+      "an unchanged mode must not touch the popover appearance"
+    )
+
+    controller.setThemeMode(.dark)
+    XCTAssertEqual(controller.popover.appearance?.name, .darkAqua)
+    controller.setThemeMode(.dark)
+    XCTAssertEqual(controller.themeMode, .dark)
+    XCTAssertEqual(controller.popover.appearance?.name, .darkAqua)
+    XCTAssertEqual(controller.layoutMeasureCountForTesting, measuresBefore)
+  }
+
+  // MARK: - Live level history
+
+  /// The rolling history keeps exactly 24 samples, oldest first, dropping the
+  /// oldest value as new ones arrive; it starts at the -96 dB meter floor.
+  func testLevelHistoryKeepsTheNewestSamplesInOrderAndCapsAtTwentyFour() {
+    XCTAssertEqual(MenuBarLevelHistory.count, 24)
+    XCTAssertEqual(MenuBarLevelHistory.floorDb, -96)
+    let floor = [Double](repeating: -96, count: 24)
+    let history = controller.levelHistory
+    XCTAssertEqual(history.samples.count, 24)
+    XCTAssertEqual(history.samples, floor)
+
+    history.publishes = true
+    for index in 0..<30 {
+      history.push(-Double(1 + index))
+    }
+    XCTAssertEqual(history.samples.count, 24)
+    XCTAssertEqual(
+      history.samples,
+      (7..<31).map { -Double($0) },
+      "the last 24 pushed samples survive in push order"
+    )
+    XCTAssertEqual(history.samples.first, -7, "oldest kept sample at index 0")
+    XCTAssertEqual(history.samples.last, -30, "newest sample at the end")
+
+    history.reset()
+    XCTAssertEqual(history.samples, floor)
+  }
+
+  /// Samples buffer while the popover is closed and only republish while it
+  /// is shown; opening publishes the buffer once and closing stops publishing.
+  func testLevelHistoryPublishesOnlyWhileThePopoverIsShown() {
+    let history = controller.levelHistory
+    let floor = [Double](repeating: MenuBarLevelHistory.floorDb, count: 24)
+    XCTAssertFalse(history.publishes)
+
+    // Closed: pushes only fill the buffer, and reset only clears the buffer.
+    controller.updateLiveLevel(rmsDb: -20)
+    XCTAssertEqual(history.samples, floor)
+    history.publish()
+    XCTAssertEqual(history.samples.last, -20, "publish copies the buffer")
+    controller.updateLiveLevel(rmsDb: -40)
+    history.reset()
+    XCTAssertEqual(history.samples.last, -20, "a closed reset is unpublished")
+    history.publish()
+    XCTAssertEqual(history.samples, floor)
+
+    XCTAssertTrue(showPopover(), "the host-anchored popover should show")
+    XCTAssertTrue(spinRunLoop(until: { history.publishes }, timeout: 2))
+    controller.updateLiveLevel(rmsDb: -12)
+    XCTAssertEqual(history.samples.last, -12)
+
+    controller.close(animated: false)
+    XCTAssertTrue(
+      spinRunLoop(
+        until: { !self.controller.isShown && !history.publishes },
+        timeout: 2
+      ),
+      "closing must clear the publishes flag"
+    )
+    controller.updateLiveLevel(rmsDb: -30)
+    XCTAssertEqual(
+      history.samples.last,
+      -12,
+      "a closed popover must not republish pushed samples"
+    )
+
+    XCTAssertTrue(showPopover(), "the host-anchored popover should show again")
+    XCTAssertTrue(spinRunLoop(until: { history.publishes }, timeout: 2))
+    XCTAssertEqual(
+      history.samples.last,
+      -30,
+      "the show path publishes the buffered history once"
+    )
+  }
+
+  /// Level updates never re-measure the panel and never touch the applied
+  /// context, even with the popover on screen.
+  func testLiveLevelUpdatesNeverRemeasureOrReapplyTheContext() {
+    XCTAssertTrue(showPopover(), "the host-anchored popover should show")
+    XCTAssertTrue(
+      spinRunLoop(until: { self.controller.levelHistory.publishes }, timeout: 2)
+    )
+    // Let the show path's deferred measurement drain before sampling.
+    _ = spinRunLoop(until: { false }, timeout: 0.15)
+    let contextBefore = controller.contextForTesting
+    let measuresBefore = controller.layoutMeasureCountForTesting
+    let widthBefore = controller.popover.contentSize.width
+    let heightBefore = controller.popover.contentSize.height
+
+    for tick in 0..<200 {
+      controller.updateLiveLevel(rmsDb: -90 + Double(tick % 90))
+    }
+
+    XCTAssertEqual(controller.layoutMeasureCountForTesting, measuresBefore)
+    XCTAssertEqual(controller.contextForTesting, contextBefore)
+    XCTAssertEqual(controller.popover.contentSize.width, widthBefore)
+    XCTAssertEqual(controller.popover.contentSize.height, heightBefore)
+    XCTAssertEqual(controller.levelHistory.samples.count, 24)
+    XCTAssertEqual(controller.levelHistory.samples.last, -90 + Double(199 % 90))
+  }
+
+  /// A non-live context resets the history to the floor: leaving recording
+  /// or paused clears the published bars while shown.
+  func testLeavingTheLiveStateResetsTheLevelHistory() {
+    XCTAssertTrue(showPopover(), "the host-anchored popover should show")
+    XCTAssertTrue(
+      spinRunLoop(until: { self.controller.levelHistory.publishes }, timeout: 2)
+    )
+    _ = spinRunLoop(until: { false }, timeout: 0.15)
+    let floor = [Double](repeating: MenuBarLevelHistory.floorDb, count: 24)
+
+    controller.update(
+      context: MenuBarPopoverContext(
+        connected: true,
+        recording: true,
+        stateLabel: "Recording"
+      )
+    )
+    controller.updateLiveLevel(rmsDb: -18)
+    XCTAssertEqual(controller.levelHistory.samples.last, -18)
+
+    controller.update(
+      context: MenuBarPopoverContext(
+        connected: true,
+        paused: true,
+        stateLabel: "Paused"
+      )
+    )
+    XCTAssertEqual(
+      controller.levelHistory.samples.last,
+      -18,
+      "paused is still a live take"
+    )
+
+    controller.update(
+      context: MenuBarPopoverContext(connected: true, stateLabel: "Connected")
+    )
+    XCTAssertEqual(
+      controller.levelHistory.samples,
+      floor,
+      "an idle context clears the bars"
+    )
+  }
+
+  /// The same reset clears buffered samples while the popover is closed, so
+  /// reopening cannot replay a previous take's levels.
+  func testLeavingTheLiveStateResetsBufferedLevelsWhileClosed() {
+    let floor = [Double](repeating: MenuBarLevelHistory.floorDb, count: 24)
+    controller.update(
+      context: MenuBarPopoverContext(
+        connected: true,
+        recording: true,
+        stateLabel: "Recording"
+      )
+    )
+    controller.flushPendingContextForTesting()
+    _ = spinRunLoop(until: { false }, timeout: 0.1)
+    controller.updateLiveLevel(rmsDb: -24)
+    XCTAssertEqual(
+      controller.levelHistory.samples,
+      floor,
+      "a closed popover publishes nothing"
+    )
+    controller.levelHistory.publish()
+    XCTAssertEqual(controller.levelHistory.samples.last, -24)
+
+    controller.update(
+      context: MenuBarPopoverContext(connected: true, stateLabel: "Connected")
+    )
+    controller.flushPendingContextForTesting()
+    _ = spinRunLoop(until: { false }, timeout: 0.1)
+    controller.levelHistory.publish()
+    XCTAssertEqual(
+      controller.levelHistory.samples,
+      floor,
+      "leaving the live state also clears the closed buffer"
+    )
+  }
+
+  /// A take that ends while the popover is closed and is superseded by a new
+  /// take before the next show still clears the buffer: the take-end reset
+  /// follows the received contexts, not only the contexts applied on screen.
+  func testTakeEndWhileClosedResetsTheLevelHistoryBeforeTheNextShow() {
+    let floor = [Double](repeating: MenuBarLevelHistory.floorDb, count: 24)
+    XCTAssertFalse(controller.isShown, "the popover starts closed")
+
+    controller.update(
+      context: MenuBarPopoverContext(
+        connected: true,
+        recording: true,
+        stateLabel: "Recording"
+      )
+    )
+    for tick in 0..<30 {
+      controller.updateLiveLevel(rmsDb: -Double(1 + tick))
+    }
+
+    controller.update(
+      context: MenuBarPopoverContext(connected: true, stateLabel: "Connected")
+    )
+    controller.update(
+      context: MenuBarPopoverContext(
+        connected: true,
+        recording: true,
+        stateLabel: "Recording"
+      )
+    )
+    controller.flushPendingContextForTesting()
+    _ = spinRunLoop(until: { false }, timeout: 0.1)
+    controller.levelHistory.publish()
+    XCTAssertEqual(
+      controller.levelHistory.samples,
+      floor,
+      "the ended take's buffered levels must not replay under the new take"
+    )
+  }
+
+  /// Non-finite meter readings are dropped; everything else is clamped to
+  /// the meter's [-96, 0] dB range before it reaches the bars.
+  func testLiveLevelIgnoresNonFiniteValuesAndClampsToTheMeterRange() {
+    let history = controller.levelHistory
+    history.publishes = true
+    let floor = [Double](repeating: MenuBarLevelHistory.floorDb, count: 24)
+    history.reset()
+
+    for nonFinite in [Double.nan, .infinity, -.infinity] {
+      controller.updateLiveLevel(rmsDb: nonFinite)
+      XCTAssertEqual(
+        history.samples,
+        floor,
+        "a non-finite reading must not reach the history"
+      )
+    }
+
+    controller.updateLiveLevel(rmsDb: 12)
+    XCTAssertEqual(history.samples.last, 0, "above 0 dB clamps to full scale")
+    controller.updateLiveLevel(rmsDb: -120)
+    XCTAssertEqual(
+      history.samples.last,
+      MenuBarLevelHistory.floorDb,
+      "below the floor clamps to -96 dB"
+    )
+    controller.updateLiveLevel(rmsDb: -48)
+    XCTAssertEqual(history.samples.last, -48, "in-range values pass through")
+  }
+
+  /// A level pushed from a background queue is applied on the main thread
+  /// after the background call returned: the Combine publication records
+  /// both the thread it ran on and its order relative to the call.
+  func testLiveLevelUpdatesFromABackgroundThreadHopToTheMainThread() {
+    let target = controller!
+    let history = target.levelHistory
+    history.publishes = true
+
+    let lock = NSLock()
+    var events: [String] = []
+    var publishedOnMainThread = false
+    let published = expectation(description: "background level published")
+    let cancellable = history.objectWillChange.sink { _ in
+      lock.lock()
+      events.append("publish")
+      publishedOnMainThread = Thread.isMainThread
+      lock.unlock()
+      published.fulfill()
+    }
+    defer { cancellable.cancel() }
+
+    // Hold the main thread until the background call returns, so the
+    // main-thread hop cannot run before the call has finished.
+    let callReturned = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInitiated).async {
+      target.updateLiveLevel(rmsDb: -33)
+      lock.lock()
+      events.append("callReturned")
+      lock.unlock()
+      callReturned.signal()
+    }
+    XCTAssertEqual(
+      callReturned.wait(timeout: .now() + 2),
+      .success,
+      "the background level call must return"
+    )
+    wait(for: [published], timeout: 2)
+    lock.lock()
+    let recorded = events
+    lock.unlock()
+    XCTAssertEqual(
+      recorded,
+      ["callReturned", "publish"],
+      "the level must publish after the background call returned"
+    )
+    XCTAssertTrue(
+      publishedOnMainThread,
+      "the level publication must run on the main thread"
+    )
+    XCTAssertEqual(history.samples.last, -33)
   }
 }
 
@@ -1421,5 +1810,336 @@ final class MenuBarAudioInputMonitorTests: XCTestCase {
     XCTAssertEqual(fake.stopCalls, 1)
     XCTAssertFalse(fake.isMonitoring)
     XCTAssertEqual(AudioInputMonitor.shared.isMonitoring, before)
+  }
+}
+
+/// Popover-specific channel entries: `updateThemeMode` and `updateLiveLevel`
+/// from Dart into the popover, and the brand-row gear's `openSettings` back to
+/// Dart. Every test owns a dedicated `MenuBarController` installed through
+/// `installForTesting()`, so the host app's shared controller, status item and
+/// HAL probe are never touched.
+final class MenuBarChannelTests: XCTestCase {
+  private var controller: MenuBarController!
+  private var hostWindow: NSWindow!
+  private var hostButton: NSButton!
+  private var mainWindow: NSWindow?
+
+  override func setUpWithError() throws {
+    try super.setUpWithError()
+    controller = MenuBarController()
+    controller.installForTesting()
+    hostWindow = NSWindow(
+      contentRect: NSRect(x: 120, y: 120, width: 320, height: 200),
+      styleMask: [.titled],
+      backing: .buffered,
+      defer: false
+    )
+    hostButton = NSButton(title: "anchor", target: nil, action: nil)
+    hostButton.frame = NSRect(x: 24, y: 24, width: 120, height: 28)
+    hostWindow.contentView?.addSubview(hostButton)
+  }
+
+  override func tearDownWithError() throws {
+    if let popover = controller?.popoverControllerForTesting, popover.isShown {
+      popover.close(animated: false)
+    }
+    mainWindow?.orderOut(nil)
+    controller?.setMainWindowForTesting(nil)
+    controller?.uninstallForTesting()
+    controller = nil
+    mainWindow = nil
+    hostWindow?.orderOut(nil)
+    hostWindow = nil
+    hostButton = nil
+    try super.tearDownWithError()
+  }
+
+  // MARK: - Helpers
+
+  @discardableResult
+  private func spinRunLoop(
+    until condition: () -> Bool,
+    timeout: TimeInterval = 2
+  ) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() && Date() < deadline {
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    return condition()
+  }
+
+  private func prepareHostAnchor() {
+    hostWindow.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    _ = spinRunLoop(until: { NSApp.isActive }, timeout: 1)
+    hostWindow.makeKey()
+  }
+
+  private func makePopover() throws -> MenuBarPopoverController {
+    try XCTUnwrap(controller.popoverControllerForTesting)
+  }
+
+  private func callThemeMode(_ arguments: Any?) -> (count: Int, value: Any?) {
+    var count = 0
+    var value: Any?
+    controller.handleThemeModeCall(arguments: arguments) { result in
+      count += 1
+      value = result
+    }
+    return (count, value)
+  }
+
+  private func callLiveLevel(_ arguments: Any?) -> (count: Int, value: Any?) {
+    var count = 0
+    var value: Any?
+    controller.handleLiveLevelCall(arguments: arguments) { result in
+      count += 1
+      value = result
+    }
+    return (count, value)
+  }
+
+  private func assertBadArgs(
+    _ reply: (count: Int, value: Any?),
+    _ label: String,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    XCTAssertEqual(
+      reply.count,
+      1,
+      "\(label): result must be called once",
+      file: file,
+      line: line
+    )
+    guard let error = reply.value as? FlutterError else {
+      XCTFail(
+        "\(label): expected a FlutterError, got "
+          + "\(String(describing: reply.value))",
+        file: file,
+        line: line
+      )
+      return
+    }
+    XCTAssertEqual(error.code, "bad_args", label, file: file, line: line)
+    XCTAssertTrue(
+      error.details == nil || error.details is NSNull,
+      "\(label): bad_args carries no details",
+      file: file,
+      line: line
+    )
+  }
+
+  // MARK: - updateThemeMode
+
+  func testThemeModeCallAcceptsTheThreeModesWithoutRemeasuring() throws {
+    let popover = try makePopover()
+    let contextBefore = popover.contextForTesting
+    let measuresBefore = popover.layoutMeasureCountForTesting
+    XCTAssertEqual(popover.themeMode, .system)
+
+    let cases: [
+      (raw: String, mode: MenuBarThemeMode, appearance: NSAppearance.Name?)
+    ] = [
+      ("light", .light, .aqua),
+      ("dark", .dark, .darkAqua),
+      ("system", .system, nil),
+    ]
+    for entry in cases {
+      let reply = callThemeMode(entry.raw)
+      XCTAssertEqual(reply.count, 1, entry.raw)
+      XCTAssertNil(reply.value, entry.raw)
+      XCTAssertEqual(popover.themeMode, entry.mode, entry.raw)
+      XCTAssertEqual(
+        popover.popover.appearance?.name,
+        entry.appearance,
+        entry.raw
+      )
+      XCTAssertEqual(
+        popover.layoutMeasureCountForTesting,
+        measuresBefore,
+        "\(entry.raw): theme changes never re-measure the panel"
+      )
+      XCTAssertEqual(popover.contextForTesting, contextBefore, entry.raw)
+    }
+    XCTAssertEqual(controller.invokedMethodsForTesting, [])
+  }
+
+  func testThemeModeCallRejectsUnknownAndMalformedValuesWithBadArgs() throws {
+    let popover = try makePopover()
+    XCTAssertNil(callThemeMode("light").value)
+    let measuresBefore = popover.layoutMeasureCountForTesting
+
+    let malformed: [(String, Any?)] = [
+      ("unknown mode", "auto"),
+      ("empty string", ""),
+      ("uppercase mode", "DARK"),
+      ("padded mode", " dark "),
+      ("number", NSNumber(value: 1)),
+      ("boolean", NSNumber(value: true)),
+      ("swift bool", true),
+      ("dictionary", ["mode": "dark"] as [String: Any]),
+      ("array", ["dark"]),
+      ("nil", nil),
+    ]
+    for (label, arguments) in malformed {
+      assertBadArgs(callThemeMode(arguments), label)
+      XCTAssertEqual(
+        popover.themeMode,
+        .light,
+        "\(label): an invalid mode leaves the applied theme untouched"
+      )
+      XCTAssertEqual(popover.popover.appearance?.name, .aqua, label)
+      XCTAssertEqual(
+        popover.layoutMeasureCountForTesting,
+        measuresBefore,
+        label
+      )
+    }
+    XCTAssertEqual(controller.invokedMethodsForTesting, [])
+  }
+
+  // MARK: - updateLiveLevel
+
+  func testLiveLevelCallForwardsNumbersAndClampsToTheMeterRange() throws {
+    let popover = try makePopover()
+    let history = popover.levelHistory
+    history.publishes = true
+    let contextBefore = popover.contextForTesting
+    let measuresBefore = popover.layoutMeasureCountForTesting
+    let widthBefore = popover.popover.contentSize.width
+    let heightBefore = popover.popover.contentSize.height
+
+    let cases: [(Double, Double)] = [
+      (-20, -20),
+      (-6.5, -6.5),
+      (0, 0),
+      (12, 0),
+      (-120, MenuBarLevelHistory.floorDb),
+    ]
+    for (input, expected) in cases {
+      let reply = callLiveLevel(NSNumber(value: input))
+      XCTAssertEqual(reply.count, 1, "\(input)")
+      XCTAssertNil(reply.value, "\(input)")
+      XCTAssertEqual(history.samples.count, 24)
+      XCTAssertEqual(
+        history.samples.last ?? .nan,
+        expected,
+        accuracy: 0.0001,
+        "\(input) dB must land at \(expected) dB"
+      )
+    }
+    XCTAssertEqual(popover.contextForTesting, contextBefore)
+    XCTAssertEqual(popover.layoutMeasureCountForTesting, measuresBefore)
+    XCTAssertEqual(popover.popover.contentSize.width, widthBefore)
+    XCTAssertEqual(popover.popover.contentSize.height, heightBefore)
+    XCTAssertEqual(controller.invokedMethodsForTesting, [])
+  }
+
+  func testLiveLevelCallRejectsBooleansStringsAndNonFiniteNumbers() throws {
+    let popover = try makePopover()
+    let history = popover.levelHistory
+    history.publishes = true
+    XCTAssertNil(callLiveLevel(NSNumber(value: -30)).value)
+    let samplesBefore = history.samples
+    XCTAssertEqual(samplesBefore.last, -30)
+
+    let malformed: [(String, Any?)] = [
+      ("boolean true", NSNumber(value: true)),
+      ("boolean false", NSNumber(value: false)),
+      ("swift bool", true),
+      ("string", "-20"),
+      ("padded string", " -20 "),
+      ("nil", nil),
+      ("dictionary", ["rmsDb": -20.0] as [String: Any]),
+      ("array", [-20.0]),
+      ("nan", NSNumber(value: Double.nan)),
+      ("positive infinity", NSNumber(value: Double.infinity)),
+      ("negative infinity", NSNumber(value: -Double.infinity)),
+      ("swift nan", Double.nan),
+      ("swift infinity", Double.infinity),
+    ]
+    for (label, arguments) in malformed {
+      assertBadArgs(callLiveLevel(arguments), label)
+      XCTAssertEqual(
+        history.samples,
+        samplesBefore,
+        "\(label): history must keep its previous samples"
+      )
+    }
+    XCTAssertEqual(controller.invokedMethodsForTesting, [])
+  }
+
+  /// Both channel entries validate on the caller's thread, then apply and
+  /// answer on the main thread; a background push must never touch the
+  /// popover off the main thread.
+  func testBackgroundThemeAndLevelCallsApplyAndReplyOnTheMainThread() throws {
+    let popover = try makePopover()
+    let history = popover.levelHistory
+    history.publishes = true
+    let done = expectation(description: "both background calls settled")
+    done.expectedFulfillmentCount = 3
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      self.controller.handleThemeModeCall(arguments: "dark") { value in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(value)
+        XCTAssertEqual(popover.themeMode, .dark)
+        done.fulfill()
+      }
+      self.controller.handleLiveLevelCall(arguments: NSNumber(value: -33)) {
+        value in
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertNil(value)
+        XCTAssertEqual(history.samples.last, -33)
+        done.fulfill()
+      }
+    }
+    DispatchQueue.main.async { done.fulfill() }
+    wait(for: [done], timeout: 2)
+
+    XCTAssertEqual(popover.themeMode, .dark)
+    XCTAssertEqual(popover.popover.appearance?.name, .darkAqua)
+    XCTAssertEqual(history.samples.last, -33)
+  }
+
+  // MARK: - openSettings
+
+  /// The gear's action closes a shown popover without the close animation,
+  /// records the outgoing `openSettings` method and brings the workbench
+  /// window forward. The test-owned controller never installs a channel, so
+  /// this is the channel-less path: the name is recorded before the channel
+  /// guard and `invoke` still falls back to `showMainWindow()`.
+  func testOpenSettingsClosesPopoverRecordsInvocationAndShowsWindowWithoutChannel() throws {
+    XCTAssertFalse(
+      controller.hasChannelForTesting,
+      "a test-owned controller never installs the menubar channel"
+    )
+    XCTAssertEqual(controller.invokedMethodsForTesting, [])
+
+    let popover = try makePopover()
+    prepareHostAnchor()
+    popover.toggleForTesting(relativeTo: hostButton, animated: false)
+    XCTAssertTrue(popover.isShown, "the host-anchored popover should show")
+
+    let window = NSWindow(
+      contentRect: NSRect(x: 200, y: 200, width: 360, height: 240),
+      styleMask: [.titled, .closable],
+      backing: .buffered,
+      defer: false
+    )
+    window.isReleasedWhenClosed = false
+    mainWindow = window
+    controller.setMainWindowForTesting(window)
+    XCTAssertFalse(window.isVisible)
+
+    controller.handlePopoverActionForTesting(.openSettings)
+
+    XCTAssertFalse(popover.isShown, "openSettings must close the popover")
+    XCTAssertEqual(controller.invokedMethodsForTesting, ["openSettings"])
+    XCTAssertTrue(
+      window.isVisible,
+      "openSettings must bring the workbench window forward"
+    )
   }
 }

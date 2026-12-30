@@ -314,6 +314,10 @@ final class MenuBarController: NSObject {
   /// How many symbol images were actually constructed; the native tests use it
   /// to prove the cache is hit. Debug builds only.
   private(set) var symbolImageBuilds = 0
+  /// Every method name handed to `invoke(_:arguments:)`, in call order. The
+  /// native tests read it to observe native-to-Dart commands without a live
+  /// channel. Debug builds only.
+  private(set) var invokedMethodsForTesting: [String] = []
 #endif
 
   /// Last merged snapshot. Only values that passed the type checks are stored;
@@ -374,6 +378,10 @@ final class MenuBarController: NSObject {
           result(nil)
         } else if call.method == "updateLocalization" {
           self?.handleLocalizationCall(arguments: call.arguments, result: result)
+        } else if call.method == "updateThemeMode" {
+          self?.handleThemeModeCall(arguments: call.arguments, result: result)
+        } else if call.method == "updateLiveLevel" {
+          self?.handleLiveLevelCall(arguments: call.arguments, result: result)
         } else {
           result(FlutterMethodNotImplemented)
         }
@@ -796,6 +804,59 @@ final class MenuBarController: NSObject {
     }
     applyLocalization(payload)
     result(nil)
+  }
+
+  /// Channel-facing entry for `updateThemeMode`. The argument must be one of
+  /// the three `MenuBarThemeMode` raw values; anything else is rejected with
+  /// `bad_args` and leaves the popover appearance untouched. A valid mode is
+  /// applied on the main thread and never re-measures the panel.
+  func handleThemeModeCall(arguments: Any?, result: @escaping FlutterResult) {
+    guard let raw = arguments as? String,
+          let mode = MenuBarThemeMode(rawValue: raw) else {
+      result(FlutterError(
+        code: "bad_args",
+        message: "updateThemeMode expects system|light|dark",
+        details: nil
+      ))
+      return
+    }
+    if Thread.isMainThread {
+      popoverController?.setThemeMode(mode)
+      result(nil)
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.popoverController?.setThemeMode(mode)
+      result(nil)
+    }
+  }
+
+  /// Channel-facing entry for `updateLiveLevel`. The argument must be a
+  /// finite `NSNumber` that is not a CFBoolean; booleans, strings, non-finite
+  /// numbers and any other type are rejected with `bad_args`. A valid reading
+  /// is forwarded on the main thread; clamping and the finite guard stay in
+  /// `MenuBarPopoverController.updateLiveLevel(rmsDb:)`.
+  func handleLiveLevelCall(arguments: Any?, result: @escaping FlutterResult) {
+    guard let number = arguments as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(),
+          number.doubleValue.isFinite else {
+      result(FlutterError(
+        code: "bad_args",
+        message: "updateLiveLevel expects a finite number",
+        details: nil
+      ))
+      return
+    }
+    let rmsDb = number.doubleValue
+    if Thread.isMainThread {
+      popoverController?.updateLiveLevel(rmsDb: rmsDb)
+      result(nil)
+      return
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.popoverController?.updateLiveLevel(rmsDb: rmsDb)
+      result(nil)
+    }
   }
 
   /// Merges one `updateLocalization` payload into the active table. Invalid
@@ -1317,10 +1378,11 @@ final class MenuBarController: NSObject {
     }
   }
 
-  /// Maps one typed popover command onto the existing menu actions. The
-  /// `soundcore/menubar` method surface is unchanged: every case reuses an
-  /// already frozen method name, except `.fixDefaultInput`, which is
-  /// native-only and never enters the channel.
+  /// Maps one typed popover command onto the existing menu actions. Every
+  /// command reuses a frozen menu-bar channel method name except
+  /// `.fixDefaultInput` (native-only, never enters the channel) and
+  /// `.openSettings`, which sends `openSettings` to Dart for the brand-row
+  /// gear.
   private func handlePopoverAction(_ action: MenuBarPopoverAction) {
     switch action {
     case .startRecording:
@@ -1341,7 +1403,16 @@ final class MenuBarController: NSObject {
       applyAudioProfile(id)
     case .fixDefaultInput:
       fixDefaultInput()
+    case .openSettings:
+      openSettings()
     }
+  }
+
+  /// The brand-row gear: bring the workbench window back to the front (the
+  /// non-animated popover close runs first) and ask Dart to open Settings.
+  private func openSettings() {
+    showMainWindow()
+    invoke("openSettings")
   }
 
   /// Resolves the persisted bound device in Dart; the menu has only its name.
@@ -1486,8 +1557,13 @@ final class MenuBarController: NSObject {
   // MARK: - Actions
 
   /// Single place that talks to Dart. Call sites still spell the method name
-  /// out as a literal so the channel contract is grep-able.
+  /// out as a literal so the channel contract is grep-able. Debug builds
+  /// record every name before the channel guard so a nil channel still shows
+  /// the request in the native tests.
   private func invoke(_ name: String, arguments: Any? = nil) {
+#if DEBUG
+    invokedMethodsForTesting.append(name)
+#endif
     guard let channel else {
       showMainWindow()
       return
@@ -1739,7 +1815,19 @@ extension MenuBarController {
     notificationUnreadCount = 0
     notificationRecent = []
     observingAlerts = false
+    invokedMethodsForTesting = []
   }
+
+  /// Associates a main window with a test-owned controller so a popover
+  /// action that calls `showMainWindow()` can be observed bringing it
+  /// forward. Production sets `mainWindow` only in `install`.
+  func setMainWindowForTesting(_ window: NSWindow?) {
+    mainWindow = window
+  }
+
+  /// True once `install(flutterViewController:window:)` has created the
+  /// `soundcore/menubar` channel; test-owned controllers stay channel-less.
+  var hasChannelForTesting: Bool { channel != nil }
 
   var statusItemForTesting: NSStatusItem? { statusItem }
   var legacyMenuForTesting: NSMenu? { legacyMenu }

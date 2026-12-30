@@ -78,6 +78,9 @@ void main() {
       'bindDevice',
       'unbindDevice',
       'updateLocalization',
+      'updateThemeMode',
+      'updateLiveLevel',
+      'openSettings',
     ]) {
       expect(native, contains('"$method"'), reason: 'native lacks $method');
       final dartSource = method == 'updateLocalization'
@@ -92,6 +95,7 @@ void main() {
       'channel.invokeMethod("stopRecording"',
       'channel.invokeMethod("prepareForTermination"',
       'invokeMethod("setAudioProfile"',
+      'invoke("openSettings"',
     ]) {
       expect(native, contains(invocation));
     }
@@ -108,5 +112,42 @@ void main() {
       expect(mainDart, isNot(contains(needle)));
     }
     expect(File('lib/platform/library_search_focus.dart').existsSync(), isFalse);
+  });
+
+  test('popover level updates stay out of the popover body observation', () {
+    final popover =
+        File('macos/Runner/MenuBar/MenuBarPopover.swift').readAsStringSync();
+
+    int count(String needle) =>
+        RegExp(RegExp.escape(needle)).allMatches(popover).length;
+
+    expect(
+      count('@ObservedObject var history: MenuBarLevelHistory'),
+      1,
+      reason: 'only the level bars subview observes the level history',
+    );
+
+    final viewStart = popover.indexOf('struct MenuBarPopoverView: View {');
+    expect(viewStart, greaterThanOrEqualTo(0));
+    final view = popover.substring(viewStart);
+    expect(view, contains('let levelHistory: MenuBarLevelHistory'));
+    expect(view, isNot(contains('@ObservedObject var levelHistory')));
+
+    final declaration = popover.indexOf('func updateLiveLevel(rmsDb: Double)');
+    expect(declaration, greaterThanOrEqualTo(0));
+    final lines = popover.substring(declaration).split('\n');
+    final nextMember = RegExp(
+      r'^  (?:@[A-Za-z_]\w*(?:\([^)]*\))?\s+)?'
+      r'(?:(?:private|fileprivate|internal|public|open|static|final|override|mutating)\s+)*'
+      r'(?:func|var|let|init|deinit|subscript|typealias|enum|struct|class)\b',
+    );
+    final body = <String>[lines.first];
+    for (final line in lines.skip(1)) {
+      if (nextMember.hasMatch(line)) break;
+      body.add(line);
+    }
+    final updateLiveLevel = body.join('\n');
+    expect(updateLiveLevel, isNot(contains('updateContentSize')));
+    expect(updateLiveLevel, isNot(contains('apply(')));
   });
 }

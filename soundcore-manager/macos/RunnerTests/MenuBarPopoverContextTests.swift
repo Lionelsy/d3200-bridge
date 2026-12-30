@@ -566,7 +566,8 @@ final class MenuBarPopoverContextTests: XCTestCase {
   }
 
   /// The queued row replaces the start row: no new presentation case, no
-  /// second row and no layout-key change.
+  /// second row and no layout-key change. A connected idle context shows the
+  /// green connected dot.
   func testQueuedStartKeepsTheSinglePrimaryRowShape() {
     let queued = MenuBarPopoverContext(
       connected: true,
@@ -576,7 +577,7 @@ final class MenuBarPopoverContextTests: XCTestCase {
       canStop: true
     )
     XCTAssertEqual(queued.presentationState, .connectedIdle)
-    XCTAssertEqual(queued.statusDot, .muted)
+    XCTAssertEqual(queued.statusDot, .success)
   }
 
   func testStatusDotFollowsPresentationPriority() {
@@ -1153,6 +1154,155 @@ final class MenuBarPopoverContextTests: XCTestCase {
         "canBind", "canUnbind", "canScan", "canStopScan",
         "defaultInputState", "recentAlerts",
       ])
+    )
+  }
+
+  // MARK: - Live card context
+
+  /// The live card prints the elapsed clock large, so the context extracts the
+  /// first `mm:ss` / `h:mm:ss` token from the localized status line and
+  /// returns nil when the status carries no clock (device-button take, paused,
+  /// busy or idle).
+  func testElapsedClockTextExtractsTheFirstClockFromTheStatus() {
+    // The zh template prefixes the clock with its word for "recorded"; the
+    // escapes keep the added source lines ASCII while exercising that shape.
+    let zhRecorded = "\u{5DF2}\u{5F55}"
+    XCTAssertEqual(
+      MenuBarPopoverContext(status: "\(zhRecorded) 01:23").elapsedClockText,
+      "01:23"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(status: "\(zhRecorded) 1:02:03").elapsedClockText,
+      "1:02:03"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(status: "Recorded 05:07").elapsedClockText,
+      "05:07",
+      "the English template keeps the same clock shape"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(status: "Recorded 00:00").elapsedClockText,
+      "00:00",
+      "a zero-length take still carries a clock"
+    )
+    XCTAssertNil(
+      MenuBarPopoverContext(status: "Receiving audio").elapsedClockText,
+      "a device-button take has no start time to print"
+    )
+    XCTAssertNil(
+      MenuBarPopoverContext(status: "\(zhRecorded) 1:2").elapsedClockText
+    )
+    XCTAssertNil(MenuBarPopoverContext(status: "").elapsedClockText)
+    XCTAssertNil(MenuBarPopoverContext().elapsedClockText)
+  }
+
+  func testShowsLiveCardOnlyWhileRecordingOrPaused() {
+    XCTAssertTrue(MenuBarPopoverContext(recording: true).showsLiveCard)
+    XCTAssertTrue(
+      MenuBarPopoverContext(connected: true, paused: true).showsLiveCard
+    )
+    XCTAssertTrue(
+      MenuBarPopoverContext(recording: true, paused: true).showsLiveCard,
+      "recording wins inside the live state as it does for presentationState"
+    )
+    let idleStates: [(String, MenuBarPopoverContext)] = [
+      ("pre-snapshot", .preSnapshot),
+      ("disconnected", MenuBarPopoverContext()),
+      ("bound offline", MenuBarPopoverContext(bound: true)),
+      ("scanning", MenuBarPopoverContext(scanning: true)),
+      (
+        "connecting",
+        MenuBarPopoverContext(stateLabel: MenuBarFrozenLabels.connecting)
+      ),
+      ("connected idle", MenuBarPopoverContext(connected: true)),
+      ("saving", MenuBarPopoverContext(connected: true, busy: true)),
+      (
+        "take unknown",
+        MenuBarPopoverContext(
+          connected: true,
+          stateLabel: MenuBarFrozenLabels.takeStateUnknown
+        )
+      ),
+    ]
+    for (name, context) in idleStates {
+      XCTAssertFalse(context.showsLiveCard, name)
+    }
+  }
+
+  /// The status dot follows the presentation-state table: vermilion while
+  /// recording, amber while paused or when the take is unknown, cobalt while
+  /// connecting, green when connected (idle or saving), and grey for the
+  /// offline and scanning states.
+  func testStatusDotMapsEveryPresentationStateToItsLinenCobaltDot() {
+    let cases: [(
+      name: String,
+      context: MenuBarPopoverContext,
+      dot: MenuBarPopoverStatusDot
+    )] = [
+      ("recording", MenuBarPopoverContext(recording: true), .record),
+      (
+        "paused",
+        MenuBarPopoverContext(connected: true, paused: true),
+        .warning
+      ),
+      (
+        "take unknown",
+        MenuBarPopoverContext(
+          connected: true,
+          stateLabel: MenuBarFrozenLabels.takeStateUnknown
+        ),
+        .warning
+      ),
+      (
+        "connecting",
+        MenuBarPopoverContext(stateLabel: MenuBarFrozenLabels.connecting),
+        .accent
+      ),
+      ("connected idle", MenuBarPopoverContext(connected: true), .success),
+      (
+        "saving",
+        MenuBarPopoverContext(connected: true, busy: true),
+        .success
+      ),
+      ("bound offline", MenuBarPopoverContext(bound: true), .muted),
+      ("disconnected", MenuBarPopoverContext(), .muted),
+      ("scanning", MenuBarPopoverContext(scanning: true), .muted),
+    ]
+    for entry in cases {
+      XCTAssertEqual(entry.context.statusDot, entry.dot, entry.name)
+    }
+
+    // Priority still comes only from presentationState: a higher state keeps
+    // its dot and scanning outranks a stale take-unknown label.
+    XCTAssertEqual(
+      MenuBarPopoverContext(recording: true, paused: true).statusDot,
+      .record,
+      "recording beats paused"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        paused: true,
+        stateLabel: MenuBarFrozenLabels.connecting
+      ).statusDot,
+      .warning,
+      "paused beats connecting"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        scanning: true,
+        stateLabel: MenuBarFrozenLabels.takeStateUnknown
+      ).statusDot,
+      .muted,
+      "scanning beats a stale take-unknown label"
+    )
+    XCTAssertEqual(
+      MenuBarPopoverContext(
+        connected: true,
+        busy: true,
+        stateLabel: MenuBarFrozenLabels.connecting
+      ).statusDot,
+      .accent,
+      "connecting outranks saving"
     )
   }
 }

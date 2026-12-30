@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show ChangeNotifier, TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -179,8 +180,29 @@ class _ActiveRecordingBarSnapshot {
   );
 }
 
+/// Cross-widget navigation requests raised outside the shell, such as the
+/// native menu-bar gear. Each [openSettings] call bumps [settingsRevision];
+/// the shell follows every revision it has not handled yet.
+class ShellNavigationRequests extends ChangeNotifier {
+  static const int settingsTabIndex = 2;
+
+  int _settingsRevision = 0;
+
+  int get settingsRevision => _settingsRevision;
+
+  void openSettings() {
+    _settingsRevision++;
+    notifyListeners();
+  }
+}
+
 class AppShell extends StatefulWidget {
-  const AppShell({super.key});
+  const AppShell({super.key, this.requests});
+
+  /// Optional external requests (the menu-bar gear). Null keeps the shell
+  /// self-contained.
+  final ShellNavigationRequests? requests;
+
   @override
   State<AppShell> createState() => _AppShellState();
 }
@@ -190,6 +212,10 @@ class _AppShellState extends State<AppShell> {
   late final _routes = _RecordingRouteObserver(_routeChanged);
   int _index = 0;
   int _handledLiveRevision = 0;
+
+  /// Subscribed [ShellNavigationRequests] and the last revision handled.
+  ShellNavigationRequests? _shellRequests;
+  int _handledSettingsRevision = 0;
 
   /// Launch focus anchor. It sits before every ordered region (but is skipped
   /// after the first Tab), so the first Tab follows the declared order — the
@@ -231,6 +257,54 @@ class _AppShellState extends State<AppShell> {
       _hadLocalTranscriptionJob = listenable.value != null;
       listenable.addListener(_onLocalTranscriptionChanged);
     }
+    _syncShellRequests();
+  }
+
+  @override
+  void didUpdateWidget(covariant AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.requests, widget.requests)) {
+      _syncShellRequests();
+    }
+  }
+
+  /// Follows the external navigation requests. A revision raised before the
+  /// shell subscribed is honoured here, at subscribe time; handled revisions
+  /// belong to the subscribed instance, so a replacement starts from zero.
+  void _syncShellRequests() {
+    final requests = widget.requests;
+    if (identical(requests, _shellRequests)) return;
+    _shellRequests?.removeListener(_onSettingsRequested);
+    _shellRequests = requests;
+    _handledSettingsRevision = 0;
+    requests?.addListener(_onSettingsRequested);
+    if (requests != null && requests.settingsRevision != 0) {
+      _onSettingsRequested();
+    }
+  }
+
+  void _onSettingsRequested() {
+    final requests = _shellRequests;
+    if (requests == null || !mounted) return;
+    if (requests.settingsRevision == _handledSettingsRevision) return;
+    _handledSettingsRevision = requests.settingsRevision;
+    _openSettingsTab();
+  }
+
+  /// Selects the Settings tab. Outside a frame this runs synchronously; while
+  /// a frame is being produced it waits for the post-frame callback and makes
+  /// sure a frame is scheduled.
+  void _openSettingsTab() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle) {
+      _selectTab(ShellNavigationRequests.settingsTabIndex);
+      return;
+    }
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _selectTab(ShellNavigationRequests.settingsTabIndex);
+    });
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 
   void _onLocalTranscriptionChanged() {
@@ -245,6 +319,8 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _shellRequests?.removeListener(_onSettingsRequested);
+    _shellRequests = null;
     _localJobListenable?.removeListener(_onLocalTranscriptionChanged);
     _localJobListenable = null;
     _localJobController = null;

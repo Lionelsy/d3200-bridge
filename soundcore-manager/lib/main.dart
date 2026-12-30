@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'audio/audio_profile.dart';
+import 'audio/live_level_meter.dart';
 import 'l10n/app_l10n.dart';
 import 'l10n/app_locale_binding.dart';
 import 'l10n/menu_bar_localization.dart';
@@ -35,6 +36,12 @@ final List<AppLifecycleListener> _exitListeners = [];
 /// and silently stop the menu-bar snapshots. It is intentionally never read.
 // ignore: unused_element
 MenuBarPresenter? _menuBarPresenter;
+
+/// Top-level reference: a local would let the live-level forwarder be garbage
+/// collected and stop the popover's level history. It is intentionally never
+/// read.
+// ignore: unused_element
+MenuBarLiveLevelForwarder? _menuBarLiveLevelForwarder;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -106,7 +113,8 @@ Future<void> main() async {
     },
     log: debugPrint,
   );
-  _registerMenuBarChannel(controller, shutdown);
+  final shellRequests = ShellNavigationRequests();
+  _registerMenuBarChannel(controller, shutdown, shellRequests);
   if (defaultTargetPlatform == TargetPlatform.macOS) {
     // The first native menu-bar table must carry the resolved locale (not the
     // default zh table), so wait for the bootstrap started above before the
@@ -118,6 +126,7 @@ Future<void> main() async {
       snapshot: () => MenuBarSnapshot.fromController(controller),
       sink: (json) => pushMenuBarSnapshot(json, startup),
     )..start();
+    _menuBarLiveLevelForwarder = MenuBarLiveLevelForwarder(controller);
   }
   final bridge = BridgeService.instance;
   // Attach before start: the first helper stderr lines are the bridge.*
@@ -144,6 +153,7 @@ Future<void> main() async {
   runApp(SoundcoreManagerApp(
     controller: controller,
     bridgeHealthRelease: bridgeHealthRelease,
+    shellRequests: shellRequests,
   ));
   // The frame callback is registered only after runApp; a silent start may
   // never produce a frame, in which case the summary reports absent.
@@ -174,6 +184,23 @@ Future<void> pushMenuBarSnapshot(
   timeline.mark('dart.firstSnapshot', src: 'dart');
 }
 
+/// Wire name of the menu-bar popover theme for a [ThemeMode].
+String menuBarThemeModeName(ThemeMode mode) => mode.name;
+
+/// Pushes the menu-bar popover theme mode to the native side.
+///
+/// Best-effort like the snapshot and localization pushes: channel failures
+/// (including a missing plugin in tests) are logged and swallowed.
+Future<void> pushMenuBarThemeMode(String mode) async {
+  try {
+    await const MethodChannel(
+      'soundcore/menubar',
+    ).invokeMethod<void>('updateThemeMode', mode);
+  } catch (error) {
+    debugPrint('[MenuBar] theme mode push failed: $error');
+  }
+}
+
 /// Routes a `soundcore/menubar` call. The shutdown branch must *return* the
 /// cleanup future: the platform channel only replies to the native side after
 /// the handler's future completes.
@@ -192,6 +219,7 @@ Future<dynamic> Function(MethodCall call) buildMenuBarCallHandler({
   Future<void> Function()? stopScan,
   Future<void> Function()? bindDevice,
   Future<void> Function()? unbindDevice,
+  void Function()? openSettings,
 }) {
   return (call) {
     if (call.method == AppShutdownCoordinator.shutdownMethod) {
@@ -213,9 +241,19 @@ Future<dynamic> Function(MethodCall call) buildMenuBarCallHandler({
       'stopScan' => stopScan?.call() ?? Future<void>.value(),
       'bindDevice' => bindDevice?.call() ?? Future<void>.value(),
       'unbindDevice' => unbindDevice?.call() ?? Future<void>.value(),
+      'openSettings' => _openSettingsCall(openSettings),
       _ => Future<void>.value(),
     };
   };
+}
+
+/// `openSettings` is raised by the menu-bar gear. `Future.sync` turns a
+/// throwing callback into a failed future, like the other arms; without a
+/// callback it is a no-op.
+Future<void> _openSettingsCall(void Function()? openSettings) {
+  return Future<void>.sync(() {
+    openSettings?.call();
+  });
 }
 
 /// `connectDevice` carries a device id; anything else is a no-op so a
@@ -248,6 +286,7 @@ Future<dynamic> handleMenuBarShutdownCall(
 void _registerMenuBarChannel(
   RecorderController controller,
   AppShutdownCoordinator shutdown,
+  ShellNavigationRequests shellRequests,
 ) {
   if (defaultTargetPlatform != TargetPlatform.macOS) return;
   const channel = MethodChannel('soundcore/menubar');
@@ -272,6 +311,7 @@ void _registerMenuBarChannel(
       stopScan: controller.stopScan,
       bindDevice: controller.bindDevice,
       unbindDevice: controller.unbindDevice,
+      openSettings: shellRequests.openSettings,
       shutdown: shutdown,
     ),
   );
@@ -282,6 +322,7 @@ class SoundcoreManagerApp extends StatefulWidget {
     super.key,
     this.controller,
     this.bridgeHealthRelease,
+    this.shellRequests,
   });
 
   final RecorderController? controller;
@@ -289,6 +330,9 @@ class SoundcoreManagerApp extends StatefulWidget {
   /// Optional owner of the bridge-health listener release handle. When set,
   /// disposing the root widget releases the production listener.
   final BridgeHealthRelease? bridgeHealthRelease;
+
+  /// Optional external shell navigation requests (the menu-bar gear).
+  final ShellNavigationRequests? shellRequests;
 
   @override
   State<SoundcoreManagerApp> createState() => _SoundcoreManagerAppState();
@@ -320,17 +364,149 @@ class _SoundcoreManagerAppState extends State<SoundcoreManagerApp> {
           locale: locale,
           supportedLocales: AppL10n.supportedLocales,
           localizationsDelegates: AppL10n.delegates,
-          home: const AppShell(),
+          home: AppShell(requests: widget.shellRequests),
         ),
       ),
     );
     final controller = widget.controller;
     if (controller != null) {
-      return ChangeNotifierProvider.value(value: controller, child: app);
+      return ChangeNotifierProvider.value(
+        value: controller,
+        child: _MenuBarThemeSync(child: app),
+      );
     }
     return ChangeNotifierProvider(
       create: (_) => RecorderController(),
-      child: app,
+      child: _MenuBarThemeSync(child: app),
     );
+  }
+}
+
+/// Pushes the controller's [ThemeMode] to the native menu-bar popover when it
+/// changes.
+///
+/// Sits inside the [ChangeNotifierProvider] so it reads the controller without
+/// waiting for a rendered frame: the app can start with its window hidden. It
+/// pushes from [didChangeDependencies] and the controller listener, never
+/// from [build].
+class _MenuBarThemeSync extends StatefulWidget {
+  const _MenuBarThemeSync({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_MenuBarThemeSync> createState() => _MenuBarThemeSyncState();
+}
+
+class _MenuBarThemeSyncState extends State<_MenuBarThemeSync> {
+  RecorderController? _controller;
+  String? _pushedMode;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncController();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MenuBarThemeSync oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncController();
+  }
+
+  void _syncController() {
+    final controller = context.read<RecorderController>();
+    if (!identical(controller, _controller)) {
+      _controller?.removeListener(_onControllerChanged);
+      _controller = controller;
+      controller.addListener(_onControllerChanged);
+    }
+    _pushIfChanged();
+  }
+
+  void _onControllerChanged() => _pushIfChanged();
+
+  void _pushIfChanged() {
+    final controller = _controller;
+    if (controller == null) return;
+    final mode = menuBarThemeModeName(controller.themeMode);
+    if (mode == _pushedMode) return;
+    _pushedMode = mode;
+    unawaited(pushMenuBarThemeMode(mode));
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_onControllerChanged);
+    _controller = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Forwards the current take's 10 Hz input level to the native menu-bar
+/// popover.
+///
+/// The meter is observed only while the controller is recording and not
+/// paused: adding the observer is what makes the controller compute the
+/// level, so idle and paused states cost nothing. Each 100 ms window pushes
+/// `updateLiveLevel` (including repeated silence readings so the native 24-bar
+/// ring advances and decays cleanly); a no-samples level is pushed as the
+/// meter floor, and channel errors are logged and swallowed.
+class MenuBarLiveLevelForwarder {
+  MenuBarLiveLevelForwarder(this.controller) {
+    controller.addListener(_onControllerChanged);
+    _syncObserver();
+  }
+
+  static const String method = 'updateLiveLevel';
+
+  final RecorderController controller;
+
+  ValueListenable<LiveLevel>? _source;
+  bool _disposed = false;
+
+  bool get _live => controller.recording && !controller.recordingPaused;
+
+  void _onControllerChanged() {
+    if (_disposed) return;
+    _syncObserver();
+  }
+
+  void _syncObserver() {
+    final next = _live ? controller.liveInputLevel : null;
+    if (identical(next, _source)) return;
+    _source?.removeListener(_onLevelChanged);
+    _source = next;
+    next?.addListener(_onLevelChanged);
+  }
+
+  void _onLevelChanged() {
+    if (_disposed) return;
+    final source = _source;
+    if (source == null) return;
+    final level = source.value;
+    final rmsDb = level.hasSamples ? level.rmsDb : LiveLevel.floorDb;
+    unawaited(_push(rmsDb));
+  }
+
+  Future<void> _push(double rmsDb) async {
+    try {
+      await const MethodChannel(
+        'soundcore/menubar',
+      ).invokeMethod<void>(method, rmsDb);
+    } catch (error) {
+      debugPrint('[MenuBar] live level push failed: $error');
+    }
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    controller.removeListener(_onControllerChanged);
+    _source?.removeListener(_onLevelChanged);
+    _source = null;
   }
 }
