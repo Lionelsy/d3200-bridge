@@ -474,7 +474,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeAutoDeleteNoticeTitle =>
-      'Delete device recordings after use (enabled)';
+      'Clean up device recordings after use (enabled)';
 
   @override
   String get homeAutoDeleteNoticeSummary =>
@@ -482,7 +482,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeAutoDeleteNoticeMessage =>
-      'This setting already existed; this update adds no new deletion behavior. A recording on the device is deleted only when this app started and ended it normally and the Mac local copy passes full verification.\nRecordings started with the device button, paused, or interrupted by a disconnect are always kept; the Mac copy and transcript are always kept.\nYou can turn this off in Settings → Retention; after you dismiss this card, it won’t show again.';
+      'This setting already existed; this update adds no new deletion behavior. A recording on the device is deleted only when this app started and ended it normally and the Mac local copy passes full verification.\nRecordings started with the device button, paused, or interrupted by a disconnect are always kept; the Mac copy and transcript are always kept.\nYou can turn this off in Settings → Recording storage and retention; after you dismiss this card, it won’t show again.';
 
   @override
   String homeNotificationBannerSemantics(
@@ -617,7 +617,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get recordingDeviceDeleteKeptAutoDeleteDisabled =>
-      'Delete after use is off · Device recording kept';
+      'Auto-cleanup off · Device recording kept';
 
   @override
   String get recordingDeviceDeleteKeptAckRejected =>
@@ -767,11 +767,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get libraryAutoDeleteEnabled =>
-      'Delete device recordings after use: On';
+      'Clean up device recordings after use: On';
 
   @override
   String get libraryAutoDeleteDisabled =>
-      'Delete device recordings after use: Off';
+      'Clean up device recordings after use: Off';
 
   @override
   String get librarySortNewest => 'Newest first';
@@ -2323,37 +2323,34 @@ class AppLocalizationsEn extends AppLocalizations {
       'Affects only the virtual microphone output, not the original recordings on the device.';
 
   @override
-  String get settingsSectionRetention => 'Retention';
+  String get settingsSectionRetention => 'Recording storage and retention';
 
   @override
-  String get settingsAutoDeleteTitle => 'Delete device recordings after use';
+  String get settingsAutoDeleteTitle => 'Clean up device recordings after use';
 
   @override
   String get settingsAutoDeleteSubtitle =>
-      'After a live microphone session, the device recording is deleted only if this app started and ended it normally and the full Mac copy passed verification. Recordings started with the device button, or paused or disconnected, are kept; Mac copies and transcripts are kept. This switch is on by default.';
+      'Deletes only device copies this app started and ended normally once the Mac copy is verified; all others stay.';
 
   @override
-  String get settingsAutoWavTitle => 'Keep a WAV copy too';
+  String get settingsAutoWavTitle => 'Save an extra WAV copy';
 
   @override
   String get settingsAutoWavSubtitle =>
-      'Off by default: recordings keep only the original .opus; playback and sharing generate .ogg on demand, and transcription is handled by the ASR service. When on, new recordings also generate a 48 kHz WAV (about 5.76 MB/min). Existing WAV copies can still be deleted in “Clean up WAV copies”.';
+      'Also saves a 48 kHz WAV copy for new recordings (about 5.76 MB/min), using more storage.';
 
   @override
   String get settingsSectionAsr => 'Speech to text';
 
   @override
-  String get settingsSectionStorage => 'Local storage';
-
-  @override
-  String get settingsLocalStorageTitle => 'Local recordings';
+  String get settingsLocalStorageTitle => 'Local recordings folder';
 
   @override
   String get settingsLocalStorageSubtitle =>
-      'Exported recordings stay on this Mac; quarantined older files are also kept here before device recordings are deleted.';
+      'Exported recordings stay on this Mac; the quarantine folder holds older files set aside when an ID is reused.';
 
   @override
-  String get settingsOpenExportsAction => 'Open recordings folder';
+  String get settingsOpenExportsAction => 'Open folder';
 
   @override
   String get settingsExportsMissing =>
@@ -2379,7 +2376,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAudioPipelineTargetLabel => 'Target device';
 
   @override
-  String get settingsSectionDiagnostics => 'Diagnostics';
+  String get settingsSectionDiagnostics => 'Audio bridge and diagnostics';
 
   @override
   String get settingsSectionNotifications => 'Alerts';
@@ -2546,9 +2543,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Start in the menu bar automatically after logging in to macOS (uses the system login item).';
 
   @override
-  String get startupRefreshStatus => 'Refresh status';
-
-  @override
   String get startupLoginItemApprovalHint =>
       'Registered, but this app still needs permission. Open Login Items settings and turn on this app.';
 
@@ -2592,11 +2586,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bridgeLogSubtitleExists =>
-      'For diagnosing soundcore Work silence, helper restarts, and similar issues';
+      'Helps diagnose soundcore Work silence, audio bridge restarts, and similar issues';
 
   @override
   String get bridgeLogSubtitleMissing =>
-      'No log yet; it will be created after the bridge starts';
+      'No log yet; it is created when the audio bridge starts';
 
   @override
   String get bridgeLogCopyTail => 'Copy last 50 lines';
@@ -2605,11 +2599,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get bridgeLogOpen => 'Open';
 
   @override
-  String get bridgeMonitorIdleSleepTitle => 'Pause readback when idle';
+  String get bridgeMonitorIdleSleepTitle => 'Pause audio monitoring when idle';
 
   @override
   String get bridgeMonitorIdleSleepSubtitle =>
-      'On by default: pauses readback monitoring when idle, which usually lets the menu bar mic indicator turn off; in rare cases, recording start may be delayed while it resumes. Takes effect on the next bridge start.';
+      'Pauses audio monitoring when idle so the mic indicator turns off; starts may lag. Applies next bridge start.';
 
   @override
   String settingsDiagnosticsExportSuccess(String name, int bytes) {
@@ -2629,13 +2623,30 @@ class AppLocalizationsEn extends AppLocalizations {
       'Couldn’t open the quarantine folder. Try again later, or view the .quarantine folder under the exports directory in Finder.';
 
   @override
-  String get settingsDiagnosticsExportAction => 'Export diagnostics bundle…';
+  String get settingsDiagnosticsExportAction => 'Export…';
 
   @override
-  String get settingsOpenQuarantineAction => 'Open quarantine folder';
+  String get settingsDiagnosticsBundleTitle => 'Diagnostics bundle';
+
+  @override
+  String get settingsDiagnosticsBundleSubtitle =>
+      'Exports redacted diagnostics for troubleshooting audio, connection, or transcription issues.';
+
+  @override
+  String get settingsOpenQuarantineAction => 'Quarantine folder';
 
   @override
   String get settingsDeviceRecheckAction => 'Recheck and delete device copy';
+
+  @override
+  String get settingsDeviceCleanupTitle => 'Clean up device copies';
+
+  @override
+  String get settingsDeviceCleanupSubtitle =>
+      'Lists recordings still on the device so you can recheck and delete them; Mac copies are kept.';
+
+  @override
+  String get settingsDeviceCleanupAction => 'Clean up…';
 
   @override
   String get settingsDeviceRecheckReasonLocalIncomplete =>
@@ -2691,7 +2702,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsDeviceRecheckReasonAutoDeleteDisabled =>
-      '“Delete device recordings after use” is off';
+      '“Clean up device recordings after use” is off';
 
   @override
   String get settingsDeviceRecheckReasonListTimeout =>
@@ -2754,7 +2765,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsDeviceRecheckStatusKeptAutoDeleteDisabled =>
-      'Auto-delete off · device copy kept';
+      'Auto-cleanup off · device copy kept';
 
   @override
   String get settingsDeviceRecheckStatusKeptAckRejected =>
@@ -2799,7 +2810,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsDeviceRecheckUnavailableHint =>
-      'Connect the device, turn on “Delete device recordings after use”, and wait for recording, export, or cleanup to finish, then try again';
+      'Connect the device, turn on “Clean up device recordings after use”, and wait for recording, export, or cleanup to finish, then try again';
 
   @override
   String get settingsDeviceRecheckResultDeleted => 'Deleted device copy';
@@ -3563,6 +3574,32 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get snapshotStatusPausedKept => 'Paused: recording kept on device';
+
+  @override
+  String get snapshotStatusDeviceButtonTake =>
+      'Device button · End on recorder';
+
+  @override
+  String get snapshotStatusDeviceButtonTakePaused =>
+      'Device button · Use the recorder';
+
+  @override
+  String get snapshotStatusTakeUnconfirmed => 'Unconfirmed · End on recorder';
+
+  @override
+  String get detailDeviceTakeTitle => 'Device-started';
+
+  @override
+  String get detailDeviceTakeHint =>
+      'End it on the recorder. The device recording is kept.';
+
+  @override
+  String get deviceTakeReadOnly =>
+      'This recording was started with the device button. Control it on the recorder.';
+
+  @override
+  String get takeUnconfirmedReadOnly =>
+      'Take unconfirmed. Control the recording on the recorder.';
 
   @override
   String get snapshotBridgeError => 'Bridge error';

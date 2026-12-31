@@ -68,6 +68,8 @@ MenuBarSnapshot _snapshot({
   String? error,
   bool takeStateUnknown = false,
   bool startQueued = false,
+  bool takeReadOnly = false,
+  bool deviceButtonTake = false,
 }) => MenuBarSnapshot(
   connected: connected,
   bound: bound,
@@ -87,6 +89,8 @@ MenuBarSnapshot _snapshot({
   devices: devices,
   takeStateUnknown: takeStateUnknown,
   startQueued: startQueued,
+  takeReadOnly: takeReadOnly,
+  deviceButtonTake: deviceButtonTake,
 );
 
 ScannedDevice _device(
@@ -120,106 +124,124 @@ void main() {
             for (final recording in const [false, true]) {
               for (final paused in const [false, true]) {
                 for (final takeStateUnknown in const [false, true]) {
-                  final s = _snapshot(
-                    connected: connected,
-                    bound: bound,
-                    scanning: scanning,
-                    busy: busy,
-                    recording: recording,
-                    paused: paused,
-                    takeStateUnknown: takeStateUnknown,
-                  );
-                  final label =
-                      'connected=$connected bound=$bound scanning=$scanning '
-                      'busy=$busy recording=$recording paused=$paused '
-                      'takeStateUnknown=$takeStateUnknown';
-                  // A connected device with an unresolved take may start
-                  // (the controller probes first); an offline bound one may
-                  // not. `busy` already covers a finalizing take.
-                  expect(
-                    s.canStart,
-                    !recording &&
-                        !paused &&
-                        !busy &&
-                        !scanning &&
-                        (connected || (bound && !takeStateUnknown)),
-                    reason: 'canStart $label',
-                  );
-                  expect(
-                    s.canPause,
-                    connected && recording && !busy,
-                    reason: 'canPause $label',
-                  );
-                  expect(
-                    s.canResume,
-                    connected && paused && !busy,
-                    reason: 'canResume $label',
-                  );
-                  // A queued start is the one extra stop reason, so it is
-                  // asserted over both values inside the existing loops
-                  // instead of adding a dimension every other capability
-                  // would have to repeat.
-                  for (final startQueued in const [false, true]) {
-                    final stop = startQueued
-                        ? _snapshot(
-                            connected: connected,
-                            bound: bound,
-                            scanning: scanning,
-                            busy: busy,
-                            recording: recording,
-                            paused: paused,
-                            takeStateUnknown: takeStateUnknown,
-                            startQueued: true,
-                          )
-                        : s;
-                    expect(
-                      stop.canStop,
-                      connected &&
-                          (recording ||
-                              paused ||
-                              takeStateUnknown ||
-                              startQueued) &&
-                          !busy,
-                      reason: 'canStop $label startQueued=$startQueued',
-                    );
+                  for (final takeReadOnly
+                      in (recording || paused)
+                          ? const [false, true]
+                          : const [false]) {
+                    for (final deviceButtonTake in const [false, true]) {
+                      final s = _snapshot(
+                        connected: connected,
+                        bound: bound,
+                        scanning: scanning,
+                        busy: busy,
+                        recording: recording,
+                        paused: paused,
+                        takeStateUnknown: takeStateUnknown,
+                        takeReadOnly: takeReadOnly,
+                        deviceButtonTake: deviceButtonTake,
+                      );
+                      final label =
+                          'connected=$connected bound=$bound '
+                          'scanning=$scanning busy=$busy recording=$recording '
+                          'paused=$paused takeStateUnknown=$takeStateUnknown '
+                          'takeReadOnly=$takeReadOnly '
+                          'deviceButtonTake=$deviceButtonTake';
+                      // A connected device with an unresolved take may start
+                      // (the controller probes first); an offline bound one may
+                      // not. `busy` already covers a finalizing take.
+                      expect(
+                        s.canStart,
+                        !recording &&
+                            !paused &&
+                            !busy &&
+                            !scanning &&
+                            (connected || (bound && !takeStateUnknown)),
+                        reason: 'canStart $label',
+                      );
+                      expect(
+                        s.canPause,
+                        connected && recording && !busy && !takeReadOnly,
+                        reason: 'canPause $label',
+                      );
+                      expect(
+                        s.canResume,
+                        connected && paused && !busy && !takeReadOnly,
+                        reason: 'canResume $label',
+                      );
+                      // A queued start is the one extra stop reason, so it is
+                      // asserted over both values inside the existing loops
+                      // instead of adding a dimension every other capability
+                      // would have to repeat.
+                      for (final startQueued in const [false, true]) {
+                        final stop = startQueued
+                            ? _snapshot(
+                                connected: connected,
+                                bound: bound,
+                                scanning: scanning,
+                                busy: busy,
+                                recording: recording,
+                                paused: paused,
+                                takeStateUnknown: takeStateUnknown,
+                                startQueued: true,
+                                takeReadOnly: takeReadOnly,
+                                deviceButtonTake: deviceButtonTake,
+                              )
+                            : s;
+                        expect(
+                          stop.canStop,
+                          connected &&
+                              (recording ||
+                                  paused ||
+                                  takeStateUnknown ||
+                                  startQueued) &&
+                              !busy &&
+                              !(takeReadOnly && (recording || paused)),
+                          reason: 'canStop $label startQueued=$startQueued',
+                        );
+                      }
+                      expect(
+                        s.canDisconnect,
+                        connected &&
+                            !recording &&
+                            !paused &&
+                            !takeStateUnknown &&
+                            !busy,
+                        reason: 'canDisconnect $label',
+                      );
+                      expect(
+                        s.canBind,
+                        connected &&
+                            !bound &&
+                            !recording &&
+                            !paused &&
+                            !takeStateUnknown &&
+                            !busy,
+                        reason: 'canBind $label',
+                      );
+                      expect(
+                        s.canUnbind,
+                        connected &&
+                            bound &&
+                            !recording &&
+                            !paused &&
+                            !takeStateUnknown &&
+                            !busy,
+                        reason: 'canUnbind $label',
+                      );
+                      // Paused no longer blocks scanning — the offline paused
+                      // bar offers 「连接设备」 as its only actionable entry.
+                      expect(
+                        s.canScan,
+                        !connected && !recording && !busy && !scanning,
+                        reason: 'canScan $label',
+                      );
+                      expect(
+                        s.canStopScan,
+                        scanning,
+                        reason: 'canStopScan $label',
+                      );
+                    }
                   }
-                  expect(
-                    s.canDisconnect,
-                    connected &&
-                        !recording &&
-                        !paused &&
-                        !takeStateUnknown &&
-                        !busy,
-                    reason: 'canDisconnect $label',
-                  );
-                  expect(
-                    s.canBind,
-                    connected &&
-                        !bound &&
-                        !recording &&
-                        !paused &&
-                        !takeStateUnknown &&
-                        !busy,
-                    reason: 'canBind $label',
-                  );
-                  expect(
-                    s.canUnbind,
-                    connected &&
-                        bound &&
-                        !recording &&
-                        !paused &&
-                        !takeStateUnknown &&
-                        !busy,
-                    reason: 'canUnbind $label',
-                  );
-                  // Paused no longer blocks scanning — the offline paused
-                  // bar offers 「连接设备」 as its only actionable entry.
-                  expect(
-                    s.canScan,
-                    !connected && !recording && !busy && !scanning,
-                    reason: 'canScan $label',
-                  );
-                  expect(s.canStopScan, scanning, reason: 'canStopScan $label');
                 }
               }
             }
@@ -227,6 +249,17 @@ void main() {
         }
       }
     }
+    // Cancelling a queued start stays possible while a read-only take is open.
+    final queued = _snapshot(
+      connected: true,
+      startQueued: true,
+      takeReadOnly: true,
+    );
+    expect(
+      queued.canStop,
+      isTrue,
+      reason: 'canStop connected=true startQueued=true takeReadOnly=true',
+    );
   });
 
   test(
@@ -976,7 +1009,9 @@ void main() {
         ..statusMessage = '录音中 · 文件 42';
       final recording = MenuBarSnapshot.fromController(c);
       expect(recording.stateLabel, '录音中');
-      expect(recording.status, '正在收录音频');
+      expect(recording.status, '录音状态待确认，请在录音豆上按键结束');
+      expect(recording.canPause, isFalse);
+      expect(recording.canStop, isFalse);
       expect(recording.status, isNot(contains('42')));
 
       c

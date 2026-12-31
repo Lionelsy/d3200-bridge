@@ -311,3 +311,13 @@ RecordingReference? _resolveWorkbenchReference(
   if (path != null && controller.exportedPaths.contains(path)) return reference;
   return reference.sessionId == null ? null : reference;
 }
+
+/// Why the App refuses to pause, resume or stop the active take, if it does.
+String? takeReadOnlyReason(RecorderController c, AppLocalizations l) =>
+    !c.activeTakeReadOnly
+    ? null
+    : (c.isDeviceButtonTake ? l.deviceTakeReadOnly : l.takeUnconfirmedReadOnly);
+
+/// Title of the read-only take note shown in the live hero.
+String takeReadOnlyTitle(RecorderController c, AppLocalizations l) =>
+    c.isDeviceButtonTake ? l.detailDeviceTakeTitle : l.menuStateTakeUnknown;

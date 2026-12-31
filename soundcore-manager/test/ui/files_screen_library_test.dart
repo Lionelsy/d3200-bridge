@@ -448,8 +448,8 @@ void main() {
     expect(find.text('设备存储 1.2 GB / 8.0 GB'), findsOneWidget);
     expect(find.text('本地 3 个 · 1.5 MB'), findsOneWidget);
     expect(find.text('待自动删除 2'), findsOneWidget);
-    // Same policy name as Settings → 录音保留 and the one-time notice.
-    expect(find.text('用完删除设备录音：关'), findsOneWidget);
+    // Same policy name as Settings → 录音存储与保留 and the one-time notice.
+    expect(find.text('用完自动清理设备录音：关'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('retry-pending-deletes')));
     await tester.pump();
@@ -475,7 +475,7 @@ void main() {
 
     expect(find.text('设备存储 —'), findsOneWidget);
     expect(find.byKey(const ValueKey('retry-pending-deletes')), findsNothing);
-    expect(find.text('用完删除设备录音：开'), findsOneWidget);
+    expect(find.text('用完自动清理设备录音：开'), findsOneWidget);
   });
 
   testWidgets('storage strip WAV action ends on the content edge at 32 pt', (
@@ -573,7 +573,7 @@ void main() {
     final storage = find.byKey(const ValueKey('storage-overview'));
     final wav = find.byKey(const ValueKey('wav-storage-details'));
     // The full Chinese policy stays rendered (wrapped, not truncated).
-    expect(find.text('用完删除设备录音：关'), findsOneWidget);
+    expect(find.text('用完自动清理设备录音：关'), findsOneWidget);
     expect(find.text('待自动删除 2'), findsOneWidget);
     expect(
       tester.getSize(wav).height,

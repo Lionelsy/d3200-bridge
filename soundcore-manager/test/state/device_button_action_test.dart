@@ -41,6 +41,7 @@ import 'dart:io';
 
 import 'package:anker_recorder/audio/opus_sample_probe.dart';
 import 'package:anker_recorder/platform/menu_bar_presenter.dart';
+import 'package:anker_recorder/protocol/commands.dart';
 import 'package:anker_recorder/protocol/frame.dart';
 import 'package:anker_recorder/protocol/models.dart';
 import 'package:anker_recorder/state/app_settings_store.dart';
@@ -128,11 +129,16 @@ void main() {
     expect(snapshot.stateLabel, '录音中');
     expect(
       snapshot.status,
-      '正在收录音频',
+      '设备按键发起，请在录音豆上按键结束',
       reason: 'a device take has no App press clock and must not invent one',
     );
-    expect(snapshot.canStop, isTrue);
+    expect(snapshot.canPause, isFalse);
+    expect(snapshot.canStop, isFalse);
     expect(snapshot.canStart, isFalse);
+    expect(c.isDeviceButtonTake, isTrue);
+    expect(c.canControlActiveTake, isFalse);
+    expect(c.canPauseRecording, isFalse);
+    expect(c.canStopRecording, isFalse);
   });
 
   test('① 冷启动（status 1 无 fileId）：autoRealtime 清单 kick、写 1A/07 '
@@ -531,10 +537,13 @@ void main() {
     expect(c.statusMessage, '已暂停');
     final pausedSnap = MenuBarSnapshot.fromController(c);
     expect(pausedSnap.stateLabel, '已暂停');
-    expect(pausedSnap.status, '已暂停，设备仍保留本次录音');
-    expect(pausedSnap.canResume, isTrue);
-    expect(pausedSnap.canStop, isTrue);
+    expect(pausedSnap.status, '设备按键发起，请在录音豆上继续或结束');
+    expect(pausedSnap.canResume, isFalse);
+    expect(pausedSnap.canStop, isFalse);
     expect(pausedSnap.canPause, isFalse);
+    expect(c.isDeviceButtonTake, isTrue);
+    expect(c.canControlActiveTake, isFalse);
+    expect(c.canPauseRecording, isFalse);
 
     // 长暂停：2 s settle 之后实时会话结束，恢复必须真正重新开流。
     await _until(
@@ -552,6 +561,18 @@ void main() {
     );
     expect(c.recording, isTrue);
     expect(c.recordingPaused, isFalse);
+    expect(c.isDeviceButtonTake, isTrue);
+    expect(c.canControlActiveTake, isFalse);
+    expect(c.canPauseRecording, isFalse);
+    expect(c.canResumeRecording, isFalse);
+    expect(c.canStopRecording, isFalse);
+    expect(
+      ble.writes
+          .where((f) => isCommand(f, RxCmd.audioType, RxCmd.audioControlId))
+          .length,
+      0,
+      reason: 'a device-key take receives no 0x18/0x82 frame from the App',
+    );
     final resumeStarts = ble.transportStarts;
     expect(resumeStarts, isNotEmpty, reason: 'a new 1A/07 is required');
     expect(
@@ -710,9 +731,13 @@ void main() {
     final c = _controller(ble);
     final id = _newFileId();
     final pushes = <Map<String, Object?>>[];
+    var snapshotReads = 0;
     final presenter = MenuBarPresenter(
       source: c,
-      snapshot: () => MenuBarSnapshot.fromController(c),
+      snapshot: () {
+        snapshotReads++;
+        return MenuBarSnapshot.fromController(c);
+      },
       sink: (json) async => pushes.add(json),
       throttle: const Duration(milliseconds: 10),
     );
@@ -731,9 +756,14 @@ void main() {
     );
     await presenter.flush();
     expect(pushes.last['stateLabel'], '录音中');
-    expect(pushes.last['status'], '正在收录音频');
-    expect(pushes.last['canStop'], isTrue);
+    expect(pushes.last['status'], '设备按键发起，请在录音豆上按键结束');
+    expect(pushes.last['canPause'], isFalse);
+    expect(pushes.last['canStop'], isFalse);
     expect(pushes.last['canStart'], isFalse);
+    // 只读 take 的状态没有计时：相同的 25 键载荷被 presenter 去重，不再推送。
+    final recordingPushes = pushes.length;
+    await presenter.flush();
+    expect(pushes.length, recordingPushes);
 
     ble.emitStatus(2);
     await _until(
@@ -743,10 +773,25 @@ void main() {
     );
     await presenter.flush();
     expect(pushes.last['stateLabel'], '已暂停');
-    expect(pushes.last['status'], '已暂停，设备仍保留本次录音');
-    expect(pushes.last['canResume'], isTrue);
+    expect(pushes.last['status'], '设备按键发起，请在录音豆上继续或结束');
+    expect(pushes.last['canResume'], isFalse);
     expect(pushes.last['canPause'], isFalse);
-    expect(pushes.last['canStop'], isTrue);
+    expect(pushes.last['canStop'], isFalse);
+    final pausedPushes = pushes.length;
+    await presenter.flush();
+    expect(pushes.length, pausedPushes);
+    final readsBeforeTick = snapshotReads;
+
+    // 等 1 s 计时心跳触发一次：只读 take 的状态没有秒数，载荷与上一次相同，
+    // 心跳的重新读取不会推送，但它必须真的重新读过快照。
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(
+      snapshotReads,
+      greaterThan(readsBeforeTick),
+      reason: 'the 1 Hz clock tick re-read the paused snapshot',
+    );
+    await presenter.flush();
+    expect(pushes.length, pausedPushes);
 
     // 停止后回到可开始状态，且不会把设备文件标成“待删除/未知 take”。
     ble.emitStatus(0, durationSec: 30);

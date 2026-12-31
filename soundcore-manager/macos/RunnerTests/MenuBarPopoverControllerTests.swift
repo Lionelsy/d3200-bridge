@@ -1126,15 +1126,23 @@ final class MenuBarLegacyMenuPresentationTests: XCTestCase {
     canStop: Bool = false,
     canDisconnect: Bool = false,
     canBind: Bool = false,
-    canUnbind: Bool = false
+    canUnbind: Bool = false,
+    scanning: Bool = false,
+    busy: Bool = false,
+    recording: Bool = false,
+    paused: Bool = false,
+    canPause: Bool = false,
+    canResume: Bool = false,
+    canScan: Bool = false,
+    canStopScan: Bool = false
   ) -> [String: Any] {
     [
       "connected": NSNumber(value: connected),
       "bound": NSNumber(value: bound),
-      "scanning": NSNumber(value: false),
-      "busy": NSNumber(value: false),
-      "recording": NSNumber(value: false),
-      "paused": NSNumber(value: false),
+      "scanning": NSNumber(value: scanning),
+      "busy": NSNumber(value: busy),
+      "recording": NSNumber(value: recording),
+      "paused": NSNumber(value: paused),
       "deviceName": unwrapOrNull(deviceName),
       "micBattery": unwrapOrNull(micBattery.map { NSNumber(value: $0) }),
       "boxBattery": unwrapOrNull(boxBattery.map { NSNumber(value: $0) }),
@@ -1146,14 +1154,14 @@ final class MenuBarLegacyMenuPresentationTests: XCTestCase {
       "error": unwrapOrNull(error),
       "devices": devices,
       "canStart": NSNumber(value: canStart),
-      "canPause": NSNumber(value: false),
-      "canResume": NSNumber(value: false),
+      "canPause": NSNumber(value: canPause),
+      "canResume": NSNumber(value: canResume),
       "canStop": NSNumber(value: canStop),
       "canDisconnect": NSNumber(value: canDisconnect),
       "canBind": NSNumber(value: canBind),
       "canUnbind": NSNumber(value: canUnbind),
-      "canScan": NSNumber(value: false),
-      "canStopScan": NSNumber(value: false),
+      "canScan": NSNumber(value: canScan),
+      "canStopScan": NSNumber(value: canStopScan),
     ]
   }
 
@@ -1249,6 +1257,96 @@ final class MenuBarLegacyMenuPresentationTests: XCTestCase {
         line: line
       )
     }
+  }
+
+  /// One device state for the sound-field visibility checks: the snapshot
+  /// that drives `render()` and the top-level indices the compact footer
+  /// menu must leave visible for it (connect or disconnect, bind or unbind
+  /// when connected, separator 18, quit).
+  private struct FooterMenuState {
+    let label: String
+    let snapshot: [String: Any]
+    let compactVisible: [Int]
+  }
+
+  /// The seven device states the compact footer menu and the full right-click
+  /// menu are checked against.
+  private func footerMenuStates() -> [FooterMenuState] {
+    [
+      FooterMenuState(
+        label: "disconnected unbound",
+        snapshot: snapshot(),
+        compactVisible: [7, 18, 20]
+      ),
+      FooterMenuState(
+        label: "disconnected bound",
+        snapshot: snapshot(bound: true, deviceName: "soundcore Work"),
+        compactVisible: [7, 18, 20]
+      ),
+      FooterMenuState(
+        label: "scanning",
+        snapshot: snapshot(
+          stateLabel: "正在扫描…",
+          scanning: true,
+          canStopScan: true
+        ),
+        compactVisible: [7, 18, 20]
+      ),
+      FooterMenuState(
+        label: "connected idle",
+        snapshot: snapshot(
+          connected: true,
+          stateLabel: "已连接",
+          deviceName: "soundcore Work",
+          micBattery: 88,
+          canStart: true,
+          canDisconnect: true,
+          canBind: true
+        ),
+        compactVisible: [8, 9, 18, 20]
+      ),
+      FooterMenuState(
+        label: "recording",
+        snapshot: snapshot(
+          connected: true,
+          bound: true,
+          stateLabel: "录音中",
+          deviceName: "soundcore Work",
+          micBattery: 88,
+          canStop: true,
+          recording: true,
+          canPause: true
+        ),
+        compactVisible: [8, 10, 18, 20]
+      ),
+      FooterMenuState(
+        label: "paused",
+        snapshot: snapshot(
+          connected: true,
+          bound: true,
+          stateLabel: "已暂停",
+          deviceName: "soundcore Work",
+          micBattery: 88,
+          canStop: true,
+          paused: true,
+          canResume: true
+        ),
+        compactVisible: [8, 10, 18, 20]
+      ),
+      FooterMenuState(
+        label: "take unknown",
+        snapshot: snapshot(
+          connected: true,
+          bound: true,
+          stateLabel: "录音状态待确认",
+          deviceName: "soundcore Work",
+          micBattery: 88,
+          canStart: true,
+          canStop: true
+        ),
+        compactVisible: [8, 10, 18, 20]
+      ),
+    ]
   }
 
   // MARK: - Tests
@@ -1597,6 +1695,289 @@ final class MenuBarLegacyMenuPresentationTests: XCTestCase {
       submenu.items.map(\.state),
       [.on, .off, .off, .off],
       "an unknown chip id must not clear the checkmark"
+    )
+  }
+
+  // MARK: - Sound field visibility
+
+  /// The popover already offers the sound field, so the footer menu hides
+  /// the sound-field group and the separator right before it while keeping
+  /// the separator after it as the rule before Quit.
+  func testCompactFooterMenuHidesTheSoundFieldGroupAndItsLeadingSeparator() {
+    let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 18))
+    for state in footerMenuStates() {
+      controller.applySnapshotForTesting(state.snapshot)
+      var presenterRan = false
+      controller.showFooterMenuForTesting(anchoredTo: anchor) { menu, _, _ in
+        presenterRan = true
+        XCTAssertTrue(
+          menu.items[16].isHidden,
+          "\(state.label): items[16] must stay hidden in the footer menu"
+        )
+        XCTAssertTrue(
+          menu.items[17].isHidden,
+          "\(state.label): items[17] must stay hidden in the footer menu"
+        )
+        XCTAssertFalse(
+          menu.items[18].isHidden,
+          "\(state.label): items[18] must stay visible in the footer menu"
+        )
+      }
+      XCTAssertTrue(presenterRan, "\(state.label): the footer presenter must run")
+    }
+  }
+
+  /// Per device state the compact footer menu shows only the advanced rows
+  /// the popover does not offer, one separator and Quit.
+  func testCompactFooterMenuVisibleItemsAreOnlyTheAdvancedOnes() {
+    let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 18))
+    for state in footerMenuStates() {
+      controller.applySnapshotForTesting(state.snapshot)
+      var presenterRan = false
+      controller.showFooterMenuForTesting(anchoredTo: anchor) { [unowned self] menu, _, _ in
+        presenterRan = true
+        XCTAssertEqual(
+          self.visibleIndices(in: menu),
+          state.compactVisible,
+          "\(state.label): the footer menu keeps only the advanced rows"
+        )
+        self.assertNoOrphanSeparators(menu, "\(state.label) footer menu")
+      }
+      XCTAssertTrue(presenterRan, "\(state.label): the footer presenter must run")
+    }
+  }
+
+  /// The real footer presentation ("更多…") recomputes the same compact shape
+  /// for every snapshot applied while the menu tracks, and closing it
+  /// restores the sound-field group.
+  func testCompactFooterMenuKeepsItsShapeInsideTheFooterPresentation() throws {
+    let menu = try XCTUnwrap(controller.legacyMenuForTesting)
+    let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 18))
+    controller.applySnapshotForTesting(
+      snapshot(
+        connected: true,
+        bound: true,
+        stateLabel: "已连接",
+        deviceName: "soundcore Work"
+      )
+    )
+    let states = footerMenuStates()
+    var presenterRan = false
+    controller.showFooterMenuForTesting(anchoredTo: anchor) { [unowned self] presented, _, _ in
+      presenterRan = true
+      XCTAssertTrue(
+        self.controller.popoverControllerForTesting?.isMenuTracking == true,
+        "the footer presentation must be tracking"
+      )
+      for state in states {
+        self.controller.applySnapshotForTesting(state.snapshot)
+        XCTAssertEqual(
+          self.visibleIndices(in: presented),
+          state.compactVisible,
+          "\(state.label): the footer presentation keeps only the advanced rows"
+        )
+        self.assertNoOrphanSeparators(
+          presented,
+          "\(state.label) in the footer presentation"
+        )
+      }
+    }
+    XCTAssertTrue(presenterRan, "the footer presenter must run")
+    XCTAssertEqual(menu.items.count, 21)
+    for index in [16, 17, 18] {
+      XCTAssertFalse(
+        menu.items[index].isHidden,
+        "items[\(index)] must return to the full menu when the footer presentation ends"
+      )
+    }
+  }
+
+  /// Closing the footer presentation restores the full right-click menu:
+  /// items 16, 17 and 18 come back, the submenu keeps its four modes and the
+  /// selected check mark, and no item was removed.
+  func testFullMenuKeepsTheSoundFieldGroupAfterTheFooterMenuCloses() throws {
+    let menu = try XCTUnwrap(controller.legacyMenuForTesting)
+    let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 88, height: 18))
+    controller.applySnapshotForTesting(
+      snapshot(
+        connected: true,
+        bound: true,
+        stateLabel: "已连接",
+        deviceName: "soundcore Work",
+        audioProfile: "far"
+      )
+    )
+    var presenterRan = false
+    controller.showFooterMenuForTesting(anchoredTo: anchor) { _, _, _ in
+      presenterRan = true
+    }
+    XCTAssertTrue(presenterRan, "the footer presenter must run")
+    XCTAssertEqual(menu.items.count, 21)
+    for index in [16, 17, 18] {
+      XCTAssertFalse(
+        menu.items[index].isHidden,
+        "items[\(index)] must be visible again after the footer menu closes"
+      )
+    }
+    XCTAssertTrue(menu.items[16].isSeparatorItem)
+    XCTAssertTrue(menu.items[18].isSeparatorItem)
+    let profile = menu.items[17]
+    XCTAssertEqual(profile.title, "声场模式")
+    let submenu = try XCTUnwrap(profile.submenu)
+    XCTAssertEqual(submenu.items.map(\.title), ["远端", "衣领", "贴嘴", "原声"])
+    XCTAssertEqual(
+      submenu.items.compactMap { $0.representedObject as? String },
+      ["far", "shirt", "close", "off"]
+    )
+    XCTAssertEqual(
+      submenu.items.map(\.state),
+      [.on, .off, .off, .off],
+      "the selected check mark must survive the footer presentation"
+    )
+  }
+
+  /// The right-click menu never hides the sound-field group or either of its
+  /// separators, whatever the device state is.
+  func testFullMenuNeverHidesTheSoundFieldGroup() throws {
+    let menu = try XCTUnwrap(controller.legacyMenuForTesting)
+    for state in footerMenuStates() {
+      controller.applySnapshotForTesting(state.snapshot)
+      for index in [16, 17, 18] {
+        XCTAssertFalse(
+          menu.items[index].isHidden,
+          "\(state.label): items[\(index)] must stay visible in the full menu"
+        )
+      }
+      XCTAssertEqual(menu.items.count, 21, "\(state.label): the menu keeps all items")
+      assertNoOrphanSeparators(menu, "\(state.label) full menu")
+    }
+  }
+
+  // MARK: - Read-only takes in the legacy menu
+
+  /// A device-button take is read-only: the App may not pause, resume or end
+  /// it, so items 13-15 stay visible but disabled for both the recording and
+  /// the paused snapshot, and the popover context carries the same three
+  /// capabilities as false for the disabled cards. A controllable App take
+  /// keeps pause and stop enabled and leaves resume disabled.
+  func testReadOnlyDeviceTakeDisablesPauseAndStopItems() throws {
+    let menu = try XCTUnwrap(controller.legacyMenuForTesting)
+    let pause = menu.items[13]
+    let resume = menu.items[14]
+    let stop = menu.items[15]
+    let popover = try XCTUnwrap(controller.popoverControllerForTesting)
+
+    controller.applySnapshotForTesting(
+      snapshot(
+        connected: true,
+        bound: true,
+        stateLabel: "录音中",
+        status: "设备按键发起，请在录音豆上按键结束",
+        recording: true,
+        canPause: false,
+        canResume: false
+      )
+    )
+    for (item, name) in [(pause, "pause"), (resume, "resume"), (stop, "stop")] {
+      XCTAssertFalse(item.isHidden, "\(name) stays visible in the full menu")
+      XCTAssertFalse(item.isEnabled, "\(name) is disabled for a read-only recording")
+    }
+    popover.flushPendingContextForTesting()
+    let readOnlyRecording = popover.contextForTesting
+    XCTAssertTrue(readOnlyRecording.recording)
+    XCTAssertFalse(readOnlyRecording.paused)
+    XCTAssertFalse(
+      readOnlyRecording.canPause,
+      "the popover offers no pause for a read-only recording"
+    )
+    XCTAssertFalse(
+      readOnlyRecording.canResume,
+      "the popover offers no resume for a read-only recording"
+    )
+    XCTAssertFalse(
+      readOnlyRecording.canStop,
+      "the popover offers no stop for a read-only recording"
+    )
+    XCTAssertEqual(
+      readOnlyRecording.status,
+      "设备按键发起，请在录音豆上按键结束"
+    )
+    XCTAssertEqual(
+      readOnlyRecording.transportRowIDs,
+      [.stopRecording, .pauseRecording]
+    )
+
+    controller.applySnapshotForTesting(
+      snapshot(
+        connected: true,
+        bound: true,
+        stateLabel: "录音中",
+        status: "正在收录音频",
+        canStop: true,
+        recording: true,
+        canPause: true,
+        canResume: false
+      )
+    )
+    XCTAssertTrue(pause.isEnabled, "a controllable recording keeps pause enabled")
+    XCTAssertTrue(stop.isEnabled, "a controllable recording keeps stop enabled")
+    XCTAssertFalse(resume.isEnabled, "resume has no paused take to continue")
+    popover.flushPendingContextForTesting()
+    let controllableRecording = popover.contextForTesting
+    XCTAssertTrue(controllableRecording.recording)
+    XCTAssertFalse(controllableRecording.paused)
+    XCTAssertTrue(
+      controllableRecording.canPause,
+      "the popover offers pause for a controllable recording"
+    )
+    XCTAssertTrue(
+      controllableRecording.canStop,
+      "the popover offers stop for a controllable recording"
+    )
+    XCTAssertEqual(controllableRecording.status, "正在收录音频")
+    XCTAssertEqual(
+      controllableRecording.transportRowIDs,
+      [.stopRecording, .pauseRecording]
+    )
+
+    controller.applySnapshotForTesting(
+      snapshot(
+        connected: true,
+        bound: true,
+        stateLabel: "已暂停",
+        status: "设备按键发起，请在录音豆上继续或结束",
+        paused: true,
+        canPause: false,
+        canResume: false
+      )
+    )
+    for (item, name) in [(pause, "pause"), (resume, "resume"), (stop, "stop")] {
+      XCTAssertFalse(item.isHidden, "\(name) stays visible in the full menu")
+      XCTAssertFalse(item.isEnabled, "\(name) is disabled for a read-only paused take")
+    }
+    popover.flushPendingContextForTesting()
+    let readOnlyPaused = popover.contextForTesting
+    XCTAssertTrue(readOnlyPaused.paused)
+    XCTAssertFalse(readOnlyPaused.recording)
+    XCTAssertFalse(
+      readOnlyPaused.canPause,
+      "the popover offers no pause for a read-only paused take"
+    )
+    XCTAssertFalse(
+      readOnlyPaused.canResume,
+      "the popover offers no resume for a read-only paused take"
+    )
+    XCTAssertFalse(
+      readOnlyPaused.canStop,
+      "the popover offers no stop for a read-only paused take"
+    )
+    XCTAssertEqual(
+      readOnlyPaused.status,
+      "设备按键发起，请在录音豆上继续或结束"
+    )
+    XCTAssertEqual(
+      readOnlyPaused.transportRowIDs,
+      [.stopRecording, .resumeRecording]
     )
   }
 }

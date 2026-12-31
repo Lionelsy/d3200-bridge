@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import '../support/device_take_authority.dart';
 import '../support/settings_surface_isolation.dart';
 
 import 'app_icon_finder.dart';
@@ -596,7 +597,7 @@ void main() {
   });
 }
 
-class _ThreePaneController extends RecorderController {
+class _ThreePaneController extends RecorderController with DeviceTakeAuthority {
   _ThreePaneController() : super(loadPersistedState: false);
 
   final views = <String, RecordingViewData>{};
@@ -623,6 +624,7 @@ class _ThreePaneController extends RecorderController {
     final reference = RecordingReference(sessionId: sessionId);
     current = reference;
     recording = true;
+    pausedTake = false;
     views[reference.key] = RecordingViewData(
       reference: reference,
       title: '当前录音',
@@ -634,7 +636,10 @@ class _ThreePaneController extends RecorderController {
     notifyListeners();
   }
 
-  void pauseLiveTake() => _replaceCurrentTake(paused: true);
+  void pauseLiveTake() {
+    pausedTake = true;
+    _replaceCurrentTake(paused: true);
+  }
   void finalizeLiveTake() => _replaceCurrentTake(finalizing: true);
 
   void _replaceCurrentTake({bool paused = false, bool finalizing = false}) {

@@ -19,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../support/device_take_authority.dart';
 import '../support/settings_surface_isolation.dart';
 
 class _PeriodicTracker {
@@ -48,7 +49,7 @@ class _PeriodicTracker {
   }
 }
 
-class _LiveController extends RecorderController {
+class _LiveController extends RecorderController with DeviceTakeAuthority {
   _LiveController() : super(loadPersistedState: false);
 
   Duration? elapsed;

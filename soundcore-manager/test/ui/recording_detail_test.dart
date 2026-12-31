@@ -24,6 +24,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import '../support/device_take_authority.dart';
 import '../support/settings_surface_isolation.dart';
 
 import 'app_icon_finder.dart';
@@ -2932,12 +2933,14 @@ void main() {
   });
 
   testWidgets(
-    'live hero hides the timer for device-started takes and stops when elapsed clears',
+    'live hero shows a read-only note for device-started takes and stops when elapsed clears',
     (tester) async {
       const reference = RecordingReference(sessionId: 'embedded-device-take');
       final c = _RecordingController()
         ..connected = true
-        ..recording = true;
+        ..recording = true
+        ..deviceTake = true
+        ..controllable = false;
       c.views[reference.key] = const RecordingViewData(
         reference: reference,
         title: '设备按键录音',
@@ -2945,6 +2948,8 @@ void main() {
         live: true,
       );
       addTearDown(c.dispose);
+      expect(c.isDeviceButtonTake, isTrue);
+      expect(c.activeTakeReadOnly, isTrue);
       await pump(
         tester,
         c,
@@ -2955,7 +2960,24 @@ void main() {
       );
 
       final timer = find.byKey(const ValueKey('recording-detail-live-timer'));
+      final noteTitle = find.byKey(
+        const ValueKey('recording-detail-live-note-title'),
+      );
+      final noteHint = find.byKey(
+        const ValueKey('recording-detail-live-note-hint'),
+      );
+      final pause = find.byKey(const ValueKey('pause-recording'));
+      final stop = find.byKey(const ValueKey('stop-recording'));
+      const reason = '本次录音由设备按键发起，请在录音豆上操作';
       expect(timer, findsNothing);
+      expect(noteTitle, findsOneWidget);
+      expect(find.text('设备按键发起'), findsOneWidget);
+      expect(noteHint, findsOneWidget);
+      expect(find.text('请在录音豆上按键结束，设备原文件自动保留'), findsOneWidget);
+      expect(tester.widget<IconButton>(pause).onPressed, isNull);
+      expect(tester.widget<TextButton>(stop).onPressed, isNull);
+      expect(tester.widget<IconButton>(pause).tooltip, reason);
+      expect(find.byTooltip(reason), findsNWidgets(2));
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('recording-detail-live-hero')),
@@ -2964,18 +2986,28 @@ void main() {
         findsOneWidget,
       );
 
-      c.elapsedValue = const Duration(seconds: 65);
+      c.elapsedValue = const Duration(seconds: 1);
       c.notifyListeners();
       await tester.pump();
-      expect(find.text('00:01:05'), findsOneWidget);
+      expect(timer, findsOneWidget);
+      expect(find.text('00:00:01'), findsOneWidget);
+      expect(noteTitle, findsNothing);
+      expect(noteHint, findsNothing);
+      expect(tester.widget<IconButton>(pause).onPressed, isNull);
+      expect(tester.widget<TextButton>(stop).onPressed, isNull);
+      expect(tester.widget<IconButton>(pause).tooltip, reason);
+      expect(find.byTooltip(reason), findsNWidgets(2));
 
       c.elapsedValue = null;
       c.notifyListeners();
       await tester.pump();
       expect(timer, findsNothing);
+      expect(noteTitle, findsOneWidget);
+      expect(find.text('设备按键发起'), findsOneWidget);
+      expect(noteHint, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 2));
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
@@ -5213,7 +5245,7 @@ void main() {
   });
 }
 
-class _RecordingController extends RecorderController {
+class _RecordingController extends RecorderController with DeviceTakeAuthority {
   _RecordingController() : super(loadPersistedState: false);
   final views = <String, RecordingViewData>{};
   RecordingReference? _current;

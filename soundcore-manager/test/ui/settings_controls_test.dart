@@ -1,5 +1,5 @@
-// 设置页新增控件：默认输入按钮、默认输入守护开关、回读监听休眠、提醒分组、
-// 设备副本重校验弹窗与诊断区分割线间距。
+// 设置页新增控件：默认输入按钮、默认输入守护开关、音频监听休眠、提醒分组、
+// 设备副本重校验弹窗与两张卡片 32 pt 分隔线。
 
 import 'dart:async';
 import 'dart:convert';
@@ -417,9 +417,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  // ── 空闲时暂停回读监听 ─────────────────────────────────────────────
+  // ── 空闲时暂停音频监听 ─────────────────────────────────────────────
 
-  testWidgets('空闲时暂停回读监听：默认开、位于诊断组，文案写清收益代价与生效时机', (tester) async {
+  testWidgets('空闲时暂停音频监听：默认开、位于诊断组，文案写清收益代价与生效时机', (tester) async {
     final c = newController();
     await pumpSettings(
       tester,
@@ -432,10 +432,10 @@ void main() {
     expect(
       find.descendant(of: find.byKey(_diagnosticsGroup), matching: row),
       findsOneWidget,
-      reason: '回读监听休眠开关属于诊断组',
+      reason: '空闲时暂停音频监听开关属于诊断组',
     );
     expect(
-      find.descendant(of: row, matching: find.text('空闲时暂停回读监听')),
+      find.descendant(of: row, matching: find.text('空闲时暂停音频监听')),
       findsOneWidget,
     );
     final sw = tester.widget<Switch>(switchOf('settings-monitor-idle-sleep'));
@@ -443,19 +443,21 @@ void main() {
     expect(sw.onChanged, isNotNull);
 
     final text = rowText(tester, const ValueKey('settings-monitor-idle-sleep'));
-    expect(text, contains('默认开启'));
+    expect(text, isNot(contains('默认开启')));
+    expect(text, contains('音频监听'));
     expect(text, contains('菜单栏'));
     expect(text, contains('麦克风'));
     expect(text, contains('指示灯'));
     expect(text, contains('熄灭'));
     expect(text, contains('延迟'));
     expect(text, contains('恢复'));
-    expect(text, contains('下次桥接启动'));
+    expect(text, contains('等待监听恢复'));
+    expect(text, contains('下次音频桥接启动'));
     expect(text, isNot(contains('一定')));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('空闲时暂停回读监听：写入只改该键，预置的其它设置保持原值', (tester) async {
+  testWidgets('空闲时暂停音频监听：写入只改该键，预置的其它设置保持原值', (tester) async {
     final preset = presetSettingsJson();
     expect(
       preset.keys,
@@ -514,7 +516,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('空闲时暂停回读监听：预置 false 时加载后显示关', (tester) async {
+  testWidgets('空闲时暂停音频监听：预置 false 时加载后显示关', (tester) async {
     await writeSettingsJson(tester, {'monitorSleepWhenIdle': false});
     final c = newController();
     await pumpSettings(
@@ -531,7 +533,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('空闲时暂停回读监听：保存失败回滚并提示', (tester) async {
+  testWidgets('空闲时暂停音频监听：保存失败回滚并提示', (tester) async {
     final c = newController();
     await pumpSettings(
       tester,
@@ -1144,7 +1146,7 @@ void main() {
     await tester.pump();
     expect(
       recheckResultText(tester, 1783917052),
-      '不可用：当前无法确认。请先连接设备、开启「用完删除设备录音」，并等待录音、导出或清理结束后重试',
+      '不可用：当前无法确认。请先连接设备、开启「用完自动清理设备录音」，并等待录音、导出或清理结束后重试',
     );
 
     // kept 文案：短句说明保留原因，不夸大本地副本状态。
@@ -1179,7 +1181,7 @@ void main() {
     await tester.pump();
     expect(
       recheckResultText(tester, 1783917051),
-      '不可用：当前无法确认。请先连接设备、开启「用完删除设备录音」，并等待录音、导出或清理结束后重试',
+      '不可用：当前无法确认。请先连接设备、开启「用完自动清理设备录音」，并等待录音、导出或清理结束后重试',
     );
     expect(tester.takeException(), isNull);
   });
@@ -1193,7 +1195,7 @@ void main() {
       size: const Size(520, 560),
       scale: 2,
     );
-    // 弹窗入口在诊断组；窄窗里先滚动到它。
+    // 弹窗入口在存储组；窄窗里先滚动到它。
     final scrollable = contentScrollable('storageDiagnostics');
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('settings-device-recheck')),
@@ -1214,9 +1216,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  // ── 诊断区间距与操作按钮 ───────────────────────────────────────────
+  // ── 两张卡片的 32 pt 分隔线与操作按钮 ──────────────────────────────
 
-  testWidgets('诊断区分割线间距 8 pt，存储与诊断操作 32 pt 贴右缘，自检移入音频组', (tester) async {
+  testWidgets('两张卡片统一 32 pt 分隔线，六个操作 32 pt 贴右缘，自检移入音频组', (tester) async {
     final c = newController();
     await pumpSettings(
       tester,
@@ -1225,113 +1227,214 @@ void main() {
     );
     await settleControls(tester);
 
-    final group = find.byKey(_diagnosticsGroup);
-    final groupRect = tester.getRect(group);
-    final dividers = find.descendant(
-      of: group,
-      matching: find.byWidgetPredicate(
-        (w) => w is Divider && w.height == 1 && w.thickness == 1,
-      ),
-    );
-    expect(dividers, findsNWidgets(2), reason: '诊断组内两条 1 pt 分隔线');
-    for (final element in dividers.evaluate()) {
-      final divider = find.byWidget(element.widget);
-      final padding = tester.widget<Padding>(
-        find.ancestor(of: divider, matching: find.byType(Padding)).first,
-      );
-      expect(
-        padding.padding,
-        const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-        reason: '分隔线上下各 8 pt',
-      );
-    }
-
-    final firstDivider = dividers.at(0);
-    final secondDivider = dividers.at(1);
-    final bridgeSubtitle = find.descendant(
-      of: group,
-      matching: find.textContaining(RegExp('helper 重启|还没有日志')),
-    );
-    expect(bridgeSubtitle, findsOneWidget);
-    expect(
-      tester.getTopLeft(firstDivider).dy -
-          tester.getBottomLeft(bridgeSubtitle).dy,
-      closeTo(AppSpacing.sm, 0.5),
-      reason: '桥接日志行到第一条分隔线 8 pt',
-    );
-    final monitor = find.byKey(const ValueKey('settings-monitor-idle-sleep'));
-    expect(
-      tester.getTopLeft(monitor).dy - tester.getRect(firstDivider).bottom,
-      closeTo(AppSpacing.sm, 0.5),
-      reason: '第一条分隔线到回读监听行 8 pt',
-    );
-    expect(
-      tester.getTopLeft(secondDivider).dy - tester.getBottomLeft(monitor).dy,
-      closeTo(AppSpacing.sm, 0.5),
-      reason: '回读监听行到第二条分隔线 8 pt',
-    );
-
-    const actionKeys = <String>[
-      'settings-export-diagnostics',
-      'settings-device-recheck',
-    ];
-    for (final key in actionKeys) {
-      final button = find.byKey(ValueKey(key));
-      expect(
-        find.descendant(of: group, matching: button),
-        findsOneWidget,
-        reason: '$key 在诊断组内',
-      );
-      expect(
-        tester.getSize(button).height,
-        closeTo(AppLayout.controlMd, 0.5),
-        reason: '$key 是 32 pt 操作',
-      );
-    }
-    final firstAction = find.byKey(ValueKey(actionKeys.first));
-    expect(
-      tester.getTopLeft(firstAction).dy - tester.getRect(secondDivider).bottom,
-      closeTo(AppSpacing.sm, 0.5),
-      reason: '第二条分隔线到操作按钮 8 pt',
-    );
-    final lastAction = find.byKey(ValueKey(actionKeys.last));
-    expect(
-      tester.getTopRight(lastAction).dx,
-      closeTo(groupRect.right - AppSpacing.lg, 0.5),
-      reason: '最右操作按钮右缘贴分组卡片内右缘',
-    );
-
-    // 本地存储组：打开本地录音目录与隔离目录，两个 32 pt 操作贴卡片内右缘。
     final storage = find.byKey(const ValueKey('settings-storage-group'));
     final storageRect = tester.getRect(storage);
-    for (final key in const [
-      'settings-open-exports-directory',
-      'settings-open-quarantine',
-    ]) {
-      final button = find.byKey(ValueKey(key));
+    final diagnostics = find.byKey(_diagnosticsGroup);
+    final diagnosticsRect = tester.getRect(diagnostics);
+
+    bool isXxl(Divider d) => d.height == AppSpacing.xxl;
+
+    // 存储卡片：四行三线，行序 auto-delete → auto-wav → 目录 → 清理。
+    final storageDividers = find.descendant(
+      of: storage,
+      matching: find.byWidgetPredicate((w) => w is Divider && isXxl(w)),
+    );
+    expect(storageDividers, findsNWidgets(3), reason: '存储卡片三条 32 pt 分隔线');
+    expect(
+      find.descendant(of: storage, matching: find.byType(Divider)),
+      findsNWidgets(3),
+      reason: '分隔线统一为 32 pt 样式',
+    );
+    const storageRows = <String>[
+      'settings-auto-delete',
+      'settings-auto-wav',
+      'settings-local-directory-row',
+      'settings-device-cleanup-row',
+    ];
+    final storageRowFinders = [
+      for (final key in storageRows) find.byKey(ValueKey(key)),
+    ];
+    for (var i = 0; i < storageRowFinders.length; i++) {
       expect(
-        find.descendant(of: storage, matching: button),
+        find.descendant(of: storage, matching: storageRowFinders[i]),
         findsOneWidget,
-        reason: '$key 在本地存储组内',
+        reason: '${storageRows[i]} 在存储卡片内',
+      );
+      if (i > 0) {
+        expect(
+          tester.getTopLeft(storageRowFinders[i]).dy,
+          greaterThan(tester.getTopLeft(storageRowFinders[i - 1]).dy),
+          reason: '行顺序：${storageRows[i - 1]} → ${storageRows[i]}',
+        );
+      }
+    }
+    for (var i = 0; i < storageRowFinders.length - 1; i++) {
+      final divider = storageDividers.at(i);
+      final center = tester.getRect(divider).center.dy;
+      expect(
+        center - tester.getBottomLeft(storageRowFinders[i]).dy,
+        closeTo(AppSpacing.lg, 0.5),
+        reason: '${storageRows[i]} 底到分隔线中心 16 pt',
       );
       expect(
-        tester.getSize(button).height,
-        closeTo(AppLayout.controlMd, 0.5),
-        reason: '$key 是 32 pt 操作',
+        tester.getTopLeft(storageRowFinders[i + 1]).dy - center,
+        closeTo(AppSpacing.lg, 0.5),
+        reason: '分隔线中心到 ${storageRows[i + 1]} 16 pt',
       );
     }
+
+    // 诊断卡片：三行两线，行序 音频监听 → 桥接日志 → 故障诊断包。
+    final diagnosticsDividers = find.descendant(
+      of: diagnostics,
+      matching: find.byWidgetPredicate((w) => w is Divider && isXxl(w)),
+    );
+    expect(diagnosticsDividers, findsNWidgets(2), reason: '诊断卡片两条 32 pt 分隔线');
     expect(
-      tester
-          .getTopRight(find.byKey(const ValueKey('settings-open-quarantine')))
-          .dx,
-      closeTo(storageRect.right - AppSpacing.lg, 0.5),
-      reason: '本地存储组最右操作贴分组卡片内右缘',
+      find.descendant(of: diagnostics, matching: find.byType(Divider)),
+      findsNWidgets(2),
+      reason: '诊断卡片不再使用 1 pt 内缩分隔线',
+    );
+    const diagnosticsRows = <String>[
+      'settings-monitor-idle-sleep',
+      'settings-bridge-log-row',
+      'settings-diagnostics-bundle-row',
+    ];
+    final diagnosticsRowFinders = [
+      for (final key in diagnosticsRows) find.byKey(ValueKey(key)),
+    ];
+    for (var i = 0; i < diagnosticsRowFinders.length; i++) {
+      expect(
+        find.descendant(of: diagnostics, matching: diagnosticsRowFinders[i]),
+        findsOneWidget,
+        reason: '${diagnosticsRows[i]} 在诊断卡片内',
+      );
+      if (i > 0) {
+        expect(
+          tester.getTopLeft(diagnosticsRowFinders[i]).dy,
+          greaterThan(tester.getTopLeft(diagnosticsRowFinders[i - 1]).dy),
+          reason: '行顺序：${diagnosticsRows[i - 1]} → ${diagnosticsRows[i]}',
+        );
+      }
+    }
+    final monitor = diagnosticsRowFinders[0];
+    final bridgeRow = diagnosticsRowFinders[1];
+    final bundleRow = diagnosticsRowFinders[2];
+    expect(
+      tester.getTopLeft(bridgeRow).dy - tester.getBottomLeft(monitor).dy,
+      closeTo(AppSpacing.xxl, 0.5),
+      reason: '开关底到桥接日志行顶 32 pt',
+    );
+    expect(
+      tester.getTopLeft(bundleRow).dy - tester.getBottomLeft(bridgeRow).dy,
+      closeTo(AppSpacing.xxl, 0.5),
+      reason: '桥接日志行底到故障诊断包行顶 32 pt',
+    );
+    for (var i = 0; i < diagnosticsRowFinders.length - 1; i++) {
+      final divider = diagnosticsDividers.at(i);
+      final center = tester.getRect(divider).center.dy;
+      expect(
+        center - tester.getBottomLeft(diagnosticsRowFinders[i]).dy,
+        closeTo(AppSpacing.lg, 0.5),
+        reason: '${diagnosticsRows[i]} 底到分隔线中心 16 pt',
+      );
+      expect(
+        tester.getTopLeft(diagnosticsRowFinders[i + 1]).dy - center,
+        closeTo(AppSpacing.lg, 0.5),
+        reason: '分隔线中心到 ${diagnosticsRows[i + 1]} 16 pt',
+      );
+    }
+
+    // 六个操作按钮：32 pt，各自贴所在行的最右缘（= 卡片内右缘）。
+    final actions = <({String row, List<String> buttons, Rect cardRect})>[
+      (
+        row: 'settings-local-directory-row',
+        buttons: const [
+          'settings-open-exports-directory',
+          'settings-open-quarantine',
+        ],
+        cardRect: storageRect,
+      ),
+      (
+        row: 'settings-device-cleanup-row',
+        buttons: const ['settings-device-recheck'],
+        cardRect: storageRect,
+      ),
+      (
+        row: 'settings-bridge-log-row',
+        buttons: const ['settings-bridge-log-copy', 'settings-bridge-log-open'],
+        cardRect: diagnosticsRect,
+      ),
+      (
+        row: 'settings-diagnostics-bundle-row',
+        buttons: const ['settings-export-diagnostics'],
+        cardRect: diagnosticsRect,
+      ),
+    ];
+    var actionCount = 0;
+    for (final entry in actions) {
+      final row = find.byKey(ValueKey(entry.row));
+      for (var i = 0; i < entry.buttons.length; i++) {
+        actionCount++;
+        final key = entry.buttons[i];
+        final button = find.byKey(ValueKey(key));
+        expect(
+          find.descendant(of: row, matching: button),
+          findsOneWidget,
+          reason: '$key 在 ${entry.row} 行内',
+        );
+        expect(
+          tester.getSize(button).height,
+          closeTo(AppLayout.controlMd, 0.5),
+          reason: '$key 是 32 pt 操作',
+        );
+        if (i == entry.buttons.length - 1) {
+          expect(
+            tester.getTopRight(button).dx,
+            closeTo(entry.cardRect.right - AppSpacing.lg, 0.5),
+            reason: '$key 是 ${entry.row} 最右操作，贴卡片内右缘',
+          );
+        }
+      }
+    }
+    expect(actionCount, 6, reason: '四个操作行共六个按钮');
+
+    // 重校验入口只在存储卡片，导出诊断包只在诊断卡片。
+    final recheck = find.byKey(const ValueKey('settings-device-recheck'));
+    expect(find.descendant(of: storage, matching: recheck), findsOneWidget);
+    expect(find.descendant(of: diagnostics, matching: recheck), findsNothing);
+    final export = find.byKey(const ValueKey('settings-export-diagnostics'));
+    expect(find.descendant(of: diagnostics, matching: export), findsOneWidget);
+    expect(find.descendant(of: storage, matching: export), findsNothing);
+
+    // 七条副标题统一使用次要色。
+    for (final subtitle in const [
+      '由本 App 开始并正常结束的录音，在 Mac 本地副本校验完整后会自动从设备删除；设备按键开始、暂停过或断连过的录音会保留，Mac 副本和文字稿不受影响。',
+      '开启后，新录音会额外保存一份 48 kHz WAV（约 5.76 MB/分钟），占用更多存储空间。',
+      '已导出的录音保存在本机；当新录音与旧录音编号重复时，被移出的旧文件会存放在隔离目录。',
+      '列出仍留在设备上的录音副本，重新校验后可逐条删除；Mac 本地副本会保留。',
+      '空闲时暂停后台音频监听，通常可让菜单栏的麦克风指示灯熄灭；极少数情况下开始录音会短暂延迟，等待监听恢复。下次音频桥接启动后生效。',
+      '导出已脱敏的诊断信息，便于排查音频、连接或转写问题。',
+    ]) {
+      final finder = find.text(subtitle);
+      expect(finder, findsOneWidget, reason: subtitle);
+      expect(
+        tester.widget<Text>(finder).style?.color,
+        AppColors.textSecondary,
+        reason: '副标题使用次要色：$subtitle',
+      );
+    }
+    final bridgeSubtitle = find.textContaining(RegExp('音频桥接重启|还没有日志'));
+    expect(bridgeSubtitle, findsOneWidget);
+    expect(
+      tester.widget<Text>(bridgeSubtitle).style?.color,
+      AppColors.textSecondary,
+      reason: '桥接日志副标题使用次要色',
     );
 
-    // 试音自检已从诊断组移到音频与设备分类的录音声场组。
+    // 试音自检已从诊断卡片移到音频与设备分类的录音声场组。
     expect(
       find.descendant(
-        of: group,
+        of: diagnostics,
         matching: find.byKey(const ValueKey('settings-self-test')),
       ),
       findsNothing,
@@ -1360,73 +1463,168 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('存储与诊断区 400 宽 2.0×：四个操作按钮换行可达、右对齐且不溢出', (tester) async {
+  testWidgets('存储与诊断 400 宽 2.0×：四行操作堆叠可达、右对齐且不溢出（中文目录两按钮同一行）', (tester) async {
     final c = newController();
     await pumpSettings(
       tester,
       c,
       category: SettingsCategory.storageDiagnostics,
-      // Narrow enough that each two-button group must wrap at 2.0× text.
+      // Narrow enough that every action row must stack at 2.0× text.
       size: const Size(400, 9000),
       scale: 2,
     );
     await settleControls(tester);
 
-    final group = find.byKey(_diagnosticsGroup);
-    final groupRect = tester.getRect(group);
     final storage = find.byKey(const ValueKey('settings-storage-group'));
     final storageRect = tester.getRect(storage);
-    const storageKeys = <String>[
+    final diagnostics = find.byKey(_diagnosticsGroup);
+    final diagnosticsRect = tester.getRect(diagnostics);
+    const directoryButtons = <String>[
       'settings-open-exports-directory',
       'settings-open-quarantine',
     ];
-    const diagnosticsKeys = <String>[
-      'settings-export-diagnostics',
-      'settings-device-recheck',
+    const bridgeLogButtons = <String>[
+      'settings-bridge-log-copy',
+      'settings-bridge-log-open',
     ];
-    for (final key in [...storageKeys, ...diagnosticsKeys]) {
-      final button = find.byKey(ValueKey(key));
-      expect(button, findsOneWidget, reason: key);
+    final rows =
+        <
+          ({
+            String row,
+            List<String> buttons,
+            String subtitle,
+            Finder owner,
+            Rect ownerRect,
+          })
+        >[
+          (
+            row: 'settings-local-directory-row',
+            buttons: directoryButtons,
+            subtitle: '已导出的录音保存在本机；当新录音与旧录音编号重复时，被移出的旧文件会存放在隔离目录。',
+            owner: storage,
+            ownerRect: storageRect,
+          ),
+          (
+            row: 'settings-device-cleanup-row',
+            buttons: const ['settings-device-recheck'],
+            subtitle: '列出仍留在设备上的录音副本，重新校验后可逐条删除；Mac 本地副本会保留。',
+            owner: storage,
+            ownerRect: storageRect,
+          ),
+          (
+            row: 'settings-bridge-log-row',
+            buttons: bridgeLogButtons,
+            subtitle: '还没有日志；音频桥接启动后会自动生成',
+            owner: diagnostics,
+            ownerRect: diagnosticsRect,
+          ),
+          (
+            row: 'settings-diagnostics-bundle-row',
+            buttons: const ['settings-export-diagnostics'],
+            subtitle: '导出已脱敏的诊断信息，便于排查音频、连接或转写问题。',
+            owner: diagnostics,
+            ownerRect: diagnosticsRect,
+          ),
+        ];
+    var buttonCount = 0;
+    for (final entry in rows) {
+      final row = find.byKey(ValueKey(entry.row));
       expect(
-        tester.getSize(button).height,
-        greaterThanOrEqualTo(AppLayout.controlMd - 0.5),
-        reason: '$key 在 2× 下不低于 32 pt（随文字增长，不裁切）',
+        find.descendant(of: entry.owner, matching: row),
+        findsOneWidget,
+        reason: '${entry.row} 在所属卡片内',
       );
-      final owner = storageKeys.contains(key) ? storageRect : groupRect;
-      final rect = tester.getRect(button);
-      expect(rect.left, greaterThanOrEqualTo(owner.left - 0.5));
-      expect(rect.right, lessThanOrEqualTo(owner.right + 0.5));
-    }
-    final storageTops = <double>[
-      for (final key in storageKeys)
-        tester.getRect(find.byKey(ValueKey(key))).top,
-    ];
-    expect(
-      storageTops.toSet().length,
-      greaterThan(1),
-      reason: '2× 窄宽下本地存储组的两个按钮必须换行而不是挤压',
-    );
-    for (final (keys, ownerInnerRight) in [
-      (storageKeys, storageRect.right - AppSpacing.lg),
-      (diagnosticsKeys, groupRect.right - AppSpacing.lg),
-    ]) {
+      final subtitle = find.descendant(
+        of: row,
+        matching: find.text(entry.subtitle),
+      );
+      expect(subtitle, findsOneWidget, reason: entry.row);
+      final rowW = tester.getSize(row).width;
+      final buttons = [
+        for (final key in entry.buttons) find.byKey(ValueKey(key)),
+      ];
+      final first = buttons.first;
+      expect(
+        tester.getTopLeft(first).dy - tester.getBottomLeft(subtitle).dy,
+        closeTo(AppSpacing.xs, 0.5),
+        reason: '${entry.row} 2.0× 堆叠：首个按钮在说明下方 4 pt',
+      );
+      for (var i = 0; i < buttons.length; i++) {
+        buttonCount++;
+        final key = entry.buttons[i];
+        final rect = tester.getRect(buttons[i]);
+        expect(rect.left, greaterThanOrEqualTo(entry.ownerRect.left - 0.5));
+        expect(rect.right, lessThanOrEqualTo(entry.ownerRect.right + 0.5));
+        expect(
+          tester.getSize(buttons[i]).height,
+          closeTo(36, 0.5),
+          reason: '$key 2× 单行 36 pt，不裁切',
+        );
+        expect(
+          tester.getSize(buttons[i]).width,
+          lessThanOrEqualTo(rowW + 0.01),
+          reason: '$key 宽度不超过行宽',
+        );
+      }
       final wrap = tester.widget<Wrap>(
-        find
-            .ancestor(
-              of: find.byKey(ValueKey(keys.first)),
-              matching: find.byType(Wrap),
-            )
-            .first,
+        find.ancestor(of: first, matching: find.byType(Wrap)).first,
       );
       expect(wrap.alignment, WrapAlignment.end);
-      expect(wrap.spacing, AppSpacing.sm);
+      expect(wrap.spacing, AppSpacing.xs);
       expect(wrap.runSpacing, AppSpacing.sm);
       expect(
-        tester.getTopRight(find.byKey(ValueKey(keys.last))).dx,
-        closeTo(ownerInnerRight, 0.5),
-        reason: '换行后最后一行末尾仍贴分组卡片内右缘',
+        tester.getTopRight(buttons.last).dx,
+        closeTo(entry.ownerRect.right - AppSpacing.lg, 0.5),
+        reason: '${entry.row} 最后按钮贴卡片内右缘',
       );
     }
+    expect(buttonCount, 6, reason: '四个操作行共六个按钮');
+
+    // 中文 2.0× 下目录两颗与桥接日志两颗各占同一行（112+4+112、242+4+60 ≤ 320）。
+    final directoryTops = <double>[
+      for (final key in directoryButtons)
+        tester.getTopLeft(find.byKey(ValueKey(key))).dy,
+    ];
+    expect(
+      directoryTops.toSet().length,
+      1,
+      reason: '中文目录两按钮仍在同一行（112+4+112 ≤ 320）',
+    );
+    expect(
+      tester
+          .getSize(
+            find.byKey(const ValueKey('settings-open-exports-directory')),
+          )
+          .width,
+      closeTo(112, 0.5),
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('settings-open-quarantine')))
+          .width,
+      closeTo(112, 0.5),
+    );
+    final bridgeLogTops = <double>[
+      for (final key in bridgeLogButtons)
+        tester.getTopLeft(find.byKey(ValueKey(key))).dy,
+    ];
+    expect(
+      bridgeLogTops.toSet().length,
+      1,
+      reason: '中文桥接日志两按钮仍在同一行（242+4+60 ≤ 320）',
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('settings-bridge-log-copy')))
+          .width,
+      closeTo(242, 0.5),
+    );
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey('settings-bridge-log-open')))
+          .width,
+      closeTo(60, 0.5),
+    );
     expect(tester.takeException(), isNull);
   });
 

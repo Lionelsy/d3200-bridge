@@ -45,7 +45,7 @@ const _launchAtLogin = ValueKey('settings-launch-at-login');
 const _silentStart = ValueKey('settings-silent-start');
 const _hideOnClose = ValueKey('settings-hide-on-close');
 
-// 「录音保留」组内两行的公开 key（组内已不止一个 Switch）。
+// 「录音存储与保留」组内两行的公开 key（组内已不止一个 Switch）。
 const _autoDelete = ValueKey('settings-auto-delete');
 const _autoWav = ValueKey('settings-auto-wav');
 
@@ -235,7 +235,7 @@ void main() {
       () => c.loginItemState?.status == LoginItemStatus.enabled,
       reason: '重试后重新读取登录项状态',
     );
-    expect(_textOf(tester, _loginStatus), '已开启');
+    expect(find.byKey(_loginStatus), findsNothing, reason: '恢复为常规状态后不再显示状态行');
     final recovered = tester.widget<Switch>(_switch(_launchAtLogin));
     expect(recovered.value, isTrue);
     expect(recovered.onChanged, isNotNull);
@@ -243,8 +243,8 @@ void main() {
     expect(find.byKey(_loginDetail), findsNothing);
     expect(
       find.byKey(_refreshLoginItem),
-      findsOneWidget,
-      reason: '恢复为可切换后重新提供「刷新状态」入口',
+      findsNothing,
+      reason: '「刷新状态」入口已移除',
     );
     expect(tester.takeException(), isNull);
   });
@@ -384,7 +384,12 @@ void main() {
       final saved = await _readSettings(tester);
       expect(saved['silentStart'], isTrue);
       expect(saved['hideOnClose'], isFalse);
-      expect(_textOf(tester, _loginStatus), '未开启');
+      expect(
+        tester.widget<Switch>(_switch(_launchAtLogin)).value,
+        isFalse,
+        reason: '登录项跟随系统状态（未开启）',
+      );
+      expect(find.byKey(_loginStatus), findsNothing, reason: '常规状态不显示状态行');
       expect(tester.takeException(), isNull);
     } finally {
       await _reanchorSettingsWrites(tester);
@@ -596,14 +601,13 @@ void main() {
       reason: '关闭模式没有开关行',
     );
 
-    // ── 存储与诊断：保留、本地存储、诊断 ─────────────────────────────
+    // ── 存储与诊断：录音存储与保留、音频桥接与诊断 ─────────────────────
     await _goCategory(tester, SettingsCategory.storageDiagnostics);
     await _settleSettingsControls(tester);
-    for (final label in const ['录音保留', '本地存储', '诊断']) {
+    for (final label in const ['录音存储与保留', '音频桥接与诊断']) {
       expect(find.text(label), findsOneWidget, reason: '分组标题必须可见：$label');
     }
     for (final key in const [
-      'settings-device-retention-group',
       'settings-storage-group',
       'settings-diagnostics-group',
     ]) {
@@ -615,9 +619,8 @@ void main() {
     }
     // 长中文说明逐字可见（不截断、不改写）。
     const retention =
-        '作为麦克风录完后，仅当本 App 开始并正常结束、且 Mac 本地副本完整校验'
-        '通过时，才删除设备内的本次录音。设备按键开始、暂停过或断连过的录音保留；'
-        'Mac 副本和文字稿保留。该开关默认开启。';
+        '由本 App 开始并正常结束的录音，在 Mac 本地副本校验完整后会自动从设备删除；'
+        '设备按键开始、暂停过或断连过的录音会保留，Mac 副本和文字稿不受影响。';
     expect(find.text(retention), findsOneWidget, reason: '放弃删除的完整边界条件必须一次说明');
     final retentionText = tester.widget<Text>(find.text(retention));
     expect(retentionText.maxLines, isNull, reason: '长中文说明必须完整换行，不得省略');
@@ -630,13 +633,13 @@ void main() {
     expect(
       tester.widget<Switch>(_switch(_autoDelete)).value,
       isTrue,
-      reason: '用完删除设备录音默认开',
+      reason: '用完自动清理设备录音默认开',
     );
     expect(c.autoDeleteDeviceRecordings, isTrue);
     expect(
       tester.widget<Switch>(_switch(_autoWav)).value,
       isFalse,
-      reason: '同时保留 WAV 副本默认关（只留 .opus）',
+      reason: '额外保存 WAV 副本默认关',
     );
     expect(c.autoGenerateWav, isFalse);
     expect(
@@ -717,9 +720,9 @@ void main() {
         '防止蓝牙耳机抢走麦克风': ('soundcore Work', false),
       },
       SettingsCategory.storageDiagnostics: {
-        '用完删除设备录音': ('作为麦克风录完后', true),
-        '同时保留 WAV 副本': ('默认关闭', false),
-        '空闲时暂停回读监听': ('下次桥接启动', true),
+        '用完自动清理设备录音': ('由本 App 开始并正常结束', true),
+        '额外保存 WAV 副本': ('开启后', false),
+        '空闲时暂停音频监听': ('空闲时暂停后台', true),
       },
     };
 
@@ -857,87 +860,61 @@ void main() {
     expect(checked, 15);
   });
 
-  testWidgets('登录项：只读「刷新状态」右对齐、busy 时隐藏', (tester) async {
+  testWidgets('登录项：常规状态隐藏状态行，回到前台静默只读刷新，busy 时显示处理中', (tester) async {
     final login = _FakeLoginItemService(
       const LoginItemState(status: LoginItemStatus.notRegistered),
     );
     final c = await _pumpSettings(tester, loginItem: login);
+    _restoreLifecycleOnTeardown(tester);
 
-    final refresh = find.byKey(_refreshLoginItem);
-    expect(refresh, findsOneWidget);
-    expect(
-      tester.widget(refresh),
-      isA<TextButton>(),
-      reason: '刷新状态是次级文本操作，不是主按钮',
-    );
-    expect(
-      find.descendant(of: refresh, matching: find.text('刷新状态')),
-      findsOneWidget,
-    );
-    expect(
-      tester.getTopRight(refresh).dx,
-      closeTo(
-        tester.getTopRight(find.byKey(_startupGroup)).dx - AppSpacing.lg,
-        0.5,
-      ),
-      reason: '「刷新状态」是行尾右对齐分组卡片内右缘的次级操作',
-    );
-    // Status and refresh share one row, so the 32 pt action does not
-    // float alone between the status line and the divider.
-    expect(
-      tester.getSize(refresh).height,
-      closeTo(AppLayout.controlMd, 0.01),
-      reason: '行尾次级操作固定 32pt 高',
-    );
-    expect(
-      tester.getCenter(refresh).dy,
-      closeTo(tester.getCenter(find.byKey(_loginStatus)).dy, 0.5),
-      reason: '状态文案与「刷新状态」必须同一行（垂直居中对齐）',
-    );
-    expect(
-      tester.getTopLeft(refresh).dx,
-      greaterThan(tester.getTopLeft(find.byKey(_loginStatus)).dx),
-      reason: '状态文案在左、刷新在行尾',
-    );
-    expect(
-      tester.getTopLeft(refresh).dy,
-      greaterThan(
-        tester.getBottomLeft(_inStartup('登录 macOS 后自动在菜单栏启动（使用系统登录项）。')).dy,
-      ),
-      reason: '刷新行位于登录开关说明下方',
-    );
-
-    final readsBefore = login.readCalls;
+    // The manual refresh button is gone and the status row is hidden while the
+    // system status is a normal, toggleable one.
+    expect(find.byKey(_refreshLoginItem), findsNothing, reason: '「刷新状态」按钮已移除');
+    expect(find.byKey(_loginStatus), findsNothing, reason: '常规状态不显示状态行');
+    final initial = tester.widget<Switch>(_switch(_launchAtLogin));
+    expect(initial.value, isFalse);
+    expect(initial.onChanged, isNotNull, reason: '常规状态开关可用');
     expect(login.setRequests, isEmpty);
-    await tester.tap(refresh);
+
+    // Coming back to the foreground re-reads the system status read-only.
+    final readsBefore = login.readCalls;
+    _resumeFromBackground(tester);
     await tester.pump();
     await _settle(
       tester,
       () => login.readCalls > readsBefore,
-      reason: '刷新状态重新读取登录项',
+      reason: '回到前台重新读取登录项',
     );
-    expect(login.setRequests, isEmpty, reason: '刷新只读，不得注册/注销登录项');
-    expect(_textOf(tester, _loginStatus), '未开启');
+    await tester.pump();
+    expect(login.setRequests, isEmpty, reason: '回到前台刷新只读，不得注册/注销登录项');
+    expect(find.byKey(_loginStatus), findsNothing, reason: '常规状态仍不显示状态行');
+    expect(find.byKey(_refreshLoginItem), findsNothing);
 
-    // 用户在系统设置里允许本 App 后返回：刷新就能看到系统真值。
+    // 用户在系统设置里允许本 App 后返回：回到前台就能看到系统真值。
     login.status = const LoginItemState(status: LoginItemStatus.enabled);
-    await tester.tap(refresh);
+    final readsBeforeAllowed = login.readCalls;
+    _resumeFromBackground(tester);
     await tester.pump();
     await _settle(
       tester,
-      () => c.loginItemState?.status == LoginItemStatus.enabled,
-      reason: '刷新后看到系统已允许',
+      () =>
+          login.readCalls > readsBeforeAllowed &&
+          c.loginItemState?.status == LoginItemStatus.enabled,
+      reason: '回到前台后看到系统已允许',
     );
-    expect(_textOf(tester, _loginStatus), '已开启');
+    await tester.pump();
     expect(tester.widget<Switch>(_switch(_launchAtLogin)).value, isTrue);
     expect(login.setRequests, isEmpty, reason: '允许发生在系统设置里，刷新不得写入');
+    expect(find.byKey(_loginStatus), findsNothing);
 
-    // busy 时隐藏：刷新与开关共用同一个系统读取，不能并发。
+    // busy 时显示处理中且开关禁用：刷新与开关共用同一个系统读取，不能并发。
     login.status = const LoginItemState(status: LoginItemStatus.notRegistered);
     login.setGate = Completer<LoginItemState>();
     await tester.tap(_switch(_launchAtLogin));
     await tester.pump();
     expect(c.loginItemBusy, isTrue);
+    expect(_textOf(tester, _loginStatus), '正在处理登录项状态…');
+    expect(tester.widget<Switch>(_switch(_launchAtLogin)).onChanged, isNull);
     expect(
       find.byKey(_refreshLoginItem),
       findsNothing,
@@ -951,7 +928,220 @@ void main() {
           c.loginItemState?.status == LoginItemStatus.notRegistered,
       reason: '关闭后重新读取系统状态',
     );
-    expect(find.byKey(_refreshLoginItem), findsOneWidget);
+    await tester.pump();
+    expect(find.byKey(_loginStatus), findsNothing, reason: '处理结束后恢复隐藏状态行');
+    expect(find.byKey(_refreshLoginItem), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('登录项：仅 resumed 触发一次静默刷新，在途刷新被锁存丢弃', (tester) async {
+    final login = _FakeLoginItemService(
+      const LoginItemState(status: LoginItemStatus.enabled),
+    );
+    final c = await _pumpSettings(tester, loginItem: login);
+    _restoreLifecycleOnTeardown(tester);
+    expect(login.readCalls, 1, reason: '挂载后读取一次登录项状态');
+    expect(c.loginItemState?.status, LoginItemStatus.enabled);
+
+    // Other lifecycle states never re-read the login item.
+    for (final state in const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      expect(login.readCalls, 1, reason: '$state 不得刷新登录项状态');
+    }
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(login.readCalls, 1);
+
+    // resumed starts one silent refresh: the switch keeps its value and stays
+    // enabled, and no busy state or status row appears while it is in flight.
+    final resumedRead = Completer<LoginItemState>();
+    login.readGate = resumedRead;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(login.readCalls, 2, reason: 'resumed 只触发一次刷新');
+    expect(c.loginItemBusy, isFalse, reason: 'resumed 的刷新是静默的');
+    expect(find.byKey(_loginStatus), findsNothing, reason: '静默刷新不显示状态行');
+    final sw = tester.widget<Switch>(_switch(_launchAtLogin));
+    expect(sw.value, isTrue, reason: '静默刷新期间开关保持原值');
+    expect(sw.onChanged, isNotNull, reason: '静默刷新期间开关保持可用');
+
+    // A second resumed while the first refresh is still in flight is dropped
+    // by the login-item latch.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(login.readCalls, 2, reason: '在途刷新持有锁存，第二次 resumed 被丢弃');
+
+    resumedRead.complete(const LoginItemState(status: LoginItemStatus.enabled));
+    await _settle(
+      tester,
+      () =>
+          !c.loginItemBusy &&
+          c.loginItemState?.status == LoginItemStatus.enabled,
+      reason: '静默刷新完成',
+    );
+    await tester.pump();
+    expect(login.readCalls, 2, reason: '一次 resumed 只读取一次');
+    expect(c.loginItemBusy, isFalse);
+    expect(find.byKey(_loginStatus), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('登录项：分组销毁后 resumed 不再刷新状态', (tester) async {
+    final login = _FakeLoginItemService(
+      const LoginItemState(status: LoginItemStatus.enabled),
+    );
+    final c = await _pumpSettings(tester, loginItem: login);
+    _restoreLifecycleOnTeardown(tester);
+    expect(login.readCalls, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(c.loginItemState?.status, LoginItemStatus.enabled);
+
+    _resumeFromBackground(tester);
+    await tester.pump();
+    expect(login.readCalls, 1, reason: '已销毁的分组不再触发刷新');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('登录项：状态行只在首个读取、可见处理中与异常状态显示', (tester) async {
+    // First load: the first frame shows the loading row, the next pump shows
+    // the in-flight read, both before the read completes.
+    final gatedRead = Completer<LoginItemState>();
+    final gated = _FakeLoginItemService(
+      const LoginItemState(status: LoginItemStatus.enabled),
+    )..readGate = gatedRead;
+    final gatedController = await _pumpSettings(
+      tester,
+      loginItem: gated,
+      settleStartup: false,
+    );
+    expect(_textOf(tester, _loginStatus), '正在读取登录项状态…');
+    expect(tester.widget<Switch>(_switch(_launchAtLogin)).onChanged, isNull);
+    await tester.pump();
+    expect(_textOf(tester, _loginStatus), '正在处理登录项状态…');
+    expect(gatedController.loginItemBusy, isTrue);
+    expect(tester.widget<Switch>(_switch(_launchAtLogin)).onChanged, isNull);
+    gatedRead.complete(const LoginItemState(status: LoginItemStatus.enabled));
+    await _settle(
+      tester,
+      () => gatedController.loginItemState?.status == LoginItemStatus.enabled,
+      reason: '首个登录项读取完成',
+    );
+    await tester.pump();
+    expect(find.byKey(_loginStatus), findsNothing, reason: 'enabled 不显示状态行');
+    final enabledSwitch = tester.widget<Switch>(_switch(_launchAtLogin));
+    expect(enabledSwitch.value, isTrue);
+    expect(enabledSwitch.onChanged, isNotNull);
+
+    // notRegistered is the other normal, toggleable state: no status row.
+    final notRegistered = _FakeLoginItemService(
+      const LoginItemState(status: LoginItemStatus.notRegistered),
+    );
+    final c = await _pumpSettings(tester, loginItem: notRegistered);
+    expect(
+      find.byKey(_loginStatus),
+      findsNothing,
+      reason: 'notRegistered 不显示状态行',
+    );
+    final offSwitch = tester.widget<Switch>(_switch(_launchAtLogin));
+    expect(offSwitch.value, isFalse);
+    expect(offSwitch.onChanged, isNotNull);
+
+    // A visible operation in flight shows the busy row and disables the switch.
+    notRegistered.setGate = Completer<LoginItemState>();
+    await tester.tap(_switch(_launchAtLogin));
+    await tester.pump();
+    expect(_textOf(tester, _loginStatus), '正在处理登录项状态…');
+    expect(tester.widget<Switch>(_switch(_launchAtLogin)).onChanged, isNull);
+    notRegistered.setGate!.complete(
+      const LoginItemState(status: LoginItemStatus.notRegistered),
+    );
+    await _settle(tester, () => !c.loginItemBusy, reason: '可见处理结束');
+    await tester.pump();
+    expect(find.byKey(_loginStatus), findsNothing);
+
+    // requiresApproval: status line, approval hint and the settings button.
+    await _pumpSettings(
+      tester,
+      loginItem: _FakeLoginItemService(
+        const LoginItemState(status: LoginItemStatus.requiresApproval),
+      ),
+    );
+    expect(_textOf(tester, _loginStatus), '已注册，等待系统允许');
+    expect(find.byKey(_loginApproval), findsOneWidget);
+    expect(find.byKey(_openLoginItems), findsOneWidget);
+
+    // error: status line, detail and retry.
+    await _pumpSettings(
+      tester,
+      loginItem: _FakeLoginItemService(
+        const LoginItemState(
+          status: LoginItemStatus.error,
+          detail: '登录项操作失败（kSMErrorInvalidSignature）',
+        ),
+      ),
+    );
+    expect(_textOf(tester, _loginStatus), '登录项状态异常');
+    expect(find.byKey(_loginDetail), findsOneWidget);
+    expect(find.byKey(_retryLoginItem), findsOneWidget);
+
+    // unsupported: status line and detail, no retry or settings button.
+    await _pumpSettings(
+      tester,
+      loginItem: _FakeLoginItemService(
+        const LoginItemState(
+          status: LoginItemStatus.unsupported,
+          detail: '请手动添加本 App。',
+        ),
+      ),
+    );
+    expect(_textOf(tester, _loginStatus), '当前环境不支持自动设置');
+    expect(find.byKey(_loginDetail), findsOneWidget);
+    expect(find.byKey(_retryLoginItem), findsNothing);
+    expect(find.byKey(_openLoginItems), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('登录项：门控中的回前台刷新不显示状态行，完成后开关跟随系统状态', (tester) async {
+    final login = _FakeLoginItemService(
+      const LoginItemState(status: LoginItemStatus.enabled),
+    );
+    final c = await _pumpSettings(tester, loginItem: login);
+    _restoreLifecycleOnTeardown(tester);
+    expect(tester.widget<Switch>(_switch(_launchAtLogin)).value, isTrue);
+
+    final readsBefore = login.readCalls;
+    final resumedRead = Completer<LoginItemState>();
+    login.readGate = resumedRead;
+    _resumeFromBackground(tester);
+    await tester.pump();
+    expect(login.readCalls, readsBefore + 1, reason: 'resumed 触发刷新');
+    expect(find.byKey(_loginStatus), findsNothing, reason: '静默刷新不显示状态行');
+    final during = tester.widget<Switch>(_switch(_launchAtLogin));
+    expect(during.value, isTrue, reason: '刷新期间开关保持旧值');
+    expect(during.onChanged, isNotNull, reason: '刷新期间开关保持可用');
+    expect(c.loginItemBusy, isFalse);
+
+    resumedRead.complete(
+      const LoginItemState(status: LoginItemStatus.notRegistered),
+    );
+    await _settle(
+      tester,
+      () => c.loginItemState?.status == LoginItemStatus.notRegistered,
+      reason: '静默刷新完成',
+    );
+    await tester.pump();
+    final after = tester.widget<Switch>(_switch(_launchAtLogin));
+    expect(after.value, isFalse, reason: '开关跟随新的系统状态');
+    expect(after.onChanged, isNotNull);
+    expect(find.byKey(_loginStatus), findsNothing, reason: '常规状态仍不显示状态行');
+    expect(login.setRequests, isEmpty, reason: '回前台刷新从不注册或注销');
     expect(tester.takeException(), isNull);
   });
 
@@ -983,9 +1173,9 @@ void main() {
         ('settings-auto-restore-input', '防止蓝牙耳机抢走麦克风'),
       ],
       SettingsCategory.storageDiagnostics: [
-        ('settings-auto-delete', '用完删除设备录音'),
-        ('settings-auto-wav', '同时保留 WAV 副本'),
-        ('settings-monitor-idle-sleep', '空闲时暂停回读监听'),
+        ('settings-auto-delete', '用完自动清理设备录音'),
+        ('settings-auto-wav', '额外保存 WAV 副本'),
+        ('settings-monitor-idle-sleep', '空闲时暂停音频监听'),
       ],
     };
 
@@ -1191,17 +1381,15 @@ void main() {
       ('语音转文字', '语音转文字已关闭；可随时开启，或继续仅把录音豆当作虚拟麦克风使用。', 20 + AppSpacing.xxs),
     ], asrFirst: true);
 
-    // 存储与诊断：录音保留、本地存储、诊断。
+    // 存储与诊断：录音存储与保留、音频桥接与诊断。
     await _goCategory(tester, SettingsCategory.storageDiagnostics);
     await _settleSettingsControls(tester);
     checkLabelPairs('storageDiagnostics', [
-      ('录音保留', '用完删除设备录音', 20),
-      ('本地存储', '本地录音文件', 20),
-      ('诊断', '桥接日志', 20),
+      ('录音存储与保留', '用完自动清理设备录音', 20),
+      ('音频桥接与诊断', '空闲时暂停音频监听', 20),
     ]);
     checkGroupPairs('storageDiagnostics', [
-      ('settings-device-retention-group', '本地存储'),
-      ('settings-storage-group', '诊断'),
+      ('settings-storage-group', '音频桥接与诊断'),
     ]);
     expect(tester.takeException(), isNull);
   });
@@ -1228,7 +1416,7 @@ void main() {
     // The subtitle depends on whether the helper log exists yet.
     final subtitle = find.descendant(
       of: diagnostics,
-      matching: find.textContaining(RegExp('helper 重启|还没有日志')),
+      matching: find.textContaining(RegExp('音频桥接重启|还没有日志')),
     );
     expect(subtitle, findsOneWidget);
     final groupInnerRight =
@@ -1516,7 +1704,7 @@ void main() {
     await _scrollContentTo(tester, 'general', find.byKey(_startupGroup));
     await _settle(
       tester,
-      () => find.byKey(_refreshLoginItem).evaluate().isNotEmpty,
+      () => tester.widget<Switch>(_switch(_launchAtLogin)).value,
       reason: '启动与窗口分组构建后读取登录项状态',
     );
     expect(tester.takeException(), isNull);
@@ -1558,9 +1746,9 @@ void main() {
       );
     }
     expect(
-      tester.getTopRight(find.byKey(_refreshLoginItem)).dx,
-      closeTo(startupInnerRight, 0.01),
-      reason: '2.0× 下「刷新状态」仍在行尾内右缘',
+      find.byKey(_refreshLoginItem),
+      findsNothing,
+      reason: '2.0× 下不再有「刷新状态」按钮',
     );
     final startupLabelGap =
         tester.getTopLeft(_inStartup('登录时自动启动')).dy -
@@ -1615,7 +1803,7 @@ void main() {
     await _goCategory(tester, SettingsCategory.storageDiagnostics);
     await _settleSettingsControls(tester);
     expect(tester.takeException(), isNull);
-    expect(find.textContaining('作为麦克风录完后').evaluate().isNotEmpty, isTrue);
+    expect(find.textContaining('由本 App 开始并正常结束').evaluate().isNotEmpty, isTrue);
     expect(
       find.byKey(const ValueKey('settings-storage-group')),
       findsOneWidget,
@@ -1648,7 +1836,7 @@ void main() {
     final open = find.byKey(const ValueKey('settings-bridge-log-open'));
     final subtitle = find.descendant(
       of: diagnostics,
-      matching: find.textContaining(RegExp('helper 重启|还没有日志')),
+      matching: find.textContaining(RegExp('音频桥接重启|还没有日志')),
     );
     expect(subtitle, findsOneWidget);
     final groupInnerRight =
@@ -1672,7 +1860,7 @@ void main() {
     );
   });
 
-  testWidgets('存储格式开关默认关且说明写清 .opus/WAV 取舍', (tester) async {
+  testWidgets('存储格式开关默认关且说明写清 WAV 额外体积', (tester) async {
     final c = await _pumpSettings(
       tester,
       category: SettingsCategory.storageDiagnostics,
@@ -1689,16 +1877,32 @@ void main() {
         of: find.byKey(_autoWav),
         matching: find.textContaining('.opus'),
       ),
-      findsOneWidget,
-      reason: '说明必须写明默认只保留原始 .opus',
+      findsNothing,
+      reason: '说明不再出现实现术语 .opus',
     );
     expect(
       find.descendant(
         of: find.byKey(_autoWav),
         matching: find.textContaining('默认关闭'),
       ),
+      findsNothing,
+      reason: '默认关闭由开关状态表达，说明不再写填充词',
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(_autoWav),
+        matching: find.textContaining('48 kHz WAV'),
+      ),
       findsOneWidget,
-      reason: '说明必须写明该开关默认关闭',
+      reason: '说明写清额外保存 48 kHz WAV',
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(_autoWav),
+        matching: find.textContaining('占用更多存储空间'),
+      ),
+      findsOneWidget,
+      reason: '说明写清额外占用存储空间',
     );
 
     // 点击必须写回 controller（落盘链在 finally 里交还 root zone）。
@@ -1950,6 +2154,11 @@ void main() {
 
     // ── 通用 ────────────────────────────────────────────────────────
     await waitLoaded(SettingsCategory.general);
+    expect(
+      find.byKey(_refreshLoginItem),
+      findsNothing,
+      reason: '通用分类不再有「刷新状态」按钮',
+    );
     final notifyMaster = _switch(const ValueKey('settings-notify-master'));
     expect(tester.widget<Switch>(notifyMaster).onChanged, isNotNull);
     tester.widget<Switch>(notifyMaster).onChanged!(false);
@@ -1980,7 +2189,6 @@ void main() {
         'settings-launch-at-login': 1,
         'settings-silent-start': 1,
         'settings-hide-on-close': 1,
-        'settings-login-item-refresh': 1,
         'settings-notify-master': 1,
       },
       expectDisabled: true,
@@ -2066,7 +2274,7 @@ void main() {
     final autoDeleteSwitch = _switch(_autoDelete);
     final autoDeleteFinder = find.bySemanticsLabel(
       RegExp(
-        '^用完删除设备录音'
+        '^用完自动清理设备录音'
         r'(?:\n|$)',
       ),
     );
@@ -2290,6 +2498,9 @@ Future<void> _settlePersistedSetting(
 
 /// Mounts the real [SettingsScreen] with a controller that never loads the
 /// developer's settings file. Platform services are injected fakes.
+///
+/// With [settleStartup] false it returns right after the first frame, so a
+/// test can observe the pre-read state and complete a gated login-item read.
 Future<RecorderController> _pumpSettings(
   WidgetTester tester, {
   required LoginItemService loginItem,
@@ -2299,6 +2510,7 @@ Future<RecorderController> _pumpSettings(
   RecorderController? controller,
   File? bridgeLogFile,
   SettingsCategory category = SettingsCategory.general,
+  bool settleStartup = true,
 }) async {
   final c =
       controller ??
@@ -2330,6 +2542,7 @@ Future<RecorderController> _pumpSettings(
       ),
     ),
   );
+  if (!settleStartup) return c;
   await tester.pump();
   // _StartupSection reads the login-item status in a post-frame callback only
   // when the lazy list has built that group.
@@ -2420,6 +2633,26 @@ Future<void> _settle(
   }
 }
 
+/// Simulates leaving the app and returning to the foreground (for example
+/// after approving the login item in System Settings): inactive -> resumed.
+void _resumeFromBackground(WidgetTester tester) {
+  final binding = tester.binding;
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+}
+
+/// Leaves the binding in the resumed state for the next test (the lifecycle is
+/// process-wide state).
+void _restoreLifecycleOnTeardown(WidgetTester tester) {
+  addTearDown(() {
+    final binding = tester.binding;
+    if (binding.lifecycleState != AppLifecycleState.resumed) {
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+  });
+}
+
 /// The Switch inside one `_SettingsSwitch` row (tapping the row's text does
 /// not toggle it).
 Finder _switch(Key key) =>
@@ -2494,6 +2727,10 @@ class _FakeLoginItemService implements LoginItemService {
   /// the "in flight, not yet confirmed" UI state.
   Completer<LoginItemState>? setGate;
 
+  /// When set, the next [readStatus] call waits on this gate and returns the
+  /// state it completes with; the call itself is counted immediately.
+  Completer<LoginItemState>? readGate;
+
   int readCalls = 0;
   final List<bool> setRequests = [];
   int openCalls = 0;
@@ -2502,6 +2739,11 @@ class _FakeLoginItemService implements LoginItemService {
   @override
   Future<LoginItemState> readStatus() async {
     readCalls++;
+    final gate = readGate;
+    if (gate != null) {
+      readGate = null;
+      return gate.future;
+    }
     return status;
   }
 

@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../support/device_take_authority.dart';
 import '../support/settings_surface_isolation.dart';
 
 void main() {
@@ -364,7 +365,7 @@ void main() {
   );
 }
 
-class _LiveNavController extends RecorderController {
+class _LiveNavController extends RecorderController with DeviceTakeAuthority {
   _LiveNavController() : super(loadPersistedState: false);
 
   final views = <String, RecordingViewData>{};

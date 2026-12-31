@@ -21,6 +21,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
+import '../support/device_take_authority.dart';
 import '../support/settings_surface_isolation.dart';
 
 void main() {
@@ -641,15 +642,15 @@ void main() {
         find.byKey(const ValueKey('settings-nav-storageDiagnostics')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('录音保留'), findsOneWidget);
-      expect(find.text('用完删除设备录音'), findsOneWidget);
+      expect(find.text('录音存储与保留'), findsOneWidget);
+      expect(find.text('用完自动清理设备录音'), findsOneWidget);
       // The subtitle must describe the existing delete scope precisely.
       for (final phrase in const [
-        '仅当本 App 开始并正常结束',
-        'Mac 本地副本完整校验通过',
-        '设备按键开始、暂停过或断连过的录音保留',
-        'Mac 副本和文字稿保留',
-        '该开关默认开启',
+        '由本 App 开始并正常结束',
+        'Mac 本地副本校验完整',
+        '设备按键开始、暂停过或断连过的录音会保留',
+        'Mac 副本和文字稿不受影响',
+        '自动从设备删除',
       ]) {
         expect(
           find.textContaining(phrase),
@@ -658,7 +659,7 @@ void main() {
         );
       }
 
-      // 「录音保留」组内现在有两行开关，必须按行 key 取「用完删除设备录音」。
+      // 「录音存储与保留」组内现在有多行控件，必须按行 key 取「用完自动清理设备录音」。
       final retention = find.byKey(const ValueKey('settings-auto-delete'));
       final toggle = tester.widget<Switch>(
         find.descendant(of: retention, matching: find.byType(Switch)),
@@ -863,7 +864,7 @@ void main() {
   });
 }
 
-class _ShellController extends RecorderController {
+class _ShellController extends RecorderController with DeviceTakeAuthority {
   _ShellController({super.playbackStreams})
     : super(loadPersistedState: false);
 
@@ -897,12 +898,12 @@ class _ShellController extends RecorderController {
   bool get deviceTakeMayBeOpen => unknownTake;
 
   @override
-  bool get canResumeRecording => resumeAllowed;
+  bool get canResumeRecording => resumeAllowed && controllable;
 
   /// The bar's stop entry is enabled whenever it is shown; busy/offline
   /// disabling is covered by the controller/menu contract tests.
   @override
-  bool get canStopRecording => true;
+  bool get canStopRecording => controllable;
 
   @override
   bool get autoTransferActive => autoTransferActiveState;
@@ -916,6 +917,7 @@ class _ShellController extends RecorderController {
     current = reference;
     this.live = live;
     recording = live;
+    pausedTake = paused;
     views[reference.key] = RecordingViewData(
       reference: reference,
       title: '当前录音',

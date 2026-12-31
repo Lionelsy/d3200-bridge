@@ -528,6 +528,10 @@ class _AppTake {
   bool paused = false;
   bool interrupted = false;
 
+  /// A device resume plan proved this App take still owns the device's file on
+  /// the current link. Never journaled; cleared at every link boundary.
+  bool controlProven = false;
+
   /// The post-start `1A06` named an id that existed before the App start. The
   /// id may have been reused: the take follows it live but never deletes or
   /// resumes it.

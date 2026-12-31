@@ -54,6 +54,8 @@ class MenuBarSnapshot {
     required this.devices,
     this.takeStateUnknown = false,
     this.startQueued = false,
+    this.takeReadOnly = false,
+    this.deviceButtonTake = false,
   });
 
   final bool connected;
@@ -88,6 +90,18 @@ class MenuBarSnapshot {
   /// `MenuBarPopover.isStartQueued`).
   final bool startQueued;
 
+  /// The active take cannot be paused, resumed or stopped from the App: it
+  /// was started with the recorder's button or its ownership is unproven.
+  ///
+  /// Deliberately not serialized: the frozen JSON contract stays at 25 keys.
+  final bool takeReadOnly;
+
+  /// The read-only take was started with the recorder's button (selects the
+  /// device-button copy over the unconfirmed copy).
+  ///
+  /// Deliberately not serialized: the frozen JSON contract stays at 25 keys.
+  final bool deviceButtonTake;
+
   // Derived capabilities (spec :97-105).
   //
   // While connected, an unresolved take state is allowed: start probes first
@@ -99,8 +113,8 @@ class MenuBarSnapshot {
       !busy &&
       !scanning &&
       (connected || (bound && !takeStateUnknown));
-  bool get canPause => connected && recording && !busy;
-  bool get canResume => connected && paused && !busy;
+  bool get canPause => connected && recording && !busy && !takeReadOnly;
+  bool get canResume => connected && paused && !busy && !takeReadOnly;
 
   /// Also true for a queued start: the stop command then only cancels the
   /// parked `0x18/82 01` (`recorder_controller.dart` `stopRecord`), it never
@@ -109,7 +123,8 @@ class MenuBarSnapshot {
   bool get canStop =>
       connected &&
       (recording || paused || takeStateUnknown || startQueued) &&
-      !busy;
+      !busy &&
+      !(takeReadOnly && (recording || paused));
   bool get canDisconnect =>
       connected && !recording && !paused && !takeStateUnknown && !busy;
   bool get canBind =>
@@ -182,9 +197,12 @@ class MenuBarSnapshot {
     final paused = controller.recordingPaused;
     final startQueued = controller.startQueued;
     final takeStateUnknown = controller.deviceTakeMayBeOpen;
+    final takeReadOnly = controller.activeTakeReadOnly;
+    final deviceButtonTake = controller.isDeviceButtonTake;
     // `recordingPaused` already requires `!recording`; keep the invariant
     // explicit so a future change cannot produce a "recording and paused" row.
     assert(!(recording && paused));
+    assert(!takeReadOnly || recording || paused);
 
     // The device whose name/battery the menu may show. While connecting, the
     // target is already `activeDevice`; keep it visible instead of falling back
@@ -228,6 +246,8 @@ class MenuBarSnapshot {
       l: l,
       recording: recording,
       paused: paused,
+      takeReadOnly: takeReadOnly,
+      deviceButtonTake: deviceButtonTake,
       startQueued: startQueued,
       busy: busy,
       busyLabel: busyLabel,
@@ -264,6 +284,8 @@ class MenuBarSnapshot {
       devices: _candidates(controller),
       takeStateUnknown: takeStateUnknown,
       startQueued: startQueued,
+      takeReadOnly: takeReadOnly,
+      deviceButtonTake: deviceButtonTake,
     );
   }
 
@@ -405,8 +427,8 @@ class MenuBarSnapshot {
   /// The elapsed clock is anchored to the Mac press time, not to the device
   /// `fileId`: after a long session the device RTC can lag by a couple of
   /// seconds, and the panel must answer «how long have I been recording?»
-  /// without drifting. A device-button take has no App start token and reads
-  /// «正在收录音频» instead of inventing a start time.
+  /// without drifting. A device-button take reads the device-button status; an
+  /// unproven read-only take reads the unconfirmed status.
   ///
   /// While busy, the line repeats the operation only when the state line does
   /// not already carry it (offline export keeps 「未连接」 as the state line).
@@ -414,6 +436,8 @@ class MenuBarSnapshot {
     required AppLocalizations l,
     required bool recording,
     required bool paused,
+    required bool takeReadOnly,
+    required bool deviceButtonTake,
     required bool startQueued,
     required bool busy,
     required String busyLabel,
@@ -421,11 +445,20 @@ class MenuBarSnapshot {
     required Duration? elapsed,
   }) {
     if (recording) {
+      if (takeReadOnly) {
+        return deviceButtonTake
+            ? l.snapshotStatusDeviceButtonTake
+            : l.snapshotStatusTakeUnconfirmed;
+      }
       final total = elapsed;
       if (total == null) return l.snapshotStatusReceivingAudio;
       return l.snapshotStatusRecordedElapsed(_formatElapsed(total));
     }
-    if (paused) return l.snapshotStatusPausedKept;
+    if (paused) {
+      return deviceButtonTake
+          ? l.snapshotStatusDeviceButtonTakePaused
+          : l.snapshotStatusPausedKept;
+    }
     if (startQueued) return l.homeQueuedStartPending;
     if (busy && !busyLabelShown) return busyLabel;
     return null;

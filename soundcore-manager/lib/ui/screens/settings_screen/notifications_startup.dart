@@ -244,16 +244,33 @@ class _StartupSection extends StatefulWidget {
   State<_StartupSection> createState() => _StartupSectionState();
 }
 
-class _StartupSectionState extends State<_StartupSection> {
+class _StartupSectionState extends State<_StartupSection>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Mount only reads the status. Post-frame keeps notifyListeners() out of
     // the first build and makes opening the page unable to change login items.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(context.read<RecorderController>().refreshLoginItemStatus());
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(
+        context.read<RecorderController>().refreshLoginItemStatus(silent: true),
+      );
+    }
   }
 
   void _toast(String message) {
@@ -320,6 +337,12 @@ class _StartupSectionState extends State<_StartupSection> {
         final statusText = busy
             ? l.startupLoginItemBusy
             : state?.label ?? l.startupLoginItemLoading;
+        final showStatusRow =
+            state == null ||
+            busy ||
+            showApproval ||
+            showError ||
+            showUnsupported;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -336,39 +359,19 @@ class _StartupSectionState extends State<_StartupSection> {
                   ? _setLaunchAtLogin
                   : null,
             ),
-            // The page lives in an IndexedStack and reads the login-item
-            // status only on mount, so after the user approves the item in
-            // System Settings this read-only refresh is the way back to an
-            // accurate status. It never registers or unregisters. The error
-            // state already owns an equivalent 重试 action below, so do not
-            // show both.
-            //
-            // Status and refresh share one line: the action stays at the row
-            // end instead of floating between the status and the next
-            // divider.
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.xs),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      statusText,
-                      key: const ValueKey('settings-login-item-status'),
-                      style: AppType.secondary.copyWith(color: statusColor),
-                    ),
-                  ),
-                  if (state != null && !busy && !showUnsupported && !showError)
-                    TextButton(
-                      key: const ValueKey('settings-login-item-refresh'),
-                      style: _rowActionStyle,
-                      onPressed: () {
-                        unawaited(c.refreshLoginItemStatus());
-                      },
-                      child: Text(l.startupRefreshStatus),
-                    ),
-                ],
+            // The row shows the system status only in the exceptional states
+            // (first read, a visible operation in flight, approval, error,
+            // unsupported). Returning to the app or pressing retry re-reads the
+            // status read-only; it never registers or unregisters.
+            if (showStatusRow)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                child: Text(
+                  statusText,
+                  key: const ValueKey('settings-login-item-status'),
+                  style: AppType.secondary.copyWith(color: statusColor),
+                ),
               ),
-            ),
             if (detail != null && (showError || showUnsupported))
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xs),

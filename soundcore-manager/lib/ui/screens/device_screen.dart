@@ -5,6 +5,7 @@ import '../../l10n/app_l10n.dart';
 import '../../protocol/firmware_compat.dart';
 import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
+import '../recording_presentation.dart';
 import '../widgets/app_page_scaffold.dart';
 import '../widgets/scan_sheet.dart';
 import '../widgets/section_group.dart';
@@ -464,6 +465,7 @@ class _RecordingControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final l = context.l10n;
+    final reason = takeReadOnlyReason(c, l);
     final start = AccentButton(
       label: c.recording
           ? l.deviceRecordingActive
@@ -484,6 +486,7 @@ class _RecordingControls extends StatelessWidget {
       icon: resuming ? Icons.play_arrow_rounded : Icons.pause_rounded,
       filled: resuming,
       color: resuming ? context.appColors.record : context.appColors.amber,
+      tooltip: reason,
       onPressed: resuming
           ? (c.canResumeRecording ? c.resumeRecord : null)
           : (c.canPauseRecording ? c.pauseRecord : null),
@@ -497,6 +500,7 @@ class _RecordingControls extends StatelessWidget {
       filled: false,
       color: context.appColors.record,
       height: AppLayout.controlMd,
+      tooltip: reason,
       // Enabled for an unknown take: stopping closes it out.
       onPressed: c.canStopRecording ? c.stopRecord : null,
     );

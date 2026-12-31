@@ -15,6 +15,7 @@
 // MethodChannel handler. A source guard keeps the native binding confined to
 // the test-guarded adapter.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -493,6 +494,250 @@ void main() {
 
       expect(await c.openLoginItemsSettings(), isTrue);
       expect(fake.calls, ['openSettings']);
+    });
+
+    test(
+      'a silent refresh keeps the visible busy state false and notifies once '
+      'at the end',
+      () async {
+        final fake = _FakeLoginItemService(LoginItemStatus.notRegistered);
+        final c = _controller(loginItemService: fake);
+        addTearDown(c.dispose);
+        await c.refreshLoginItemStatus();
+        expect(c.loginItemState!.status, LoginItemStatus.notRegistered);
+
+        var notifications = 0;
+        c.addListener(() => notifications++);
+        final gate = Completer<LoginItemState>();
+        fake.readGate = gate;
+        final refresh = c.refreshLoginItemStatus(silent: true);
+        expect(
+          c.loginItemBusy,
+          isFalse,
+          reason: 'a silent refresh has no visible busy state',
+        );
+        expect(
+          notifications,
+          0,
+          reason: 'a silent refresh does not notify when it starts',
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(fake.statusReads, 2, reason: 'the silent read started');
+        expect(c.loginItemBusy, isFalse);
+        expect(notifications, 0);
+        expect(fake.setEnabledCalls, 0);
+
+        gate.complete(const LoginItemState(status: LoginItemStatus.enabled));
+        await refresh;
+        expect(c.loginItemState!.status, LoginItemStatus.enabled);
+        expect(c.loginItemBusy, isFalse);
+        expect(
+          notifications,
+          1,
+          reason: 'one notification when the silent refresh ends',
+        );
+        expect(fake.setEnabledCalls, 0);
+      },
+    );
+
+    test(
+      'a silent refresh before any status is known behaves visibly',
+      () async {
+        final gate = Completer<LoginItemState>();
+        final fake = _FakeLoginItemService(LoginItemStatus.enabled)
+          ..readGate = gate;
+        final c = _controller(loginItemService: fake);
+        addTearDown(c.dispose);
+        var notifications = 0;
+        c.addListener(() => notifications++);
+
+        final refresh = c.refreshLoginItemStatus(silent: true);
+        expect(
+          c.loginItemBusy,
+          isTrue,
+          reason: 'with no known status yet it behaves like a visible read',
+        );
+        expect(
+          notifications,
+          1,
+          reason: 'a visible read notifies when it starts',
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          c.loginItemBusy,
+          isTrue,
+          reason: 'still visibly busy while the read is in flight',
+        );
+        expect(c.loginItemState, isNull);
+        expect(notifications, 1);
+
+        gate.complete(const LoginItemState(status: LoginItemStatus.enabled));
+        await refresh;
+        expect(c.loginItemBusy, isFalse);
+        expect(c.loginItemState!.status, LoginItemStatus.enabled);
+        expect(
+          notifications,
+          2,
+          reason: 'a visible read notifies at start and end',
+        );
+      },
+    );
+
+    test(
+      'a toggle pressed during a silent refresh waits for it and then toggles',
+      () async {
+        final fake = _FakeLoginItemService(LoginItemStatus.notRegistered);
+        final c = _controller(loginItemService: fake);
+        addTearDown(c.dispose);
+        await c.refreshLoginItemStatus();
+        expect(c.loginItemState!.status, LoginItemStatus.notRegistered);
+
+        fake.calls.clear();
+        final gate = Completer<LoginItemState>();
+        fake.readGate = gate;
+        final refresh = c.refreshLoginItemStatus(silent: true);
+        expect(fake.calls, const ['status'], reason: 'the silent read started');
+        expect(c.loginItemBusy, isFalse);
+
+        final toggle = c.setLaunchAtLogin(false);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          fake.setEnabledCalls,
+          0,
+          reason: 'the toggle waits for the in-flight silent refresh',
+        );
+        expect(fake.calls, const ['status']);
+
+        gate.complete(const LoginItemState(status: LoginItemStatus.enabled));
+        await refresh;
+        final result = await toggle;
+        expect(
+          result.ok,
+          isTrue,
+          reason: 'the toggle proceeds after the silent refresh',
+        );
+        expect(fake.calls, const ['status', 'setEnabled:false', 'status']);
+        expect(c.loginItemState!.status, LoginItemStatus.notRegistered);
+        expect(c.loginItemBusy, isFalse);
+      },
+    );
+
+    test(
+      'refreshes during a toggle or visible refresh hit the latch and a toggle '
+      'during a visible refresh is still refused',
+      () async {
+        final fake = _FakeLoginItemService(LoginItemStatus.notRegistered);
+        final c = _controller(loginItemService: fake);
+        addTearDown(c.dispose);
+        await c.refreshLoginItemStatus();
+
+        // Any refresh during a toggle is a no-op (the latch).
+        fake.calls.clear();
+        final toggleGate = Completer<LoginItemState>();
+        fake.readGate = toggleGate;
+        final toggle = c.setLaunchAtLogin(true);
+        await Future<void>.delayed(Duration.zero);
+        expect(fake.calls, const ['setEnabled:true', 'status']);
+        expect(c.loginItemBusy, isTrue);
+        final readsDuringToggle = fake.statusReads;
+        await c.refreshLoginItemStatus(silent: true);
+        await c.refreshLoginItemStatus();
+        expect(
+          fake.statusReads,
+          readsDuringToggle,
+          reason: 'the toggle holds the latch',
+        );
+        expect(c.loginItemBusy, isTrue);
+        toggleGate.complete(
+          const LoginItemState(status: LoginItemStatus.enabled),
+        );
+        final toggled = await toggle;
+        expect(toggled.ok, isTrue);
+        expect(c.loginItemState!.status, LoginItemStatus.enabled);
+        expect(c.loginItemBusy, isFalse);
+
+        // A toggle during a visible refresh is refused as busy, unchanged.
+        fake.calls.clear();
+        final setsBeforeRefusal = fake.setEnabledCalls;
+        final visibleGate = Completer<LoginItemState>();
+        fake.readGate = visibleGate;
+        final visible = c.refreshLoginItemStatus();
+        expect(c.loginItemBusy, isTrue);
+        expect(fake.calls, const ['status']);
+        final readsDuringVisible = fake.statusReads;
+        await c.refreshLoginItemStatus(silent: true);
+        expect(
+          fake.statusReads,
+          readsDuringVisible,
+          reason: 'the visible refresh holds the latch',
+        );
+        final refused = await c.setLaunchAtLogin(false);
+        expect(refused.ok, isFalse);
+        expect(refused.message, contains('正在处理登录项状态'));
+        expect(
+          fake.setEnabledCalls,
+          setsBeforeRefusal,
+          reason: 'a refused toggle sends nothing',
+        );
+        expect(fake.calls, const ['status']);
+        visibleGate.complete(
+          const LoginItemState(status: LoginItemStatus.enabled),
+        );
+        await visible;
+        expect(c.loginItemBusy, isFalse);
+      },
+    );
+
+    test('a failing silent read ends in the error state', () async {
+      final fake = _FakeLoginItemService(LoginItemStatus.enabled);
+      final c = _controller(loginItemService: fake);
+      addTearDown(c.dispose);
+      await c.refreshLoginItemStatus();
+      expect(c.loginItemState!.status, LoginItemStatus.enabled);
+
+      var notifications = 0;
+      c.addListener(() => notifications++);
+      fake.throwOnRead = true;
+      await c.refreshLoginItemStatus(silent: true);
+      expect(c.loginItemState!.status, LoginItemStatus.error);
+      expect(c.loginItemState!.isEnabled, isFalse);
+      expect(c.loginItemBusy, isFalse);
+      expect(
+        notifications,
+        1,
+        reason: 'the failure is only published when the silent read ends',
+      );
+    });
+
+    test('disposing while a toggle waits for a silent refresh fails without '
+        'sending', () async {
+      final fake = _FakeLoginItemService(LoginItemStatus.enabled);
+      final c = _controller(loginItemService: fake);
+      await c.refreshLoginItemStatus();
+      expect(c.loginItemState!.status, LoginItemStatus.enabled);
+
+      final gate = Completer<LoginItemState>();
+      fake.readGate = gate;
+      final refresh = c.refreshLoginItemStatus(silent: true);
+      final toggle = c.setLaunchAtLogin(false);
+      await Future<void>.delayed(Duration.zero);
+      expect(fake.setEnabledCalls, 0, reason: 'the toggle is still waiting');
+
+      c.dispose();
+      gate.complete(const LoginItemState(status: LoginItemStatus.enabled));
+      final result = await toggle;
+      await refresh;
+      expect(
+        result.ok,
+        isFalse,
+        reason: 'dispose wins over the waiting toggle',
+      );
+      expect(fake.setEnabledCalls, 0, reason: 'nothing is sent after dispose');
+      expect(fake.calls, const [
+        'status',
+        'status',
+      ], reason: 'only the two reads');
+      expect(c.loginItemBusy, isFalse);
     });
   });
 
@@ -991,10 +1236,19 @@ class _FakeLoginItemService implements LoginItemService {
   int setEnabledCalls = 0;
   final List<String> calls = [];
 
+  /// When set, the next [readStatus] call waits on this gate and returns the
+  /// state it completes with; the call itself is recorded immediately.
+  Completer<LoginItemState>? readGate;
+
   @override
   Future<LoginItemState> readStatus() async {
     calls.add('status');
     statusReads++;
+    final gate = readGate;
+    if (gate != null) {
+      readGate = null;
+      return gate.future;
+    }
     if (throwOnRead) throw StateError('read failed');
     return LoginItemState(status: status, detail: detail);
   }

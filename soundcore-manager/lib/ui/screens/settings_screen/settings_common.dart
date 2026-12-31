@@ -375,3 +375,124 @@ class _SettingsSwitch extends StatelessWidget {
     );
   }
 }
+
+/// Minimum width the text column keeps in a side-by-side action row.
+const double _settingsActionRowMinTextWidth = 200;
+
+/// Width of the row-action button that renders [label]: the one-line label
+/// in the button's effective text style plus [_rowActionStyle]'s horizontal
+/// padding, never below its minimum width. [_SettingsActionRow] measures
+/// with it.
+@visibleForTesting
+double settingsActionButtonWidth(BuildContext context, String label) {
+  final theme = Theme.of(context);
+  final resolved =
+      theme.textButtonTheme.style?.textStyle?.resolve(<WidgetState>{}) ??
+      theme.textTheme.labelLarge;
+  final style = DefaultTextStyle.of(context).style.merge(resolved);
+  final painter = TextPainter(
+    text: TextSpan(text: label, style: style),
+    maxLines: 1,
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    locale: Localizations.maybeLocaleOf(context),
+  )..layout(maxWidth: double.infinity);
+  final labelWidth = painter.width;
+  painter.dispose();
+  final padding = _rowActionStyle.padding!.resolve(<WidgetState>{})!;
+  final minWidth = _rowActionStyle.minimumSize!.resolve(<WidgetState>{})!.width;
+  final width = labelWidth + padding.horizontal;
+  return width < minWidth ? minWidth : width;
+}
+
+/// One text action in a [_SettingsActionRow].
+class _SettingsAction {
+  const _SettingsAction({
+    required this.key,
+    required this.label,
+    required this.onPressed,
+  });
+  final Key key;
+  final String label;
+  final VoidCallback? onPressed;
+}
+
+/// Settings row: title + secondary subtitle, trailing text actions. At the
+/// default text size actions sit at the row end level with the title block;
+/// enlarged text, or a row narrower than the measured actions plus a readable
+/// text column, stacks them right-aligned below the text.
+class _SettingsActionRow extends StatelessWidget {
+  const _SettingsActionRow({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.actions,
+  });
+  final String title;
+  final String subtitle;
+  final List<_SettingsAction> actions;
+  @override
+  Widget build(BuildContext context) {
+    final textColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: AppType.rowTitle.copyWith(
+            color: context.appColors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xxs),
+        Text(
+          subtitle,
+          style: AppType.secondary.copyWith(
+            color: context.appColors.textSecondary,
+          ),
+        ),
+      ],
+    );
+    final actionWrap = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.sm,
+      children: [
+        for (final action in actions)
+          TextButton(
+            key: action.key,
+            style: _rowActionStyle,
+            onPressed: action.onPressed,
+            child: Text(action.label),
+          ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        var actionsWidth = 0.0;
+        for (var i = 0; i < actions.length; i++) {
+          if (i > 0) actionsWidth += AppSpacing.xs;
+          actionsWidth += settingsActionButtonWidth(context, actions[i].label);
+        }
+        final stack =
+            MediaQuery.textScalerOf(context).scale(14) > 18 ||
+            constraints.maxWidth <
+                actionsWidth + AppSpacing.sm + _settingsActionRowMinTextWidth;
+        // Stable element path across resize keeps focus and semantics.
+        return Flex(
+          direction: stack ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: stack
+              ? CrossAxisAlignment.stretch
+              : CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: stack ? 0 : 1, child: textColumn),
+            SizedBox(
+              width: stack ? 0 : AppSpacing.sm,
+              height: stack ? AppSpacing.xs : 0,
+            ),
+            actionWrap,
+          ],
+        );
+      },
+    );
+  }
+}

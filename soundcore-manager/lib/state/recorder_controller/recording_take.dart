@@ -993,13 +993,24 @@ extension _RecorderControllerRecordingTake on RecorderController {
           deviceBoundaryTake = true;
         }
       } else {
+        // A token held by the long-pause memo or the journal-restored take is
+        // bound to `heldFileId`; a frame naming another file while no stop of
+        // the held take was observed is the device's own new take.
+        final heldFileId = prevWire != 0 && _takeToken != null
+            ? _heldTakeFileFor(_takeToken!)
+            : null;
         // 1A06-first: the device take may announce its file before the
         // `0x18/82` status 1. The same adoption applies, but a file this App
         // already knew (its just-stopped file, the old session's file, or the
         // current report) is not proof of a new take; the RTC gate uses the
         // stop request time, the earliest possible start of this take.
         final stopRequestedAt = _appStopRequestedAt;
-        if (fileId != null &&
+        if (heldFileId != null &&
+            fileId != null &&
+            fileId > 0 &&
+            fileId != heldFileId) {
+          _adoptDeviceTakeOverHeldTake(fileId: fileId, heldFileId: heldFileId);
+        } else if (fileId != null &&
             fileId > 0 &&
             stopRequestedAt != null &&
             _takeToken != _stopDeviceTakeToken &&

@@ -461,14 +461,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeWorkbenchTitle => '录音库';
 
   @override
-  String get homeAutoDeleteNoticeTitle => '用完删除设备录音（已开启）';
+  String get homeAutoDeleteNoticeTitle => '用完自动清理设备录音（已开启）';
 
   @override
   String get homeAutoDeleteNoticeSummary => '仅 App 开始并正常结束、本地副本完整时删除；其余保留。';
 
   @override
   String get homeAutoDeleteNoticeMessage =>
-      '这是已有设置，不是本次更新新增的删除行为。仅当本次录音由本 App 开始并正常结束、且 Mac 本地副本完整校验通过时，才会删除设备内的这份录音。\n设备按键开始的录音、暂停过或断连过的录音一律保留；Mac 副本和文字稿始终保留。\n可在「设置 → 录音保留」关闭该功能；关闭这张卡片后不再提示。';
+      '这是已有设置，不是本次更新新增的删除行为。仅当本次录音由本 App 开始并正常结束、且 Mac 本地副本完整校验通过时，才会删除设备内的这份录音。\n设备按键开始的录音、暂停过或断连过的录音一律保留；Mac 副本和文字稿始终保留。\n可在「设置 → 录音存储与保留」关闭该功能；关闭这张卡片后不再提示。';
 
   @override
   String homeNotificationBannerSemantics(
@@ -591,7 +591,7 @@ class AppLocalizationsZh extends AppLocalizations {
       '不是由 App 结束的录音 · 设备录音已保留';
 
   @override
-  String get recordingDeviceDeleteKeptAutoDeleteDisabled => '未开启用完删除 · 设备录音已保留';
+  String get recordingDeviceDeleteKeptAutoDeleteDisabled => '未开启自动清理 · 设备录音已保留';
 
   @override
   String get recordingDeviceDeleteKeptAckRejected => '设备拒绝了删除请求 · 设备录音已保留';
@@ -730,10 +730,10 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get libraryAutoDeleteEnabled => '用完删除设备录音：开';
+  String get libraryAutoDeleteEnabled => '用完自动清理设备录音：开';
 
   @override
-  String get libraryAutoDeleteDisabled => '用完删除设备录音：关';
+  String get libraryAutoDeleteDisabled => '用完自动清理设备录音：关';
 
   @override
   String get librarySortNewest => '最新优先';
@@ -2131,37 +2131,34 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAudioProfileNote => '只影响虚拟麦克风输出，不改变设备内的原始录音。';
 
   @override
-  String get settingsSectionRetention => '录音保留';
+  String get settingsSectionRetention => '录音存储与保留';
 
   @override
-  String get settingsAutoDeleteTitle => '用完删除设备录音';
+  String get settingsAutoDeleteTitle => '用完自动清理设备录音';
 
   @override
   String get settingsAutoDeleteSubtitle =>
-      '作为麦克风录完后，仅当本 App 开始并正常结束、且 Mac 本地副本完整校验通过时，才删除设备内的本次录音。设备按键开始、暂停过或断连过的录音保留；Mac 副本和文字稿保留。该开关默认开启。';
+      '由本 App 开始并正常结束的录音，在 Mac 本地副本校验完整后会自动从设备删除；设备按键开始、暂停过或断连过的录音会保留，Mac 副本和文字稿不受影响。';
 
   @override
-  String get settingsAutoWavTitle => '同时保留 WAV 副本';
+  String get settingsAutoWavTitle => '额外保存 WAV 副本';
 
   @override
   String get settingsAutoWavSubtitle =>
-      '默认关闭：录音只保留原始 .opus；播放与分享按需生成 .ogg，转写由 ASR 服务处理。开启后新录音额外生成 48 kHz WAV（约 5.76 MB/分钟）。历史 WAV 仍可在「清理 WAV 副本」中删除。';
+      '开启后，新录音会额外保存一份 48 kHz WAV（约 5.76 MB/分钟），占用更多存储空间。';
 
   @override
   String get settingsSectionAsr => '语音转文字';
 
   @override
-  String get settingsSectionStorage => '本地存储';
-
-  @override
-  String get settingsLocalStorageTitle => '本地录音文件';
+  String get settingsLocalStorageTitle => '本地录音目录';
 
   @override
   String get settingsLocalStorageSubtitle =>
-      '已导出的录音保存在本机；自动删除设备录音前，被隔离的旧文件也保留在这里。';
+      '已导出的录音保存在本机；当新录音与旧录音编号重复时，被移出的旧文件会存放在隔离目录。';
 
   @override
-  String get settingsOpenExportsAction => '打开本地录音目录';
+  String get settingsOpenExportsAction => '打开目录';
 
   @override
   String get settingsExportsMissing => '本地录音目录还不存在';
@@ -2185,7 +2182,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAudioPipelineTargetLabel => '目标设备';
 
   @override
-  String get settingsSectionDiagnostics => '诊断';
+  String get settingsSectionDiagnostics => '音频桥接与诊断';
 
   @override
   String get settingsSectionNotifications => '提醒';
@@ -2337,9 +2334,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get startupLaunchAtLoginSubtitle => '登录 macOS 后自动在菜单栏启动（使用系统登录项）。';
 
   @override
-  String get startupRefreshStatus => '刷新状态';
-
-  @override
   String get startupLoginItemApprovalHint =>
       '系统已登记，但还需要允许本 App。请打开登录项设置并开启本 App。';
 
@@ -2380,10 +2374,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get bridgeLogTitle => '桥接日志';
 
   @override
-  String get bridgeLogSubtitleExists => '用于诊断 soundcore Work 无声、helper 重启等问题';
+  String get bridgeLogSubtitleExists => '排查 soundcore Work 没有声音、音频桥接重启等问题';
 
   @override
-  String get bridgeLogSubtitleMissing => '还没有日志；桥接启动后会生成';
+  String get bridgeLogSubtitleMissing => '还没有日志；音频桥接启动后会自动生成';
 
   @override
   String get bridgeLogCopyTail => '复制最近 50 行';
@@ -2392,11 +2386,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get bridgeLogOpen => '打开';
 
   @override
-  String get bridgeMonitorIdleSleepTitle => '空闲时暂停回读监听';
+  String get bridgeMonitorIdleSleepTitle => '空闲时暂停音频监听';
 
   @override
   String get bridgeMonitorIdleSleepSubtitle =>
-      '默认开启：空闲时暂停回读监听，通常可让菜单栏麦克风指示灯熄灭；极端情况下录音开头可能延迟恢复。下次桥接启动后生效。';
+      '空闲时暂停后台音频监听，通常可让菜单栏的麦克风指示灯熄灭；极少数情况下开始录音会短暂延迟，等待监听恢复。下次音频桥接启动后生效。';
 
   @override
   String settingsDiagnosticsExportSuccess(String name, int bytes) {
@@ -2416,13 +2410,29 @@ class AppLocalizationsZh extends AppLocalizations {
       '无法打开隔离目录。请稍后重试，或在 Finder 中查看导出目录下的 .quarantine 文件夹。';
 
   @override
-  String get settingsDiagnosticsExportAction => '导出诊断包…';
+  String get settingsDiagnosticsExportAction => '导出…';
 
   @override
-  String get settingsOpenQuarantineAction => '打开隔离目录';
+  String get settingsDiagnosticsBundleTitle => '故障诊断包';
+
+  @override
+  String get settingsDiagnosticsBundleSubtitle => '导出已脱敏的诊断信息，便于排查音频、连接或转写问题。';
+
+  @override
+  String get settingsOpenQuarantineAction => '隔离目录';
 
   @override
   String get settingsDeviceRecheckAction => '重新校验并删除设备副本';
+
+  @override
+  String get settingsDeviceCleanupTitle => '清理设备残留录音';
+
+  @override
+  String get settingsDeviceCleanupSubtitle =>
+      '列出仍留在设备上的录音副本，重新校验后可逐条删除；Mac 本地副本会保留。';
+
+  @override
+  String get settingsDeviceCleanupAction => '清理…';
 
   @override
   String get settingsDeviceRecheckReasonLocalIncomplete => '本地副本尚未确认完整';
@@ -2464,7 +2474,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsDeviceRecheckReasonFileIdReused => '设备副本编号发生变化';
 
   @override
-  String get settingsDeviceRecheckReasonAutoDeleteDisabled => '未开启「用完删除设备录音」';
+  String get settingsDeviceRecheckReasonAutoDeleteDisabled => '未开启「用完自动清理设备录音」';
 
   @override
   String get settingsDeviceRecheckReasonListTimeout => '读取设备清单超时';
@@ -2520,7 +2530,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsDeviceRecheckStatusKeptAutoDeleteDisabled =>
-      '未开启用完删除 · 设备副本已保留';
+      '未开启自动清理 · 设备副本已保留';
 
   @override
   String get settingsDeviceRecheckStatusKeptAckRejected =>
@@ -2563,7 +2573,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsDeviceRecheckUnavailableHint =>
-      '请先连接设备、开启「用完删除设备录音」，并等待录音、导出或清理结束后重试';
+      '请先连接设备、开启「用完自动清理设备录音」，并等待录音、导出或清理结束后重试';
 
   @override
   String get settingsDeviceRecheckResultDeleted => '已删除设备副本';
@@ -3235,6 +3245,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get snapshotStatusPausedKept => '已暂停，设备仍保留本次录音';
+
+  @override
+  String get snapshotStatusDeviceButtonTake => '设备按键发起，请在录音豆上按键结束';
+
+  @override
+  String get snapshotStatusDeviceButtonTakePaused => '设备按键发起，请在录音豆上继续或结束';
+
+  @override
+  String get snapshotStatusTakeUnconfirmed => '录音状态待确认，请在录音豆上按键结束';
+
+  @override
+  String get detailDeviceTakeTitle => '设备按键发起';
+
+  @override
+  String get detailDeviceTakeHint => '请在录音豆上按键结束，设备原文件自动保留';
+
+  @override
+  String get deviceTakeReadOnly => '本次录音由设备按键发起，请在录音豆上操作';
+
+  @override
+  String get takeUnconfirmedReadOnly => '录音状态待确认，请在录音豆上操作';
 
   @override
   String get snapshotBridgeError => '桥接异常';

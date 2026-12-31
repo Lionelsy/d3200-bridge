@@ -30,6 +30,7 @@ import 'package:anker_recorder/state/app_settings_store.dart';
 import 'package:anker_recorder/state/legacy_stt_provider.dart';
 import 'package:anker_recorder/state/menu_bar_snapshot.dart';
 import 'package:anker_recorder/state/recorder_controller.dart';
+import 'package:anker_recorder/state/storage_summary.dart';
 import 'package:anker_recorder/state/transcript_store.dart';
 import 'package:anker_recorder/state/wav_cleanup.dart';
 import 'package:anker_recorder/state/wav_cleanup_marker_store.dart';
@@ -82,6 +83,10 @@ Future<void> _until(
 
 Future<void> _settle() =>
     Future<void>.delayed(const Duration(milliseconds: 20));
+
+/// Expected storage-strip WAV label for [count] WAVs and the real [bytes].
+String _wavLabel(int count, int reclaimableBytes) =>
+    'WAV $count · 可清理约 ${StorageSummary.formatBytes(reclaimableBytes)}';
 
 Future<void> _resetLocalState() async {
   if (await _root.exportsDir.exists()) {
@@ -1244,6 +1249,308 @@ void main() {
       ], reason: 'a refused batch must not clear the cancellation suppression');
     });
   });
+
+  // ── storage strip reclaimable size while cleanup is gated ───────────
+  group('storage strip reclaimable size while cleanup is gated', () {
+    test(
+      'the strip keeps the real reclaimable WAV size during a recording',
+      () async {
+        var now = DateTime(2026, 1, 1, 12);
+        final pairA = writeWavPair(_exports, 4301, frames: 1);
+        final pairB = writeWavPair(_exports, 4302, frames: 2);
+        final totalBytes =
+            File(pairA.wavPath).lengthSync() + File(pairB.wavPath).lengthSync();
+        final expectedLabel = _wavLabel(2, totalBytes);
+        final c = _controller(clock: () => now);
+        c.exportedPaths = [pairA.wavPath, pairB.wavPath];
+        c.localPathsByFileId.addAll({4301: pairA.wavPath, 4302: pairB.wavPath});
+
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wav.reclaimableCount, 2);
+        expect(c.storageSummary.wav.reclaimableBytes, totalBytes);
+        expect(c.storageSummary.wavLabel, expectedLabel);
+
+        c.recording = true;
+        now = now.add(const Duration(seconds: 11));
+        await c.refreshLocalStorageUsage();
+
+        expect(c.storageSummary.wav.count, 2);
+        expect(c.storageSummary.wav.reclaimableCount, 2);
+        expect(c.storageSummary.wav.reclaimableBytes, totalBytes);
+        expect(c.storageSummary.wavLabel, expectedLabel);
+      },
+    );
+
+    test(
+      'opening the cleanup sheet during a recording keeps the strip real and '
+      'does not poison the strip cache',
+      () async {
+        var now = DateTime(2026, 1, 1, 12);
+        final pairA = writeWavPair(_exports, 4311, frames: 1);
+        final pairB = writeWavPair(_exports, 4312, frames: 2);
+        final totalBytes =
+            File(pairA.wavPath).lengthSync() + File(pairB.wavPath).lengthSync();
+        final expectedLabel = _wavLabel(2, totalBytes);
+        final c = _controller(clock: () => now);
+        c.exportedPaths = [pairA.wavPath, pairB.wavPath];
+        c.localPathsByFileId.addAll({4311: pairA.wavPath, 4312: pairB.wavPath});
+
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wavLabel, expectedLabel);
+
+        c.recording = true;
+        now = now.add(const Duration(seconds: 1));
+        final plan = await c.prepareWavCleanup();
+        expect(plan.blockedReason, '录音正在使用，请结束后再清理');
+        expect(plan.candidates, isEmpty);
+        expect(c.storageSummary.wav.reclaimableBytes, totalBytes);
+        expect(c.storageSummary.wavLabel, expectedLabel);
+
+        // Inside the 10 s window: the blocked sheet scan must not have
+        // replaced the cached strip plan.
+        now = now.add(const Duration(seconds: 1));
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wav.reclaimableBytes, totalBytes);
+        expect(c.storageSummary.wavLabel, expectedLabel);
+      },
+    );
+
+    test(
+      'a recording still refuses whole and partial cleanup from an idle plan',
+      () async {
+        final now = DateTime(2026, 1, 1, 12);
+        final pair = writeWavPair(_exports, 4321, frames: 2);
+        final c = _controller(clock: () => now);
+        c.exportedPaths = [pair.wavPath];
+        c.localPathsByFileId[4321] = pair.wavPath;
+        final part = File('${pair.wavPath}.part')
+          ..writeAsBytesSync(List<int>.filled(12, 1));
+        part.setLastModifiedSync(now.subtract(const Duration(hours: 1)));
+
+        final idlePlan = await c.prepareWavCleanup();
+        expect(idlePlan.blockedReason, isNull);
+        expect(idlePlan.candidates, hasLength(1));
+
+        c.recording = true;
+        final outcome = await c.executeWavCleanup(idlePlan);
+        expect(outcome.deleted, 0);
+        expect(outcome.refusedReason, isNotNull);
+        expect(outcome.refusedReason, contains('录音'));
+        expect(
+          Directory(p.join(_exports.path, WavCleanupMarkerStore.directoryName))
+              .existsSync(),
+          isFalse,
+        );
+        expect(File(pair.wavPath).existsSync(), isTrue);
+        expect(File(pair.opusPath).existsSync(), isTrue);
+
+        final partial = await c.executePartialCleanup();
+        expect(partial.deleted, 0);
+        expect(partial.refusedReason, isNotNull);
+        expect(partial.refusedReason, contains('录音'));
+        expect(part.existsSync(), isTrue);
+      },
+    );
+
+    test('the strip stays real for a paused take and a running transfer while '
+        'both plans remain blocked', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final pairA = writeWavPair(_exports, 4331, frames: 1);
+      final pairB = writeWavPair(_exports, 4332, frames: 2);
+      final totalBytes =
+          File(pairA.wavPath).lengthSync() + File(pairB.wavPath).lengthSync();
+      final expectedLabel = _wavLabel(2, totalBytes);
+
+      final paused = _SwitchablePausedController(ble: _ble, clock: () => now);
+      addTearDown(paused.dispose);
+      paused.exportedPaths = [pairA.wavPath, pairB.wavPath];
+      paused.localPathsByFileId.addAll({
+        4331: pairA.wavPath,
+        4332: pairB.wavPath,
+      });
+      await paused.refreshLocalStorageUsage();
+      expect(paused.storageSummary.wavLabel, expectedLabel);
+
+      paused.paused = true;
+      now = now.add(const Duration(seconds: 11));
+      await paused.refreshLocalStorageUsage();
+      expect(paused.storageSummary.wav.reclaimableBytes, totalBytes);
+      expect(paused.storageSummary.wavLabel, expectedLabel);
+      final pausedPlan = await paused.prepareWavCleanup();
+      expect(pausedPlan.candidates, isEmpty);
+      expect(pausedPlan.blockedReason, contains('录音'));
+      expect(paused.storageSummary.wavLabel, expectedLabel);
+
+      var transferNow = DateTime(2026, 1, 1, 12);
+      final c = _controller(clock: () => transferNow);
+      c.exportedPaths = [pairA.wavPath, pairB.wavPath];
+      c.localPathsByFileId.addAll({4331: pairA.wavPath, 4332: pairB.wavPath});
+      await c.refreshLocalStorageUsage();
+      expect(c.storageSummary.wavLabel, expectedLabel);
+
+      c.downloadingFileId = 4333;
+      transferNow = transferNow.add(const Duration(seconds: 11));
+      await c.refreshLocalStorageUsage();
+      expect(c.storageSummary.wav.reclaimableBytes, totalBytes);
+      expect(c.storageSummary.wavLabel, expectedLabel);
+      final transferPlan = await c.prepareWavCleanup();
+      expect(transferPlan.candidates, isEmpty);
+      expect(transferPlan.blockedReason, '当前有导出/下载任务，请稍后重试');
+      expect(c.storageSummary.wavLabel, expectedLabel);
+      c.downloadingFileId = null;
+    });
+
+    test(
+      'the strip scan still excludes a playing WAV during a recording',
+      () async {
+        var now = DateTime(2026, 1, 1, 12);
+        final pairA = writeWavPair(_exports, 4341, frames: 1);
+        final pairB = writeWavPair(_exports, 4342, frames: 2);
+        final wavABytes = File(pairA.wavPath).lengthSync();
+        final wavBBytes = File(pairB.wavPath).lengthSync();
+        final c = _controller(clock: () => now);
+        c.exportedPaths = [pairA.wavPath, pairB.wavPath];
+        c.localPathsByFileId.addAll({4341: pairA.wavPath, 4342: pairB.wavPath});
+
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wav.reclaimableBytes, wavABytes + wavBBytes);
+
+        c.recording = true;
+        c.playingPath = pairA.wavPath;
+        now = now.add(const Duration(seconds: 11));
+        await c.refreshLocalStorageUsage();
+
+        expect(c.storageSummary.wav.count, 2);
+        expect(c.storageSummary.wav.reclaimableCount, 1);
+        expect(c.storageSummary.wav.reclaimableBytes, wavBBytes);
+        expect(c.storageSummary.wavLabel, _wavLabel(2, wavBBytes));
+      },
+    );
+
+    test(
+      'after the take ends the strip stays real and cleanup is unblocked',
+      () async {
+        var now = DateTime(2026, 1, 1, 12);
+        final pairA = writeWavPair(_exports, 4351, frames: 1);
+        final pairB = writeWavPair(_exports, 4352, frames: 2);
+        final totalBytes =
+            File(pairA.wavPath).lengthSync() + File(pairB.wavPath).lengthSync();
+        final expectedLabel = _wavLabel(2, totalBytes);
+        final c = _controller(clock: () => now);
+        c.exportedPaths = [pairA.wavPath, pairB.wavPath];
+        c.localPathsByFileId.addAll({4351: pairA.wavPath, 4352: pairB.wavPath});
+
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wavLabel, expectedLabel);
+
+        c.recording = true;
+        now = now.add(const Duration(seconds: 11));
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wavLabel, expectedLabel);
+
+        c.recording = false;
+        now = now.add(const Duration(seconds: 11));
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wav.reclaimableBytes, totalBytes);
+        expect(c.storageSummary.wavLabel, expectedLabel);
+
+        final plan = await c.prepareWavCleanup();
+        expect(plan.blockedReason, isNull);
+        expect(plan.candidates, hasLength(2));
+        expect(plan.reclaimableBytes, totalBytes);
+        expect(c.storageSummary.wavLabel, expectedLabel);
+      },
+    );
+
+    test(
+      'an idle strip scan answers the next refreshes inside the 10 s window, '
+      'take or no take',
+      () async {
+        var now = DateTime(2026, 1, 1, 12);
+        final pairA = writeWavPair(_exports, 4371, frames: 1);
+        final bytesA = File(pairA.wavPath).lengthSync();
+        final c = _controller(clock: () => now);
+        c.exportedPaths = [pairA.wavPath];
+        c.localPathsByFileId[4371] = pairA.wavPath;
+
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wav.reclaimableCount, 1);
+        expect(c.storageSummary.wav.reclaimableBytes, bytesA);
+
+        // A second WAV appears while a take records. Inside the window the
+        // strip answers from the scan it already made instead of listing the
+        // directory again.
+        c.recording = true;
+        final pairB = writeWavPair(_exports, 4372, frames: 2);
+        c.exportedPaths = [pairA.wavPath, pairB.wavPath];
+        c.localPathsByFileId[4372] = pairB.wavPath;
+        now = now.add(const Duration(seconds: 1));
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wav.reclaimableCount, 1);
+        expect(c.storageSummary.wav.reclaimableBytes, bytesA);
+
+        // Once the window is over the strip scans again and, the take
+        // notwithstanding, reports the new file.
+        now = now.add(const Duration(seconds: 10));
+        await c.refreshLocalStorageUsage();
+        expect(c.storageSummary.wav.reclaimableCount, 2);
+        expect(
+          c.storageSummary.wav.reclaimableBytes,
+          bytesA + File(pairB.wavPath).lengthSync(),
+        );
+      },
+    );
+
+    test('a scan failure shows 0 B on the strip and a blocked sheet plan never '
+        'overwrites it', () async {
+      var now = DateTime(2026, 1, 1, 12);
+      final pairA = writeWavPair(_exports, 4361, frames: 1);
+      final pairB = writeWavPair(_exports, 4362, frames: 2);
+      final totalBytes =
+          File(pairA.wavPath).lengthSync() + File(pairB.wavPath).lengthSync();
+      final expectedLabel = _wavLabel(2, totalBytes);
+      final zeroLabel = _wavLabel(0, 0);
+      final c = _controller(clock: () => now);
+      c.exportedPaths = [pairA.wavPath, pairB.wavPath];
+      c.localPathsByFileId.addAll({4361: pairA.wavPath, 4362: pairB.wavPath});
+
+      await c.refreshLocalStorageUsage();
+      expect(c.storageSummary.wavLabel, expectedLabel);
+
+      final chmod = Process.runSync('chmod', ['000', _exports.path]);
+      addTearDown(() {
+        Process.runSync('chmod', ['755', _exports.path]);
+      });
+      expect(chmod.exitCode, 0, reason: chmod.stderr.toString());
+
+      now = now.add(const Duration(seconds: 11));
+      final failurePlan = await c.prepareWavCleanup();
+      expect(failurePlan.blockedReason, '无法读取本地录音目录，请稍后重试');
+      expect(failurePlan.candidates, isEmpty);
+      expect(c.storageSummary.wavLabel, expectedLabel);
+
+      now = now.add(const Duration(seconds: 1));
+      await c.refreshLocalStorageUsage();
+      expect(c.storageSummary.wav.count, 0);
+      expect(c.storageSummary.wav.reclaimableBytes, 0);
+      expect(c.storageSummary.wavLabel, zeroLabel);
+
+      final restore = Process.runSync('chmod', ['755', _exports.path]);
+      expect(restore.exitCode, 0, reason: restore.stderr.toString());
+      now = now.add(const Duration(seconds: 1));
+      final goodPlan = await c.prepareWavCleanup();
+      expect(goodPlan.blockedReason, isNull);
+      expect(goodPlan.candidates, hasLength(2));
+      expect(c.storageSummary.wavLabel, expectedLabel);
+
+      // An unblocked sheet scan refreshes the strip cache, so the refresh
+      // right after it keeps the real size instead of the cached failure.
+      now = now.add(const Duration(seconds: 1));
+      await c.refreshLocalStorageUsage();
+      expect(c.storageSummary.wav.reclaimableBytes, totalBytes);
+      expect(c.storageSummary.wavLabel, expectedLabel);
+    });
+  });
 }
 
 /// Minimal BLE stand-in: every command is recorded so a test can assert the
@@ -1285,6 +1592,23 @@ class _PausedController extends RecorderController {
 
   @override
   bool get recordingPaused => true;
+}
+
+/// A take that can be paused in-process so one test can compare the idle and
+/// paused strip scans on the same controller.
+class _SwitchablePausedController extends RecorderController {
+  _SwitchablePausedController({required BleService ble, super.clock})
+    : super(
+        loadPersistedState: false,
+        ble: ble,
+        // Same reason as `_controller`: no libopus on the host runner.
+        opusSampleProbe: (_) async => OpusSampleVerdict.ok,
+      );
+
+  bool paused = false;
+
+  @override
+  bool get recordingPaused => paused;
 }
 
 /// BLE stand-in that answers `1A/07` pulls and `1B/0E` listings.

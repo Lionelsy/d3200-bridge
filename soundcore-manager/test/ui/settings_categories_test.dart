@@ -146,7 +146,6 @@ void main() {
       ],
       SettingsCategory.speech: ['settings-asr-group'],
       SettingsCategory.storageDiagnostics: [
-        'settings-device-retention-group',
         'settings-storage-group',
         'settings-diagnostics-group',
       ],
@@ -182,7 +181,11 @@ void main() {
     }
     if (category != SettingsCategory.storageDiagnostics) {
       expect(
-        find.byKey(const ValueKey('settings-device-retention-group')),
+        find.byKey(const ValueKey('settings-storage-group')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-diagnostics-group')),
         findsNothing,
       );
     }

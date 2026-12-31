@@ -78,7 +78,9 @@ class _AppLocaleBindingState extends State<AppLocaleBinding>
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           unawaited(
-            context.read<RecorderController>().refreshLoginItemStatus(),
+            context.read<RecorderController>().refreshLoginItemStatus(
+              silent: true,
+            ),
           );
         });
       }

@@ -12,6 +12,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import '../support/device_take_authority.dart';
 import 'app_icon_finder.dart';
 
 /// Home (录音库) header contract: one page title, one primary record action,
@@ -1191,7 +1192,7 @@ void main() {
   }
 }
 
-class _HomeController extends RecorderController {
+class _HomeController extends RecorderController with DeviceTakeAuthority {
   _HomeController() : super(loadPersistedState: false);
 
   bool startAllowed = false;
@@ -1265,6 +1266,7 @@ class _HomeController extends RecorderController {
     final reference = RecordingReference(sessionId: 'take-${views.length}');
     current = reference;
     recording = live;
+    pausedTake = paused;
     views[reference.key] = RecordingViewData(
       reference: reference,
       title: '当前录音',

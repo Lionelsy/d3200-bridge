@@ -14,6 +14,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/device_take_authority.dart';
+
 const MethodChannel _menubarChannel = MethodChannel('soundcore/menubar');
 
 class _CountingLevelNotifier extends ValueNotifier<LiveLevel> {
@@ -48,7 +50,7 @@ class _CountingLevelNotifier extends ValueNotifier<LiveLevel> {
   }
 }
 
-class _LevelController extends RecorderController {
+class _LevelController extends RecorderController with DeviceTakeAuthority {
   _LevelController() : super(loadPersistedState: false);
 
   final _CountingLevelNotifier meter = _CountingLevelNotifier(LiveLevel.silent);

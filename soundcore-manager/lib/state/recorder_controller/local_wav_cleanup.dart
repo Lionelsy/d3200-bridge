@@ -83,28 +83,33 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
   /// Lists the exports directory and re-evaluates the cleanup rules.
   ///
   /// The 10 s cache only serves the storage strip; [prepareWavCleanup] and
-  /// every delete step force a fresh scan.
+  /// every delete step force a fresh scan. [forStorageStrip] scans without the
+  /// action gate so the strip keeps the real reclaimable size while a take or
+  /// transfer is active; the cleanup sheet keeps the gate and stays blocked.
   Future<WavCleanupPlan> _scanWavCleanup({
     bool force = false,
-    bool includeRunning = true,
+    bool forStorageStrip = false,
   }) async {
     final now = _now();
-    final last = _lastWavStorageScanAt;
-    if (!force &&
-        last != null &&
-        !now.isBefore(last) &&
-        now.difference(last) < RecorderController.wavStorageScanMinInterval) {
-      final cached = _wavCleanupPlan;
-      if (cached != null) return cached;
+    if (forStorageStrip && !force) {
+      final last = _lastWavStorageScanAt;
+      if (last != null &&
+          !now.isBefore(last) &&
+          now.difference(last) < RecorderController.wavStorageScanMinInterval) {
+        final cached = _wavCleanupPlan;
+        if (cached != null) return cached;
+      }
     }
     WavCleanupPlan plan;
     try {
       plan = await WavCleanup.scan(
         exportsDirectory: await _localExportDirectory(),
         catalogPaths: Map<int, String>.of(localPathsByFileId),
-        blockedReason: _wavCleanupBlockedReason(
-          includeRunning: includeRunning,
-        )?.text(AppL10n.current),
+        // The strip reports what could be cleaned; the cleanup sheet and
+        // every delete step still ask whether it may be cleaned now.
+        blockedReason: forStorageStrip
+            ? null
+            : _wavCleanupBlockedReason()?.text(AppL10n.current),
         isLocked: (id, wavPath, opusPath) =>
             _isRecordingAudioLocked(id, wavPath) ||
             _isRecordingAudioLocked(id, opusPath) ||
@@ -126,8 +131,12 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
         blockedReason: AppL10n.current.wavCleanupStateScanFailed,
       );
     }
-    _lastWavStorageScanAt = now;
-    _wavCleanupPlan = plan;
+    // Only an ungated plan may answer a later strip refresh. A blocked sheet
+    // plan carries no candidates, so caching it would zero the strip.
+    if (forStorageStrip || plan.blockedReason == null) {
+      _lastWavStorageScanAt = now;
+      _wavCleanupPlan = plan;
+    }
     return plan;
   }
 
@@ -146,13 +155,10 @@ extension _RecorderControllerLocalWavCleanup on RecorderController {
     );
   }
 
-  Future<void> _refreshWavStorage({
-    bool force = false,
-    bool includeRunning = true,
-  }) async {
+  Future<void> _refreshWavStorage({bool force = false}) async {
     final plan = await _scanWavCleanup(
       force: force,
-      includeRunning: includeRunning,
+      forStorageStrip: true,
     );
     if (_disposed) return;
     _applyWavPlan(plan);

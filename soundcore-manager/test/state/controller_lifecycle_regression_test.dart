@@ -659,7 +659,7 @@ void main() {
     });
 
     test(
-      'a non-paused realtime final keeps an unfinished app take stoppable',
+      'a non-paused realtime final leaves an unproven take read-only (no exit stop)',
       () async {
         final store = _newStore();
         await store.load();
@@ -688,11 +688,28 @@ void main() {
           reason: 'a rejected live transfer does not stop the device recording',
         );
 
+        // The rejected final dropped the App token while the device still
+        // reports a recording: the take is read-only (unproven).
+        expect(c.isDeviceButtonTake, isFalse);
+        expect(c.canControlActiveTake, isFalse);
+        expect(c.activeTakeReadOnly, isTrue);
+        expect(c.canStopRecording, isFalse);
+        ble.writes.clear();
+        await c.stopRecord();
+        expect(
+          ble.writes.where(
+            (f) => _isCmd(f, RxCmd.audioType, RxCmd.audioControlId),
+          ),
+          isEmpty,
+          reason: 'a refused stop must not write any 0x18/0x82 frame',
+        );
+        expect(c.errorMessage, '录音状态待确认，请在录音豆上操作');
+
         expect(
           c.shutdownMayNeedStop,
-          isTrue,
+          isFalse,
           reason:
-              'an unfinished final leaves the device take open before exit',
+              'an unproven take is read-only: exit must not send 0x18/82 00',
         );
         ble.emitStopStatusOnStop = true;
         final target = RecorderShutdownTarget(
@@ -725,13 +742,14 @@ void main() {
 
         expect(
           stops,
-          greaterThanOrEqualTo(1),
-          reason: 'exit after an unfinished final must send 0x18/82 00',
+          0,
+          reason: 'exit must not send 0x18/82 00 for an unproven take',
         );
         expect(
           requestedStop,
-          isTrue,
-          reason: 'the shutdown coordinator must treat the take as still open',
+          isFalse,
+          reason:
+              'the shutdown coordinator must not treat the unproven take as open',
         );
         expect(
           latchedAfterStop,
@@ -898,7 +916,7 @@ void main() {
     );
 
     test(
-      'switching back to the first recorder keeps its unresolved app take stoppable on exit',
+      'switching back to the first recorder does not stop its new device-key take on exit',
       () async {
         final ble = _newBle()
           ..probeRecording = false
@@ -946,6 +964,11 @@ void main() {
           reason: 'reconnected to recorder A',
         );
         expect(ble.connectCalls, 2);
+        final controlFramesBefore = ble.writes
+            .where(
+              (f) => _isCmd(f, RxCmd.audioType, RxCmd.audioControlId),
+            )
+            .length;
         ble.emitDeviceInfo(true);
         ble.emitStatus(1);
         await _pumpReal(const Duration(milliseconds: 40));
@@ -954,13 +977,26 @@ void main() {
           isTrue,
           reason: 'recorder A still reports an active recording',
         );
+        expect(c.isDeviceButtonTake, isTrue);
+        expect(c.canControlActiveTake, isFalse);
+        expect(c.canStopRecording, isFalse);
+        expect(
+          ble.writes
+              .where(
+                (f) => _isCmd(f, RxCmd.audioType, RxCmd.audioControlId),
+              )
+              .length,
+          controlFramesBefore,
+          reason:
+              'a device-key take receives no 0x18/0x82 frame from the App',
+        );
 
         expect(
           c.shutdownMayNeedStop,
-          isTrue,
+          isFalse,
           reason:
-              'recorder A still reports the app take that was never stopped '
-              'before switching away',
+              'recorder A reports a device-key take (negative token): exit '
+              'must not try to stop it',
         );
 
         final stopsBefore = ble.stopWrites;
@@ -993,16 +1029,15 @@ void main() {
 
         expect(
           stops,
-          1,
+          0,
           reason:
-              'exit after returning to recorder A must send exactly one '
-              '0x18/82 00 for its unresolved app take',
+              'exit must not send 0x18/82 00 to a device-key take it never '
+              'started',
         );
         expect(
           outcome.stopRequested,
-          isTrue,
-          reason:
-              'the unresolved take on recorder A must keep shutdown stoppable',
+          isFalse,
+          reason: 'a device-key take on recorder A keeps shutdown read-only',
         );
       },
     );

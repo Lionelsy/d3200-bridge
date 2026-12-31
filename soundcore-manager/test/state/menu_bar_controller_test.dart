@@ -1949,11 +1949,11 @@ void main() {
       expect(c.recording, isFalse);
     });
 
-    test('pause stays available without a live link, resume/stop do not', () {
+    test('pause stays available offline, resume/stop do not', () async {
       final ble = _FakeBle();
-      final c = _controller(ble)
-        ..recording = true
-        ..connected = false;
+      final c = _controller(ble);
+      expect(await c.startRecord(), isTrue);
+      c.connected = false;
 
       expect(c.canPauseRecording, isTrue);
       expect(c.canStopRecording, isFalse);

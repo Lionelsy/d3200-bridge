@@ -6,7 +6,7 @@ import '../../state/recorder_controller.dart';
 import '../../theme/app_tokens.dart';
 import '../widgets/widgets.dart';
 
-/// One-time disclosure for the already-shipped 「用完删除设备录音」 setting.
+/// One-time disclosure for the already-shipped 「用完自动清理设备录音」 setting.
 ///
 /// It explains what the existing policy deletes and how to turn it off. It is
 /// a disclosure, not a consent gate: rendering or dismissing it never changes

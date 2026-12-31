@@ -416,6 +416,135 @@ final class MenuBarLayoutTests: XCTestCase {
     }
   }
 
+  /// Read-only takes reuse the recording live card, so the panel keeps the 422
+  /// height oracle in both languages and while paused. The live card's height
+  /// is fixed, so this pins the height oracle only; that the longer
+  /// device-button and unconfirmed sentences fit the fixed two-line status
+  /// column is checked separately with the real system font in
+  /// `testReadOnlyStatusCopyFitsTheTwoLineStatusColumn`.
+  func testReadOnlyLiveCardsMatchTheOracleAt422() {
+    let cases: [(name: String, context: MenuBarPopoverContext)] = [
+      (
+        "en recording device button",
+        MenuBarPopoverContext(
+          connected: true,
+          recording: true,
+          stateLabel: "Recording",
+          status: "Device button · End on recorder",
+          canPause: false,
+          canResume: false,
+          canStop: false
+        )
+      ),
+      (
+        "en recording unconfirmed",
+        MenuBarPopoverContext(
+          connected: true,
+          recording: true,
+          stateLabel: "Recording",
+          status: "Unconfirmed · End on recorder",
+          canPause: false,
+          canResume: false,
+          canStop: false
+        )
+      ),
+      (
+        "zh recording device button",
+        MenuBarPopoverContext(
+          connected: true,
+          recording: true,
+          stateLabel: "录音中",
+          status: "设备按键发起，请在录音豆上按键结束",
+          canPause: false,
+          canResume: false,
+          canStop: false
+        )
+      ),
+      (
+        "en paused device button",
+        MenuBarPopoverContext(
+          connected: true,
+          paused: true,
+          stateLabel: "Paused",
+          status: "Device button · Use the recorder",
+          canPause: false,
+          canResume: false,
+          canStop: false
+        )
+      ),
+      (
+        "zh paused device button",
+        MenuBarPopoverContext(
+          connected: true,
+          paused: true,
+          stateLabel: "已暂停",
+          status: "设备按键发起，请在录音豆上继续或结束",
+          canPause: false,
+          canResume: false,
+          canStop: false
+        )
+      ),
+    ]
+    for (name, context) in cases {
+      XCTAssertTrue(context.showsLiveCard, name)
+      XCTAssertEqual(
+        context.transportRowIDs,
+        context.recording
+          ? [.stopRecording, .pauseRecording]
+          : [.stopRecording, .resumeRecording],
+        name
+      )
+      let oracle = MenuBarPopoverMetrics.expectedHeight(
+        isLive: context.showsLiveCard,
+        rowCount: context.transportRowIDs.count,
+        errorLines: 0,
+        alertCount: context.recentAlerts.count
+      )
+      XCTAssertEqual(oracle, 422, name)
+      let size = measuredContentSize(for: context)
+      XCTAssertEqual(size.width, 360, name)
+      XCTAssertEqual(size.height, oracle, accuracy: 0.5, name)
+      XCTAssertEqual(size.height, 422, accuracy: 0.5, name)
+    }
+  }
+
+  /// The live card's status column is `timerColumnWidth` wide and shows the
+  /// status in the 11 pt system font on at most two lines. This measures the
+  /// six read-only status strings (Chinese and English) with that font, so a
+  /// longer sentence that needs a third line fails here even though the panel
+  /// height oracle cannot see it.
+  func testReadOnlyStatusCopyFitsTheTwoLineStatusColumn() {
+    let strings: [(name: String, text: String)] = [
+      ("zh device button", "设备按键发起，请在录音豆上按键结束"),
+      ("zh device button paused", "设备按键发起，请在录音豆上继续或结束"),
+      ("zh unconfirmed", "录音状态待确认，请在录音豆上按键结束"),
+      ("en device button", "Device button · End on recorder"),
+      ("en device button paused", "Device button · Use the recorder"),
+      ("en unconfirmed", "Unconfirmed · End on recorder"),
+    ]
+    let width = MenuBarPopoverMetrics.timerColumnWidth
+    XCTAssertEqual(width, 116)
+    let font = NSFont.systemFont(ofSize: 11)
+    let lineHeight = NSLayoutManager().defaultLineHeight(for: font)
+    XCTAssertGreaterThan(lineHeight, 0, "the system font has a line height")
+    for (name, text) in strings {
+      let height = (text as NSString).boundingRect(
+        with: NSSize(
+          width: CGFloat(width),
+          height: CGFloat.greatestFiniteMagnitude
+        ),
+        options: [.usesLineFragmentOrigin, .usesFontLeading],
+        attributes: [.font: font]
+      ).height
+      XCTAssertGreaterThan(height, 0, name)
+      XCTAssertLessThanOrEqual(
+        height,
+        2 * lineHeight,
+        "\(name) needs more than two lines in the \(width) pt status column"
+      )
+    }
+  }
+
   // MARK: - Pure helper geometry
 
   func testSegmentThumbOffsetsSplitTheTrackIntoFourEqualSlots() {

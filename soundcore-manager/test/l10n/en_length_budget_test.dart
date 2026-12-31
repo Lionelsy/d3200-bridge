@@ -114,6 +114,8 @@ const Map<String, String> _slotFor = <String, String>{
   // trailing status detail).
   'menuStateConnecting': _slotPopoverHeaderState,
   'menuStateTakeUnknown': _slotPopoverHeaderState,
+  // Hero note title; alternates with menuStateTakeUnknown in one 16-rune line.
+  'detailDeviceTakeTitle': _slotPopoverHeaderState,
   'menuStateDisconnected': _slotPopoverHeaderState,
   'menuStateConnected': _slotPopoverHeaderState,
   'statusRecording': _slotPopoverHeaderState,
@@ -127,6 +129,12 @@ const Map<String, String> _slotFor = <String, String>{
   'snapshotStatusReceivingAudio': _slotPopoverHeaderDetail,
   'snapshotStatusRecordedElapsed': _slotPopoverHeaderDetail,
   'snapshotStatusPausedKept': _slotPopoverHeaderDetail,
+  // Popover header detail line (34 runes): device-button take status.
+  'snapshotStatusDeviceButtonTake': _slotPopoverHeaderDetail,
+  // Popover header detail line (34 runes): paused device-button take status.
+  'snapshotStatusDeviceButtonTakePaused': _slotPopoverHeaderDetail,
+  // Popover header detail line (34 runes): unproven read-only take status.
+  'snapshotStatusTakeUnconfirmed': _slotPopoverHeaderDetail,
   'wifiSheetTitleTransferring': _slotPopoverHeaderDetail,
   'wifiSheetSwitchToManual': _slotPopoverRowTitle,
   'wifiSheetRetryLeave': _slotPopoverRowTitle,
@@ -192,6 +200,15 @@ const Map<String, String> _slotFor = <String, String>{
   'startupHideOnCloseTitle': _slotSettingsRowTitle,
   'bridgeLogTitle': _slotSettingsRowTitle,
   'bridgeMonitorIdleSleepTitle': _slotSettingsRowTitle,
+  'settingsLocalStorageTitle': _slotSettingsRowTitle,
+  'settingsDeviceCleanupTitle': _slotSettingsRowTitle,
+  'settingsDiagnosticsBundleTitle': _slotSettingsRowTitle,
+  'settingsOpenExportsAction': _slotSettingsRowTitle,
+  'settingsOpenQuarantineAction': _slotSettingsRowTitle,
+  'settingsDeviceCleanupAction': _slotSettingsRowTitle,
+  'bridgeLogCopyTail': _slotSettingsRowTitle,
+  'bridgeLogOpen': _slotSettingsRowTitle,
+  'settingsDiagnosticsExportAction': _slotSettingsRowTitle,
   'asrSettingsSwitchTitle': _slotSettingsRowTitle,
   'settingsLanguageSubtitle': _slotSettingsRowSubtitle,
   'settingsAutoTransferSubtitleActive': _slotSettingsRowSubtitle,
@@ -218,6 +235,9 @@ const Map<String, String> _slotFor = <String, String>{
   'bridgeLogSubtitleExists': _slotSettingsRowSubtitle,
   'bridgeLogSubtitleMissing': _slotSettingsRowSubtitle,
   'bridgeMonitorIdleSleepSubtitle': _slotSettingsRowSubtitle,
+  'settingsLocalStorageSubtitle': _slotSettingsRowSubtitle,
+  'settingsDeviceCleanupSubtitle': _slotSettingsRowSubtitle,
+  'settingsDiagnosticsBundleSubtitle': _slotSettingsRowSubtitle,
   'asrSettingsSubtitleUnconfigured': _slotSettingsRowSubtitle,
   'asrSettingsSubtitleUnavailable': _slotSettingsRowSubtitle,
   'asrSettingsSubtitleStarting': _slotSettingsRowSubtitle,
@@ -231,6 +251,9 @@ const Map<String, String> _slotFor = <String, String>{
   'homeAutoDeleteNoticeTitle': _slotAlertTitle,
   'homeDefaultInputNoticeTitle': _slotAlertTitle,
   'inputGuardPausedTitle': _slotAlertTitle,
+  // Hero note hint: the live hero slot wraps it up to three lines at 1.0x;
+  // narrower slots scale the note down instead of cutting the sentence.
+  'detailDeviceTakeHint': _slotAlertTitle,
   'inputGuardPausedBody': _slotAlertBody,
   'asrLocalTranscriptionDoneBody': _slotAlertBody,
   'wifiSheetJoiningHotspot': _slotAlertBody,
@@ -533,7 +556,8 @@ const Map<String, String> _slotFor = <String, String>{
 const Map<String, int> _overrideCaps = <String, int>{
   // Settings row titles wider than 26 runes: the copy states the switch
   // semantics the settings tests and product copy rely on.
-  'settingsAutoDeleteTitle': 34,
+  'settingsAutoDeleteTitle': 36,
+  'bridgeMonitorIdleSleepTitle': 32,
   'settingsWifiJoinModeTitle': 30,
   'settingsWifiJoinModeAuto': 23,
   'wifiSheetRetryAutoJoin': 26,
@@ -549,11 +573,8 @@ const Map<String, int> _overrideCaps = <String, int>{
 
   // Settings row subtitles wider than 110 runes: these explain safety and
   // privacy behavior in full sentences and are expected to wrap.
-  'settingsAutoDeleteSubtitle': 301,
-  'settingsAutoWavSubtitle': 290,
   'settingsWifiCapabilityUnnamed': 126,
   'connectionAutoRestoreGuardSubtitle': 380,
-  'bridgeMonitorIdleSleepSubtitle': 211,
   'startupSilentStartSubtitle': 126,
   'startupHideOnCloseSubtitleOff': 111,
 
@@ -776,7 +797,14 @@ void main() {
           '${_slotCaps.keys.toSet().difference(used)}',
     );
     expect(_slotOf('homeQueuedStartPending'), _slotPopoverHeaderDetail);
+    expect(_slotOf('snapshotStatusDeviceButtonTake'), _slotPopoverHeaderDetail);
+    expect(
+      _slotOf('snapshotStatusDeviceButtonTakePaused'),
+      _slotPopoverHeaderDetail,
+    );
+    expect(_slotOf('snapshotStatusTakeUnconfirmed'), _slotPopoverHeaderDetail);
     expect(_slotOf('menuStateTakeUnknown'), _slotPopoverHeaderState);
+    expect(_slotOf('detailDeviceTakeTitle'), _slotPopoverHeaderState);
     expect(_slotOf('menuProfileFar'), _slotPopoverProfileChip);
     expect(_slotOf('menuStartRecording'), _slotPopoverRowTitle);
     expect(_slotOf('menuQuitApp'), _slotStatusMenuTitle);
@@ -798,6 +826,7 @@ void main() {
     expect(_slotOf('settingsAsrLocalContextHint'), _slotSettingsRowSubtitle);
     expect(_slotOf('settingsAsrLocalContextHelp'), _slotAlertBody);
     expect(_slotOf('noticeLowBatteryTitle'), _slotAlertTitle);
+    expect(_slotOf('detailDeviceTakeHint'), _slotAlertTitle);
     expect(_slotOf('noticeLowBatteryBody'), _slotAlertBody);
     expect(_slotOf('wavCleanupDeleteDialogBody'), _slotProse);
   });

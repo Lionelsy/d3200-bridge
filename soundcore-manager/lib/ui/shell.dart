@@ -144,6 +144,8 @@ class _ActiveRecordingBarSnapshot {
     required this.canResume,
     required this.canStop,
     required this.hasElapsed,
+    required this.takeReadOnly,
+    required this.deviceButtonTake,
   });
 
   final RecordingTakeState state;
@@ -154,6 +156,8 @@ class _ActiveRecordingBarSnapshot {
   final bool canResume;
   final bool canStop;
   final bool hasElapsed;
+  final bool takeReadOnly;
+  final bool deviceButtonTake;
 
   @override
   bool operator ==(Object other) =>
@@ -165,7 +169,9 @@ class _ActiveRecordingBarSnapshot {
       other.canPause == canPause &&
       other.canResume == canResume &&
       other.canStop == canStop &&
-      other.hasElapsed == hasElapsed;
+      other.hasElapsed == hasElapsed &&
+      other.takeReadOnly == takeReadOnly &&
+      other.deviceButtonTake == deviceButtonTake;
 
   @override
   int get hashCode => Object.hash(
@@ -177,6 +183,8 @@ class _ActiveRecordingBarSnapshot {
     canResume,
     canStop,
     hasElapsed,
+    takeReadOnly,
+    deviceButtonTake,
   );
 }
 
@@ -896,6 +904,8 @@ class _ActiveRecordingBar extends StatelessWidget {
       canResume: c.canResumeRecording,
       canStop: c.canStopRecording,
       hasElapsed: c.activeTakeElapsed != null,
+      takeReadOnly: c.activeTakeReadOnly,
+      deviceButtonTake: c.isDeviceButtonTake,
     );
   }
 
@@ -915,6 +925,11 @@ class _ActiveRecordingBar extends StatelessWidget {
     final l = context.l10n;
     final state = s.state;
     final online = s.online;
+    final readOnlyReason = s.takeReadOnly
+        ? (s.deviceButtonTake
+              ? l.deviceTakeReadOnly
+              : l.takeUnconfirmedReadOnly)
+        : null;
 
     // A dropped link cannot resume or stop the device-owned take, so the only
     // actionable entry for a paused/unknown take is reconnecting. A live take
@@ -965,21 +980,24 @@ class _ActiveRecordingBar extends StatelessWidget {
       if (showPause)
         IconButton(
           key: const ValueKey('active-recording-bar-pause'),
-          tooltip: l.menuPauseRecording,
+          tooltip: readOnlyReason ?? l.menuPauseRecording,
           onPressed: s.canPause ? c.pauseRecord : null,
           icon: const Icon(Icons.pause_rounded),
         ),
       if (showResume)
-        TextButton.icon(
-          key: const ValueKey('active-recording-bar-resume'),
-          onPressed: s.canResume ? c.resumeRecord : null,
-          icon: const Icon(Icons.play_arrow_rounded),
-          label: Text(l.commonResume),
+        _readOnlyReasonTooltip(
+          readOnlyReason,
+          TextButton.icon(
+            key: const ValueKey('active-recording-bar-resume'),
+            onPressed: s.canResume ? c.resumeRecord : null,
+            icon: const Icon(Icons.play_arrow_rounded),
+            label: Text(l.commonResume),
+          ),
         ),
       if (showStop)
         IconButton(
           key: const ValueKey('active-recording-bar-stop'),
-          tooltip: l.menuStopRecording,
+          tooltip: readOnlyReason ?? l.menuStopRecording,
           // Ending a take is a recording action, not a destructive delete;
           // keep the record red while `danger` stays on delete/error. The
           // disabled state falls back to the muted foreground so an
@@ -1039,6 +1057,11 @@ class _ActiveRecordingBar extends StatelessWidget {
     );
   }
 }
+
+/// Wraps a bar action in the read-only reason tooltip; a controllable take
+/// keeps its plain action without a tooltip.
+Widget _readOnlyReasonTooltip(String? reason, Widget child) =>
+    reason == null ? child : Tooltip(message: reason, child: child);
 
 class _CompactPlayer extends StatelessWidget {
   const _CompactPlayer({required this.onOpen});

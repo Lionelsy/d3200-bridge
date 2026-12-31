@@ -26,6 +26,7 @@ class _TrackingBindingController extends RecorderController {
   AppLocale locale;
   int retranslateCalls = 0;
   int refreshCalls = 0;
+  final List<bool> refreshSilent = <bool>[];
   final List<String> order = <String>[];
 
   @override
@@ -42,9 +43,12 @@ class _TrackingBindingController extends RecorderController {
   }
 
   @override
-  Future<void> refreshLoginItemStatus() async {
+  Future<void> refreshLoginItemStatus({bool silent = false}) async {
     refreshCalls++;
+    refreshSilent.add(silent);
     order.add('refresh');
+    // No status is known yet in this test, so the controller treats a silent
+    // and a visible read identically; recording the argument is the contract.
     await super.refreshLoginItemStatus();
   }
 
@@ -117,6 +121,9 @@ void main() {
         'retranslate',
         'refresh',
       ], reason: 'retranslate must run before the post-frame refresh');
+      expect(controller.refreshSilent, const <bool>[
+        true,
+      ], reason: 'the post-frame login-item refresh is silent');
 
       // Re-notifying the same preference does not re-apply or refresh.
       controller.changeAppLocale(AppLocale.en);
@@ -143,6 +150,10 @@ void main() {
         'retranslate',
         'refresh',
       ]);
+      expect(controller.refreshSilent, const <bool>[
+        true,
+        true,
+      ], reason: 'every locale-change login-item refresh is silent');
       expect(find.text('跟随系统'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

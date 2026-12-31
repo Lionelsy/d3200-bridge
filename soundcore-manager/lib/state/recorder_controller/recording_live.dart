@@ -906,6 +906,17 @@ extension _RecorderControllerRecordingLive on RecorderController {
     final restored = currentRestored != null && currentRestored.token == token
         ? currentRestored
         : null;
+    // A held App take (positive token, no `_AppTake`) belongs to one file. A
+    // live start for another file is the take that superseded it: adopt it as
+    // a device take here as well, so a start no frame named cannot open it
+    // under the held token.
+    if (take == null && token != null && token > 0 && token == _takeToken) {
+      final heldFileId = _heldTakeFileFor(token);
+      if (heldFileId != null && heldFileId != fileId) {
+        _adoptDeviceTakeOverHeldTake(fileId: fileId, heldFileId: heldFileId);
+        return _liveStartIdentity(fileId, attemptToken: _takeToken);
+      }
+    }
     // Caller selection is scoped to the attempt take: the file-id disjuncts
     // used to re-attribute a stale attempt to a newer take.
     final int? callerToken = take != null ? take.token : token;
@@ -1037,6 +1048,12 @@ extension _RecorderControllerRecordingLive on RecorderController {
           takeToken: plan.token,
           identityUnproven: plan.identityUnproven,
         );
+      }
+      if (take != null && take.token == plan.token) take.controlProven = true;
+      final memo = _pausedAppTakeMemo;
+      if (memo != null && memo.token == plan.token) memo.controlProven = true;
+      if (restored != null && restored.token == plan.token) {
+        _restoredTakeControlProven = true;
       }
       stderr.writeln(
         '[MicMode] resume $fileId token=${plan.token} (${plan.reason})',

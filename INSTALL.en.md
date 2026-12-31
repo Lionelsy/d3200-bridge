@@ -80,7 +80,7 @@ Open **Settings** from the bottom-left sidebar:
   - Switch between **Off / Local model / Cloud & custom** and independently toggle **Auto-transcribe while recording** (turning it off preserves mid-take text and keeps manual/batch offline transcription available).
   - **Local models:** Download Qwen3-ASR-0.6B (recommended), Qwen3-ASR-1.7B, or Whisper large-v3 from ModelScope or Hugging Face, with an optional dedicated offline transcription model; all local audio stays on-device.
   - **Hotword dictionary:** Add/edit/toggle/batch-paste terms, track the live 2,048-byte UTF-8 budget bar, export a sample CSV template, and import/export UTF-8 BOM CSV (used by Qwen3-ASR).
-- **Storage & Diagnostics:** Auto-delete device recordings (on by default; only removes verified app-started sessions and never deletes hardware-button takes), optional WAV copies (off by default), local folders, sanitized diagnostics bundle export, and bridge logs.
+- **Storage & Diagnostics:** **Recording storage and retention** (Clean up device recordings after use — on by default, only removes verified app-started sessions and never deletes hardware-button takes; Save an extra WAV copy — off by default; local & quarantine folders; Clean up device copies) and **Audio bridge and diagnostics** (Pause audio monitoring when idle, Bridge log, Diagnostics bundle).
 
 ---
 

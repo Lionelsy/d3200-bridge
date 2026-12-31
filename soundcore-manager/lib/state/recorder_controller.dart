@@ -502,6 +502,7 @@ class RecorderController extends ChangeNotifier {
           // A drop before the App asked for stop makes the take boundary
           // unknown; the token may never produce a deletable candidate.
           final droppedTake = _appTake;
+          _invalidateControlProof();
           if (droppedTake != null && !droppedTake.appStopRequested) {
             droppedTake.interrupted = true;
             _journalTake(
@@ -615,6 +616,7 @@ class RecorderController extends ChangeNotifier {
           // take's file/duration, and a cold arm/App-stop wait from that link
           // must not be reused.
           _clearTransportObservation(advanceEpoch: true);
+          _invalidateControlProof();
           _disarmColdKick();
           _clearAppStopWait();
           _clearAttemptBackgroundSink();
@@ -3298,7 +3300,7 @@ class RecorderController extends ChangeNotifier {
     unawaited(_persistSettings());
   }
 
-  /// Whether the one-time disclosure for the existing 「用完删除设备录音」
+  /// Whether the one-time disclosure for the existing 「用完自动清理设备录音」
   /// setting should be visible.
   ///
   /// Requires a completed settings load, so a save from the menu bar or a
@@ -3325,13 +3327,33 @@ class RecorderController extends ChangeNotifier {
 
   /// Re-reads the macOS login-item status.
   ///
-  /// This is the only call made on mount/load: it never registers or
-  /// unregisters, so opening the settings page cannot change the user's login
-  /// items.
-  Future<void> refreshLoginItemStatus() async {
+  /// [silent] is for automatic refreshes (the app came back to the foreground):
+  /// the read still takes the login-item latch, but nothing visible changes
+  /// while it runs — the switch keeps its value and stays enabled, no busy row.
+  /// Only valid once a status is known; with none it behaves like a visible
+  /// read.
+  Future<void> refreshLoginItemStatus({bool silent = false}) async {
     if (_disposed || _loginItemBusy) return;
     _loginItemBusy = true;
-    notifyListeners();
+    _loginItemSilentRefresh = silent && _loginItemState != null;
+    if (!_loginItemSilentRefresh) notifyListeners();
+    final inFlight = _readLoginItemStatus();
+    // Only a silent read may be waited out by a toggle; a visible refresh
+    // keeps today's busy refusal.
+    _loginItemRefreshInFlight = _loginItemSilentRefresh ? inFlight : null;
+    try {
+      await inFlight;
+    } finally {
+      if (identical(_loginItemRefreshInFlight, inFlight)) {
+        _loginItemRefreshInFlight = null;
+        _loginItemSilentRefresh = false;
+      }
+    }
+  }
+
+  /// Performs the status read started by [refreshLoginItemStatus] and
+  /// publishes its result.
+  Future<void> _readLoginItemStatus() async {
     LoginItemState state;
     try {
       state = await _loginItemService.readStatus();
@@ -3341,10 +3363,9 @@ class RecorderController extends ChangeNotifier {
         detail: AppL10n.current.errorLoginItemReadFailed('$error'),
       );
     }
-    if (_disposed) return;
     _loginItemState = state;
     _loginItemBusy = false;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   /// Registers or unregisters the app as a login item.
@@ -3353,6 +3374,9 @@ class RecorderController extends ChangeNotifier {
   /// system status read afterwards. A permission/approval state or an error is
   /// reported as a failure message, never as a successful toggle.
   Future<SettingsApplyResult> setLaunchAtLogin(bool enabled) async {
+    // A silent refresh still holds the latch but must not refuse a toggle; any
+    // visible refresh keeps the busy refusal below.
+    await _loginItemRefreshInFlight;
     var l = AppL10n.current;
     if (_disposed) {
       return SettingsApplyResult.failure(l.statusAppExiting);
@@ -3742,6 +3766,11 @@ class RecorderController extends ChangeNotifier {
   /// It never creates an `_AppTake` (no delete ownership); it only lets a live
   /// start prove that appending to the old export continues the same take.
   TakeIdentity? _restoredTake;
+
+  /// Control proof for [_restoredTake]: set when a resume plan names that
+  /// take's file, cleared at every link boundary and when a restored identity
+  /// is loaded.
+  bool _restoredTakeControlProven = false;
 
   /// Cache of which negative token belongs to a device-key or background
   /// session in this process.
@@ -4205,10 +4234,19 @@ class RecorderController extends ChangeNotifier {
   LoginItemState? _loginItemState;
   LoginItemState? get loginItemState => _loginItemState;
 
-  /// Whether a status read or register/unregister request is in flight. The
-  /// settings switch is disabled while true.
+  /// Whether a visible status read or register/unregister request is in
+  /// flight. The settings switch is disabled while true; a silent refresh
+  /// keeps this false so the switch stays enabled and no busy row shows.
   bool _loginItemBusy = false;
-  bool get loginItemBusy => _loginItemBusy;
+  bool get loginItemBusy => _loginItemBusy && !_loginItemSilentRefresh;
+
+  /// Whether the status read in flight is a silent refresh started by
+  /// [refreshLoginItemStatus].
+  bool _loginItemSilentRefresh = false;
+
+  /// The silent status read a toggle waits for instead of being refused as
+  /// busy; null when no silent read is in flight.
+  Future<void>? _loginItemRefreshInFlight;
 
   /// Whether the one-time auto-delete disclosure was already dismissed.
   ///
@@ -5097,10 +5135,7 @@ class RecorderController extends ChangeNotifier {
     }
     // WAV stats use their own 10 s window; force is only set by an immediate
     // user action (delete/cleanup) so the strip never lags those.
-    await _refreshWavStorage(
-      force: forceWav,
-      includeRunning: !_wavCleanupRunning,
-    );
+    await _refreshWavStorage(force: forceWav);
     if (_disposed || generation != _localStorageUsageGeneration) return;
     _localExportBytesPaths = nextPaths;
     _liveStorageLength = nextLiveLength;
@@ -5115,8 +5150,12 @@ class RecorderController extends ChangeNotifier {
   Future<WavCleanupPlan> prepareWavCleanup() async {
     final plan = await _scanWavCleanup(force: true);
     if (_disposed) return plan;
-    _applyWavPlan(plan);
-    notifyListeners();
+    // A gated plan carries no candidates, so it must not overwrite the strip's
+    // real reclaimable size; an unblocked plan has the strip's numbers.
+    if (plan.blockedReason == null) {
+      _applyWavPlan(plan);
+      notifyListeners();
+    }
     return plan;
   }
 
@@ -5733,12 +5772,69 @@ class RecorderController extends ChangeNotifier {
       !blocksRecordingControl &&
       !_wifiExportBlocksRecording;
 
+  /// An active take whose token is a device/background token (negative) was
+  /// started by the recorder button, not by this App.
+  bool get isDeviceButtonTake {
+    final token = _takeToken;
+    return (recording || recordingPaused) && token != null && token < 0;
+  }
+
+  /// A live or paused take the App must not pause / resume / stop.
+  bool get activeTakeReadOnly =>
+      (recording || recordingPaused) && !canControlActiveTake;
+
+  /// Whether the App may pause, resume or stop the take that is active now.
+  ///
+  /// Fail-closed: nothing is proven for a null or negative token, and an
+  /// interrupted App take stays read-only until the device names its file again
+  /// and the resume plan is re-decided for it.
+  bool get canControlActiveTake {
+    final token = _takeToken;
+    if (recordingPaused) {
+      // The App's own paused take: _appTake, the pause memo or the journal.
+      return token != null && token > 0;
+    }
+    if (!recording) return false;
+    // Nothing is proven for a null token; a negative token is a device take.
+    if (token == null || token <= 0) return false;
+    final take = _appTake;
+    if (take != null) {
+      return take.token == token && (!take.interrupted || take.controlProven);
+    }
+    final memo = _pausedAppTakeMemo;
+    if (memo != null && memo.token == token) return memo.controlProven;
+    final restored = _restoredTake;
+    if (restored != null && restored.token == token) {
+      return _restoredTakeControlProven;
+    }
+    return true; // probe-timeout App start
+  }
+
+  /// A proof belongs to the link that earned it.
+  void _invalidateControlProof() {
+    _appTake?.controlProven = false;
+    _pausedAppTakeMemo?.controlProven = false;
+    _restoredTakeControlProven = false;
+  }
+
+  /// Refuses a pause / resume / stop on a read-only take without side effects.
+  void _refuseReadOnlyTake() {
+    _setError(
+      isDeviceButtonTake ? M.deviceTakeReadOnly : M.takeUnconfirmedReadOnly,
+    );
+    notifyListeners();
+  }
+
   /// Deliberately not gated on [connected]: `pauseRecord` only needs the
   /// device to own a live take, and a link drop clears `recording` anyway.
-  bool get canPauseRecording => recording && !blocksRecordingControl;
+  bool get canPauseRecording =>
+      recording && !blocksRecordingControl && canControlActiveTake;
 
   bool get canResumeRecording =>
-      connected && recordingPaused && !blocksRecordingControl;
+      connected &&
+      recordingPaused &&
+      !blocksRecordingControl &&
+      canControlActiveTake;
 
   /// A queued start is cancellable: [stopRecord] drops it without writing
   /// `0x18/82 00` (there is no take to end) and reports 「已取消自动开始」.
@@ -5746,7 +5842,8 @@ class RecorderController extends ChangeNotifier {
   bool get canStopRecording =>
       connected &&
       (recording || recordingPaused || deviceTakeMayBeOpen || _startQueued) &&
-      !blocksRecordingControl;
+      !blocksRecordingControl &&
+      !activeTakeReadOnly;
 
   /// Reset is destructive and must not race a save/finalize step, an
   /// unresolved device-side take, or the background auto transfer.
@@ -6205,12 +6302,13 @@ class RecorderController extends ChangeNotifier {
   /// Shutdown may need a stop when a live take is known or an unresolved
   /// device-side take may still be open on the connected link.
   bool get shutdownMayNeedStop =>
-      (_appTakeStarted &&
-          (recording ||
-              recordingPaused ||
-              (deviceTakeMayBeOpen && connected))) ||
-      (_appDeviceTakeOpenForCurrentDevice &&
-          (recording || recordingPaused || connected));
+      ((_appTakeStarted &&
+              (recording ||
+                  recordingPaused ||
+                  (deviceTakeMayBeOpen && connected))) ||
+          (_appDeviceTakeOpenForCurrentDevice &&
+              (recording || recordingPaused || connected))) &&
+      !activeTakeReadOnly;
 
   bool bound = false;
   ScannedDevice? activeDevice;
@@ -7542,6 +7640,7 @@ class RecorderController extends ChangeNotifier {
     _discardStartAckGate(tornDown: true);
     _clearAppDeviceTakeOpen();
     _pausedAppTakeMemo = null;
+    _invalidateControlProof();
     final tornDownTake = _appTake;
     if (tornDownTake != null && !tornDownTake.appStopRequested) {
       tornDownTake.interrupted = true;
@@ -7769,6 +7868,10 @@ class RecorderController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (!canControlActiveTake) {
+      _refuseReadOnlyTake();
+      return;
+    }
     final sent = await _sendChecked(
       DeviceCommands.pauseRecord(),
       label: M.pausingRecording,
@@ -7791,6 +7894,10 @@ class RecorderController extends ChangeNotifier {
     if (!recordingPaused) {
       _setStatus(M.noPausedRecording);
       notifyListeners();
+      return;
+    }
+    if (!canControlActiveTake) {
+      _refuseReadOnlyTake();
       return;
     }
     if (blocksRecordingControl) {
@@ -7872,6 +7979,9 @@ class RecorderController extends ChangeNotifier {
       }
       _markAppDeviceTakeOpen(deviceId: gate.deviceId);
       _appTakeStarted = true;
+      if (pinned != null && pinned.token == _takeToken) {
+        pinned.controlProven = true;
+      }
       // `_appTake.paused` is monotonic: a take that was ever paused must stay
       // vetoed from auto-delete even after resume reports "recording".
       // Short pause: re-arm the same live file. A false result means the stream
@@ -7934,6 +8044,10 @@ class RecorderController extends ChangeNotifier {
   /// Ends the current take. Payload `00` is a real stop on D3200 firmware
   /// 04.92: the device answers with a status-0 frame (and finalizes the file).
   Future<void> stopRecord() async {
+    if ((recording || recordingPaused) && !canControlActiveTake) {
+      _refuseReadOnlyTake();
+      return;
+    }
     _resumeHint = null;
     final recoveringUnknownTake = deviceTakeMayBeOpen && connected;
     final appTakeMayBeOpen = _appDeviceTakeOpenForCurrentDevice && connected;

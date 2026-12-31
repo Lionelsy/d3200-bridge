@@ -1305,4 +1305,243 @@ final class MenuBarPopoverContextTests: XCTestCase {
       "connecting outranks saving"
     )
   }
+
+  // MARK: - Read-only takes (device button or unconfirmed)
+
+  /// A device-button recording is read-only: all three transport
+  /// capabilities are false, yet the two transport rows stay so the disabled
+  /// cards can show why. The reason sentence carries no clock to promote and
+  /// is shown whole (the state label is not one of its prefixes).
+  func testReadOnlyRecordingTakeKeepsRowsAndShowsTheStatusWhole() {
+    let en = MenuBarPopoverContext(
+      connected: true,
+      recording: true,
+      stateLabel: "Recording",
+      status: "Device button · End on recorder",
+      canPause: false,
+      canResume: false,
+      canStop: false
+    )
+    // Capabilities are part of the context's value: a rebuild that differs in
+    // one capability is a different context, and an identical rebuild is
+    // equal (the popover skips re-applying a context equal to the shown one).
+    let enRebuild = { (canPause: Bool, canResume: Bool, canStop: Bool) in
+      MenuBarPopoverContext(
+        connected: true,
+        recording: true,
+        stateLabel: "Recording",
+        status: "Device button · End on recorder",
+        canPause: canPause,
+        canResume: canResume,
+        canStop: canStop
+      )
+    }
+    XCTAssertEqual(
+      enRebuild(false, false, false),
+      en,
+      "an identical rebuild is equal"
+    )
+    XCTAssertNotEqual(
+      enRebuild(true, false, false),
+      en,
+      "canPause is part of the context's value"
+    )
+    XCTAssertNotEqual(
+      enRebuild(false, true, false),
+      en,
+      "canResume is part of the context's value"
+    )
+    XCTAssertNotEqual(
+      enRebuild(false, false, true),
+      en,
+      "canStop is part of the context's value"
+    )
+    XCTAssertEqual(en.transportRowIDs, [.stopRecording, .pauseRecording])
+    XCTAssertNil(en.elapsedClockText, "the reason sentence has no clock")
+    XCTAssertEqual(en.displayStatus, "Device button · End on recorder")
+    XCTAssertEqual(en.presentationState, .recording)
+    XCTAssertFalse(en.isStartQueued)
+
+    let zh = MenuBarPopoverContext(
+      connected: true,
+      recording: true,
+      stateLabel: "录音中",
+      status: "设备按键发起，请在录音豆上按键结束",
+      canPause: false,
+      canResume: false,
+      canStop: false
+    )
+    let zhRebuild = { (canPause: Bool, canResume: Bool, canStop: Bool) in
+      MenuBarPopoverContext(
+        connected: true,
+        recording: true,
+        stateLabel: "录音中",
+        status: "设备按键发起，请在录音豆上按键结束",
+        canPause: canPause,
+        canResume: canResume,
+        canStop: canStop
+      )
+    }
+    XCTAssertEqual(
+      zhRebuild(false, false, false),
+      zh,
+      "an identical rebuild is equal"
+    )
+    XCTAssertNotEqual(
+      zhRebuild(true, false, false),
+      zh,
+      "canPause is part of the context's value"
+    )
+    XCTAssertNotEqual(
+      zhRebuild(false, true, false),
+      zh,
+      "canResume is part of the context's value"
+    )
+    XCTAssertNotEqual(
+      zhRebuild(false, false, true),
+      zh,
+      "canStop is part of the context's value"
+    )
+    XCTAssertEqual(zh.transportRowIDs, [.stopRecording, .pauseRecording])
+    XCTAssertNil(zh.elapsedClockText)
+    XCTAssertEqual(zh.displayStatus, "设备按键发起，请在录音豆上按键结束")
+    XCTAssertEqual(zh.presentationState, .recording)
+    XCTAssertFalse(zh.isStartQueued)
+  }
+
+  /// A read-only recording that is not proven to be a device-button take
+  /// reads the unconfirmed sentence instead; the popover shape is the same.
+  func testUnconfirmedReadOnlyRecordingTakeShowsTheStatusWhole() {
+    let en = MenuBarPopoverContext(
+      connected: true,
+      recording: true,
+      stateLabel: "Recording",
+      status: "Unconfirmed · End on recorder",
+      canPause: false,
+      canResume: false,
+      canStop: false
+    )
+    XCTAssertEqual(en.transportRowIDs, [.stopRecording, .pauseRecording])
+    XCTAssertNil(en.elapsedClockText)
+    XCTAssertEqual(en.displayStatus, "Unconfirmed · End on recorder")
+    XCTAssertEqual(en.presentationState, .recording)
+    XCTAssertFalse(en.isStartQueued)
+
+    // The zh sentence starts with the frozen take-unknown label, which is
+    // not this context's state label ("录音中"), so it stays whole too.
+    let zh = MenuBarPopoverContext(
+      connected: true,
+      recording: true,
+      stateLabel: "录音中",
+      status: "录音状态待确认，请在录音豆上按键结束",
+      canPause: false,
+      canResume: false,
+      canStop: false
+    )
+    XCTAssertEqual(zh.transportRowIDs, [.stopRecording, .pauseRecording])
+    XCTAssertNil(zh.elapsedClockText)
+    XCTAssertEqual(zh.displayStatus, "录音状态待确认，请在录音豆上按键结束")
+    XCTAssertEqual(zh.presentationState, .recording)
+    XCTAssertFalse(zh.isStartQueued)
+  }
+
+  /// A device-button take paused on the recorder is read-only as well: the
+  /// paused sentence has no clock and is shown whole ("Paused" is not its
+  /// prefix).
+  func testReadOnlyPausedTakeKeepsRowsAndShowsTheStatusWhole() {
+    let en = MenuBarPopoverContext(
+      connected: true,
+      paused: true,
+      stateLabel: "Paused",
+      status: "Device button · Use the recorder",
+      canPause: false,
+      canResume: false,
+      canStop: false
+    )
+    // Capabilities are part of the context's value: a rebuild that differs in
+    // one capability is a different context, and an identical rebuild is
+    // equal (the popover skips re-applying a context equal to the shown one).
+    let enRebuild = { (canPause: Bool, canResume: Bool, canStop: Bool) in
+      MenuBarPopoverContext(
+        connected: true,
+        paused: true,
+        stateLabel: "Paused",
+        status: "Device button · Use the recorder",
+        canPause: canPause,
+        canResume: canResume,
+        canStop: canStop
+      )
+    }
+    XCTAssertEqual(
+      enRebuild(false, false, false),
+      en,
+      "an identical rebuild is equal"
+    )
+    XCTAssertNotEqual(
+      enRebuild(true, false, false),
+      en,
+      "canPause is part of the context's value"
+    )
+    XCTAssertNotEqual(
+      enRebuild(false, true, false),
+      en,
+      "canResume is part of the context's value"
+    )
+    XCTAssertNotEqual(
+      enRebuild(false, false, true),
+      en,
+      "canStop is part of the context's value"
+    )
+    XCTAssertEqual(en.transportRowIDs, [.stopRecording, .resumeRecording])
+    XCTAssertNil(en.elapsedClockText, "the paused reason has no clock")
+    XCTAssertEqual(en.displayStatus, "Device button · Use the recorder")
+    XCTAssertEqual(en.presentationState, .paused)
+    XCTAssertFalse(en.isStartQueued)
+
+    let zh = MenuBarPopoverContext(
+      connected: true,
+      paused: true,
+      stateLabel: "已暂停",
+      status: "设备按键发起，请在录音豆上继续或结束",
+      canPause: false,
+      canResume: false,
+      canStop: false
+    )
+    let zhRebuild = { (canPause: Bool, canResume: Bool, canStop: Bool) in
+      MenuBarPopoverContext(
+        connected: true,
+        paused: true,
+        stateLabel: "已暂停",
+        status: "设备按键发起，请在录音豆上继续或结束",
+        canPause: canPause,
+        canResume: canResume,
+        canStop: canStop
+      )
+    }
+    XCTAssertEqual(
+      zhRebuild(false, false, false),
+      zh,
+      "an identical rebuild is equal"
+    )
+    XCTAssertNotEqual(
+      zhRebuild(true, false, false),
+      zh,
+      "canPause is part of the context's value"
+    )
+    XCTAssertNotEqual(
+      zhRebuild(false, true, false),
+      zh,
+      "canResume is part of the context's value"
+    )
+    XCTAssertNotEqual(
+      zhRebuild(false, false, true),
+      zh,
+      "canStop is part of the context's value"
+    )
+    XCTAssertEqual(zh.transportRowIDs, [.stopRecording, .resumeRecording])
+    XCTAssertNil(zh.elapsedClockText)
+    XCTAssertEqual(zh.displayStatus, "设备按键发起，请在录音豆上继续或结束")
+    XCTAssertEqual(zh.presentationState, .paused)
+    XCTAssertFalse(zh.isStartQueued)
+  }
 }

@@ -14,6 +14,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
+import '../support/device_take_authority.dart';
 import '../support/settings_surface_isolation.dart';
 
 class _PeriodicTracker {
@@ -43,7 +44,7 @@ class _PeriodicTracker {
   }
 }
 
-class _ShellController extends RecorderController {
+class _ShellController extends RecorderController with DeviceTakeAuthority {
   _ShellController() : super(loadPersistedState: false);
 
   Duration? elapsed;
@@ -60,6 +61,7 @@ class _ShellController extends RecorderController {
     final reference = current ?? RecordingReference(sessionId: 'bar-take');
     current = reference;
     recording = live;
+    pausedTake = paused;
     views[reference.key] = RecordingViewData(
       reference: reference,
       title: '当前录音',
@@ -185,12 +187,32 @@ void main() {
     final c = _ShellController()
       ..connected = true
       ..elapsed = null
+      ..deviceTake = true
+      ..controllable = false
       ..showTake(live: true);
     addTearDown(c.dispose);
 
     await tracker.run(() async {
       await _pumpShell(tester, c);
       expect(find.text('录音中 · 打开'), findsOneWidget);
+      expect(MenuBarSnapshot.fromController(c).status, '设备按键发起，请在录音豆上按键结束');
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('active-recording-bar-pause')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('active-recording-bar-stop')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(find.byTooltip('本次录音由设备按键发起，请在录音豆上操作'), findsNWidgets(2));
       expect(
         tracker.active(const Duration(seconds: 1)),
         isEmpty,

@@ -2273,6 +2273,8 @@ class _LiveControls extends StatelessWidget {
     // Legacy views may only set `audioLocked`; they used to keep the saving
     // copy, so keep it rather than rendering an empty bar.
     final l = context.l10n;
+    final readOnly = c.activeTakeReadOnly;
+    final reason = takeReadOnlyReason(c, l);
     final label = takeState == RecordingTakeState.none
         ? l.recordingSavingTake
         : recordingControlsLabel(takeState, l10n: l);
@@ -2294,10 +2296,31 @@ class _LiveControls extends StatelessWidget {
               spacing: 8,
               runSpacing: 8,
               children: [
-                Text(
-                  label,
-                  style: TextStyle(color: context.appColors.textSecondary),
-                ),
+                if (readOnly)
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          color: context.appColors.textSecondary,
+                        ),
+                      ),
+                      Text(
+                        reason!,
+                        key: const ValueKey('live-controls-readonly-reason'),
+                        style: AppType.meta.copyWith(
+                          color: context.appColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Text(
+                    label,
+                    style: TextStyle(color: context.appColors.textSecondary),
+                  ),
                 if (showConnect)
                   FilledButton.icon(
                     key: const ValueKey('connect-device'),
@@ -2306,29 +2329,38 @@ class _LiveControls extends StatelessWidget {
                     label: Text(l.menuConnectDevice),
                   ),
                 if (showPause)
-                  FilledButton.icon(
-                    key: const ValueKey('pause-recording'),
-                    onPressed: busy ? null : c.pauseRecord,
-                    icon: const AppIcon(AppGlyph.pause),
-                    label: Text(l.detailPause),
+                  _readOnlyReasonTooltip(
+                    reason,
+                    FilledButton.icon(
+                      key: const ValueKey('pause-recording'),
+                      onPressed: (busy || readOnly) ? null : c.pauseRecord,
+                      icon: const AppIcon(AppGlyph.pause),
+                      label: Text(l.detailPause),
+                    ),
                   ),
                 if (showResume)
-                  FilledButton.icon(
-                    key: const ValueKey('resume-recording'),
-                    onPressed: busy ? null : c.resumeRecord,
-                    icon: const AppIcon(AppGlyph.play),
-                    label: Text(l.commonResume),
+                  _readOnlyReasonTooltip(
+                    reason,
+                    FilledButton.icon(
+                      key: const ValueKey('resume-recording'),
+                      onPressed: (busy || readOnly) ? null : c.resumeRecord,
+                      icon: const AppIcon(AppGlyph.play),
+                      label: Text(l.commonResume),
+                    ),
                   ),
                 if (showStop)
-                  OutlinedButton.icon(
-                    key: const ValueKey('stop-recording'),
-                    style: OutlinedButton.styleFrom(
-                      // Recording transport, not destructive delete.
-                      foregroundColor: context.appColors.stopAction,
+                  _readOnlyReasonTooltip(
+                    reason,
+                    OutlinedButton.icon(
+                      key: const ValueKey('stop-recording'),
+                      style: OutlinedButton.styleFrom(
+                        // Recording transport, not destructive delete.
+                        foregroundColor: context.appColors.stopAction,
+                      ),
+                      onPressed: (busy || readOnly) ? null : c.stopRecord,
+                      icon: const AppIcon(AppGlyph.stop, size: 18),
+                      label: Text(l.detailEnd),
                     ),
-                    onPressed: busy ? null : c.stopRecord,
-                    icon: const AppIcon(AppGlyph.stop, size: 18),
-                    label: Text(l.detailEnd),
                   ),
               ],
             ),
@@ -2338,6 +2370,11 @@ class _LiveControls extends StatelessWidget {
     );
   }
 }
+
+/// Wraps a transport button in the read-only reason tooltip; a controllable
+/// take keeps its plain button without a tooltip.
+Widget _readOnlyReasonTooltip(String? reason, Widget child) =>
+    reason == null ? child : Tooltip(message: reason, child: child);
 
 class _EmptyRecording extends StatelessWidget {
   const _EmptyRecording({

@@ -1,10 +1,13 @@
 import 'package:anker_recorder/state/recorder_controller.dart';
 
+import 'device_take_authority.dart';
+
 /// Inert controller used by the framework/navigation widget tests.
 ///
 /// It only exposes presentation state; it never touches BLE, files, audio or
 /// the real notification backend.
-class FrameworkTestController extends RecorderController {
+class FrameworkTestController extends RecorderController
+    with DeviceTakeAuthority {
   FrameworkTestController() : super(loadPersistedState: false);
 
   final Map<String, RecordingViewData> views = {};
@@ -32,7 +35,7 @@ class FrameworkTestController extends RecorderController {
   bool get deviceTakeMayBeOpen => takeMayBeOpen;
 
   @override
-  bool get canStopRecording => stopAllowed;
+  bool get canStopRecording => stopAllowed && controllable;
 
   @override
   Future<void> refreshFilesOnTabEnter() async {}

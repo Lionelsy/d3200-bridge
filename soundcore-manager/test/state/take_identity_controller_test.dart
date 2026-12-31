@@ -2943,8 +2943,8 @@ void main() {
     expect(c.pendingDeviceDeleteCount, 0);
   }, timeout: const Timeout(Duration(seconds: 75)));
 
-  test('④ an explicit resume of a proven device take appends and stays '
-      'device-owned', () async {
+  test('④ an explicit resume of a proven device take is refused and the '
+      'paused take stays device-owned', () async {
     final fileId = _newFileId();
     final store = _newStore();
     await store.load();
@@ -2987,23 +2987,33 @@ void main() {
     expect(paused.phase, TakePhase.paused);
     expect(paused.liveObserved, isTrue);
     expect(paused.identityUnproven, isFalse);
+    expect(c.isDeviceButtonTake, isTrue);
+    expect(c.canControlActiveTake, isFalse);
+    expect(c.canResumeRecording, isFalse);
+    expect(c.canPauseRecording, isFalse);
+    expect(c.canStopRecording, isFalse);
 
-    // The user presses "继续" in the App. The device still reports this exact
-    // file, so the proven device take appends; the token stays negative and
-    // no delete ownership is created.
+    // The user presses "继续" in the App. The take is device-owned and
+    // read-only: nothing is sent, the paused take and its file stay as they
+    // are, and no later path may append to or delete the device file.
+    ble.writes.clear();
     _stageList(ble, fileId: fileId, sizeBytes: 320, duration: 41);
     await c.resumeRecord();
-    await _until(
-      () => c.realtimeState.active && c.realtimeState.fileId == fileId,
-      timeout: const Duration(seconds: 8),
-      reason: 'the resumed take is live',
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(
+      ble.startCount,
+      0,
+      reason: 'no 0x18/82 01 may be written for a device-button take',
     );
-    expect(c.realtimeState.resumedSession, isTrue);
+    expect(c.errorMessage, '本次录音由设备按键发起，请在录音豆上操作');
+    expect(c.recording, isFalse);
+    expect(c.recordingPaused, isTrue);
+    expect(c.realtimeState.active, isFalse);
+    expect(c.realtimeState.resumedSession, isFalse);
     expect(c.realtimeState.bytesReceived, 320);
-    expect(c.realtimeState.identityUnproven, isFalse);
-    expect(c.realtimeState.quarantinedPath, isNull);
     expect(c.realtimeState.takeToken, token,
         reason: 'the device token is kept, never upgraded to App ownership');
+    await _expectFileLength(path, 320);
     expect(_quarantinedFiles(fileId), isEmpty);
     final after = store.identityForToken(token)!;
     expect(after.phase, TakePhase.paused);
@@ -3011,9 +3021,19 @@ void main() {
     expect(after.identityUnproven, isFalse);
     expect(after.canResume, isFalse);
 
-    ble.emitSlice(2, fill: 0x77);
-    await _until(() => c.realtimeState.bytesReceived == 480);
-    await _expectFileLength(path, 480);
+    // An explicit stop from the App is refused too: zero control frames and
+    // the paused take keeps its file and its identity.
+    ble.writes.clear();
+    await c.stopRecord();
+    expect(
+      ble.writes.where((f) => _isCmd(f, RxCmd.audioType, RxCmd.audioControlId)),
+      isEmpty,
+      reason: 'no 0x18/0x82 frame may be written for a device-button take',
+    );
+    expect(c.recordingPaused, isTrue);
+    final afterStop = store.identityForToken(token)!;
+    expect(afterStop.phase, TakePhase.paused);
+    expect(afterStop.liveObserved, isTrue);
 
     ble.emitFileDone();
     await _until(() => !c.realtimeState.active);

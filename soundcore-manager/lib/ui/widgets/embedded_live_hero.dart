@@ -283,6 +283,8 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
     final l = context.l10n;
     final colors = context.appColors;
     final busy = c.phase == AppPhase.busy;
+    final readOnly = c.activeTakeReadOnly;
+    final reason = takeReadOnlyReason(c, l);
     final pause = c.recording;
     final stop = c.connected && (c.recording || c.recordingPaused);
     return Column(
@@ -303,9 +305,8 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
           ],
         ),
         Expanded(
-          child: elapsed == null
-              ? const SizedBox.shrink()
-              : Padding(
+          child: elapsed != null
+              ? Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
@@ -318,7 +319,13 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
                       style: AppType.timer.copyWith(color: colors.textPrimary),
                     ),
                   ),
-                ),
+                )
+              : readOnly
+              ? _TakeReadOnlyNote(
+                  title: takeReadOnlyTitle(c, l),
+                  hint: l.detailDeviceTakeHint,
+                )
+              : const SizedBox.shrink(),
         ),
         if (pause || stop)
           Row(
@@ -326,9 +333,9 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
               if (pause)
                 IconButton(
                   key: const ValueKey('pause-recording'),
-                  tooltip: l.detailPause,
+                  tooltip: reason ?? l.detailPause,
                   icon: const AppIcon(AppGlyph.pause, size: 16),
-                  onPressed: busy ? null : c.pauseRecord,
+                  onPressed: (busy || readOnly) ? null : c.pauseRecord,
                   style: IconButton.styleFrom(
                     minimumSize: const Size.square(34),
                     maximumSize: const Size.square(34),
@@ -337,6 +344,7 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
                     backgroundColor: colors.accent,
                     foregroundColor: colors.onAccent,
                     disabledForegroundColor: colors.textMuted,
+                    disabledBackgroundColor: colors.surfaceAlt,
                     shape: const RoundedRectangleBorder(
                       borderRadius: AppRadius.controlBorder,
                     ),
@@ -346,8 +354,11 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
               if (stop)
                 Expanded(
                   child: Tooltip(
-                    message: l.menuStopRecording,
-                    excludeFromSemantics: true,
+                    message: reason ?? l.menuStopRecording,
+                    // The read-only reason explains the disabled button, so it
+                    // must reach assistive tech; the plain action name only
+                    // repeats the visible label and stays excluded.
+                    excludeFromSemantics: reason == null,
                     child: TextButton(
                       key: const ValueKey('stop-recording'),
                       style: TextButton.styleFrom(
@@ -356,12 +367,13 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         backgroundColor: colors.bgWindow,
                         foregroundColor: colors.stopAction,
+                        disabledForegroundColor: colors.textMuted,
                         textStyle: AppType.button,
                         shape: const RoundedRectangleBorder(
                           borderRadius: AppRadius.controlBorder,
                         ),
                       ),
-                      onPressed: busy ? null : c.stopRecord,
+                      onPressed: (busy || readOnly) ? null : c.stopRecord,
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -482,6 +494,355 @@ class _EmbeddedLiveHeroState extends State<EmbeddedLiveHero>
               ),
             ],
           ],
+        );
+      },
+    );
+  }
+}
+
+/// Layout of the read-only note in the live hero (see [planReadOnlyNote]).
+@immutable
+class ReadOnlyNoteLayout {
+  const ReadOnlyNoteLayout({
+    required this.factor,
+    required this.lines,
+    required this.fitted,
+  });
+
+  /// Part of the ambient text scale the note is laid out at (1 = unscaled).
+  final double factor;
+
+  /// Hint line limit; null wraps the hint to its natural line count.
+  final int? lines;
+
+  /// Whether the laid-out note is additionally scaled down as a whole.
+  final bool fitted;
+}
+
+/// Scales by [factor] on top of the ambient [base] scaler.
+class _NoteTextScaler extends TextScaler {
+  const _NoteTextScaler(this.base, this.factor);
+
+  final TextScaler base;
+  final double factor;
+
+  @override
+  double scale(double fontSize) => base.scale(fontSize) * factor;
+
+  @override
+  // The deprecated estimate is still part of the TextScaler API this adapter
+  // forwards.
+  // ignore: deprecated_member_use
+  double get textScaleFactor => base.textScaleFactor * factor;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _NoteTextScaler && other.base == base && other.factor == factor;
+
+  @override
+  int get hashCode => Object.hash(base, factor);
+}
+
+/// The style a note [Text] widget paints with.
+///
+/// [style] is already merged onto the ambient [DefaultTextStyle]. A [Text]
+/// then merges the system bold-text setting and any platform text-spacing
+/// overrides onto it; each override replaces that metric of the style rather
+/// than multiplying it.
+TextStyle _resolveReadOnlyNoteStyle(
+  TextStyle style, {
+  required bool boldText,
+  required double? lineHeightScaleFactor,
+  required double? letterSpacing,
+  required double? wordSpacing,
+}) {
+  var resolved = style;
+  if (boldText) {
+    resolved = resolved.merge(const TextStyle(fontWeight: FontWeight.bold));
+  }
+  if (lineHeightScaleFactor != null ||
+      letterSpacing != null ||
+      wordSpacing != null) {
+    resolved = resolved.merge(
+      TextStyle(
+        height: lineHeightScaleFactor,
+        letterSpacing: letterSpacing,
+        wordSpacing: wordSpacing,
+      ),
+    );
+  }
+  return resolved;
+}
+
+/// How often [planReadOnlyNote] has measured in this process. Tests use it to
+/// pin that a rebuild whose inputs did not change does not measure again.
+@visibleForTesting
+var debugReadOnlyNotePlanCalls = 0;
+
+/// Chooses how the read-only note fits a slot of [maxWidth] × [maxHeight].
+///
+/// The note is measured with the same inputs its [Text] widgets paint with:
+/// [titleStyle] and [hintStyle] are the styles the widgets resolve to after
+/// the ambient [DefaultTextStyle], the system bold-text setting and the
+/// platform text-spacing overrides (line-height scale, letter spacing, word
+/// spacing) are applied, together with the scaler, locale, direction and
+/// height behavior they receive:
+///
+/// 1. Unscaled, the title stays on one line and the hint takes the largest of
+///    three, two or one lines such that neither paragraph exceeds its line
+///    limit and the title, the 2 pt gap and the hint fit the slot height.
+/// 2. Otherwise the note is laid out at 0.95, 0.90, … [minFactor] of the
+///    ambient scale and wrapped again at every step; the first step whose
+///    hint fits in one, two, three or four lines together with the title
+///    wins. That step is then refined upward in tenth-steps of [step], so
+///    the note keeps the largest text the slot holds (line heights round to
+///    whole pixels, which can leave most of a step unused).
+/// 3. If nothing fits down to [minFactor], the plan is fitted: the note is
+///    laid out at [minFactor] with the hint's natural line count and scaled
+///    down as a whole.
+@visibleForTesting
+ReadOnlyNoteLayout planReadOnlyNote({
+  required String title,
+  required String hint,
+  required TextStyle titleStyle,
+  required TextStyle hintStyle,
+  required TextScaler textScaler,
+  required TextDirection textDirection,
+  required double maxWidth,
+  required double maxHeight,
+  Locale? locale,
+  TextHeightBehavior? textHeightBehavior,
+  double step = 0.05,
+  double minFactor = 0.40,
+}) {
+  debugReadOnlyNotePlanCalls++;
+  const gap = 2.0;
+  // RenderParagraph maps TextOverflow.ellipsis to this ellipsis string.
+  const ellipsis = '\u2026';
+  bool fits(double factor, int lines) {
+    final scaler = _NoteTextScaler(textScaler, factor);
+    final titlePainter = TextPainter(
+      text: TextSpan(text: title, style: titleStyle),
+      textScaler: scaler,
+      textDirection: textDirection,
+      locale: locale,
+      textHeightBehavior: textHeightBehavior,
+      maxLines: 1,
+      ellipsis: ellipsis,
+    )..layout(maxWidth: maxWidth);
+    final hintPainter = TextPainter(
+      text: TextSpan(text: hint, style: hintStyle),
+      textScaler: scaler,
+      textDirection: textDirection,
+      locale: locale,
+      textHeightBehavior: textHeightBehavior,
+      maxLines: lines,
+      ellipsis: ellipsis,
+    )..layout(maxWidth: maxWidth);
+    final ok =
+        !titlePainter.didExceedMaxLines &&
+        !hintPainter.didExceedMaxLines &&
+        titlePainter.height + gap + hintPainter.height <= maxHeight + 0.01;
+    titlePainter.dispose();
+    hintPainter.dispose();
+    return ok;
+  }
+
+  // The smaller limits are not redundant. For a hint that ends with a line
+  // break, TextPainter drops the empty last line without reporting an
+  // exceeded limit only when the limit excludes it; a limit that allows it
+  // lays the empty line out, so it takes a line's height. Such a hint can
+  // fit unscaled on fewer lines than three.
+  for (final lines in const [3, 2, 1]) {
+    if (fits(1, lines)) {
+      return ReadOnlyNoteLayout(factor: 1, lines: lines, fitted: false);
+    }
+  }
+  // Factors are kept in thousandths so every step is an exact value.
+  int? fittingLines(int factorMilli) {
+    for (final lines in const [1, 2, 3, 4]) {
+      if (fits(factorMilli / 1000, lines)) return lines;
+    }
+    return null;
+  }
+
+  final stepMilli = (step * 1000).round();
+  final minMilli = (minFactor * 1000).round();
+  final fine = math.max(1, stepMilli ~/ 10);
+  ReadOnlyNoteLayout refined(int milli, int lines) {
+    var bestMilli = milli;
+    var bestLines = lines;
+    for (var extra = fine; extra < stepMilli; extra += fine) {
+      final fitting = fittingLines(milli + extra);
+      if (fitting == null) break;
+      bestMilli = milli + extra;
+      bestLines = fitting;
+    }
+    return ReadOnlyNoteLayout(
+      factor: bestMilli / 1000,
+      lines: bestLines,
+      fitted: false,
+    );
+  }
+
+  for (var milli = 1000 - stepMilli; milli >= minMilli; milli -= stepMilli) {
+    final fitting = fittingLines(milli);
+    if (fitting != null) return refined(milli, fitting);
+  }
+  return ReadOnlyNoteLayout(factor: minFactor, lines: null, fitted: true);
+}
+
+/// Read-only take note shown in the live hero where the elapsed timer sits.
+///
+/// The title stays on one line and the hint is never cut: the plan measures
+/// the slot and either wraps the hint into it or scales the note down until
+/// the whole sentence fits. The plan is memoized on the inputs it measures —
+/// the text, the scaler, the slot, the locale and direction, the resolved
+/// styles the [Text] widgets paint with (ambient style, system bold-text
+/// setting and platform text-spacing overrides included) and the text height
+/// behavior — so a rebuild that leaves them unchanged does not measure again
+/// and a change to any of them does. Equal note scalers keep the paragraphs
+/// from being laid out again.
+class _TakeReadOnlyNote extends StatefulWidget {
+  const _TakeReadOnlyNote({required this.title, required this.hint});
+
+  final String title;
+  final String hint;
+
+  @override
+  State<_TakeReadOnlyNote> createState() => _TakeReadOnlyNoteState();
+}
+
+class _TakeReadOnlyNoteState extends State<_TakeReadOnlyNote> {
+  static const double _gap = 2;
+
+  Object? _planKey;
+  ReadOnlyNoteLayout? _plan;
+  double _fittedWidth = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.appColors;
+    final scaler = MediaQuery.textScalerOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final textDirection = Directionality.of(context);
+    final defaultTextStyle = DefaultTextStyle.of(context);
+    // Text uses the ambient style's behavior first and the default widget
+    // second.
+    final textHeightBehavior =
+        defaultTextStyle.textHeightBehavior ??
+        DefaultTextHeightBehavior.maybeOf(context);
+    final boldText = MediaQuery.boldTextOf(context);
+    final lineHeightScaleFactor =
+        MediaQuery.maybeLineHeightScaleFactorOverrideOf(context);
+    final letterSpacing = MediaQuery.maybeLetterSpacingOverrideOf(context);
+    final wordSpacing = MediaQuery.maybeWordSpacingOverrideOf(context);
+    final titleStyle = defaultTextStyle.style.merge(
+      AppType.metaAction.copyWith(color: colors.textPrimary),
+    );
+    final hintStyle = defaultTextStyle.style.merge(
+      AppType.meta.copyWith(color: colors.textSecondary),
+    );
+    // The styles the Text widgets paint with; the planner measures with them.
+    final paintedTitleStyle = _resolveReadOnlyNoteStyle(
+      titleStyle,
+      boldText: boldText,
+      lineHeightScaleFactor: lineHeightScaleFactor,
+      letterSpacing: letterSpacing,
+      wordSpacing: wordSpacing,
+    );
+    final paintedHintStyle = _resolveReadOnlyNoteStyle(
+      hintStyle,
+      boldText: boldText,
+      lineHeightScaleFactor: lineHeightScaleFactor,
+      letterSpacing: letterSpacing,
+      wordSpacing: wordSpacing,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final key = (
+          widget.title,
+          widget.hint,
+          scaler,
+          constraints.maxWidth,
+          constraints.maxHeight,
+          locale,
+          textDirection,
+          paintedTitleStyle,
+          paintedHintStyle,
+          textHeightBehavior,
+        );
+        if (_plan == null || key != _planKey) {
+          _planKey = key;
+          final plan = planReadOnlyNote(
+            title: widget.title,
+            hint: widget.hint,
+            titleStyle: paintedTitleStyle,
+            hintStyle: paintedHintStyle,
+            textScaler: scaler,
+            textDirection: textDirection,
+            maxWidth: constraints.maxWidth,
+            maxHeight: constraints.maxHeight,
+            locale: locale,
+            textHeightBehavior: textHeightBehavior,
+          );
+          _plan = plan;
+          _fittedWidth = constraints.maxWidth;
+          if (plan.fitted) {
+            // Keep the title on its single line in the fallback: a title
+            // wider than the slot at the fallback scale widens the block so
+            // the fitted box shrinks it instead of ellipsizing it.
+            final titlePainter = TextPainter(
+              text: TextSpan(text: widget.title, style: paintedTitleStyle),
+              textScaler: _NoteTextScaler(scaler, plan.factor),
+              textDirection: textDirection,
+              locale: locale,
+              textHeightBehavior: textHeightBehavior,
+              maxLines: 1,
+            )..layout();
+            _fittedWidth = math.max(
+              _fittedWidth,
+              titlePainter.width.ceilToDouble(),
+            );
+            titlePainter.dispose();
+          }
+        }
+        final plan = _plan!;
+        final noteScaler = _NoteTextScaler(scaler, plan.factor);
+        final column = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.title,
+              key: const ValueKey('recording-detail-live-note-title'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textScaler: noteScaler,
+              style: titleStyle,
+            ),
+            const SizedBox(height: _gap),
+            Text(
+              widget.hint,
+              key: const ValueKey('recording-detail-live-note-hint'),
+              maxLines: plan.lines,
+              // With no line limit the hint wraps to its natural line count
+              // and the fitted box scales the block; an ellipsis overflow
+              // would cut the sentence to one line instead.
+              overflow: plan.lines == null
+                  ? TextOverflow.visible
+                  : TextOverflow.ellipsis,
+              textScaler: noteScaler,
+              style: hintStyle,
+            ),
+          ],
+        );
+        if (!plan.fitted) return column;
+        return FittedBox(
+          key: const ValueKey('recording-detail-live-note-fitted'),
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.topLeft,
+          child: SizedBox(width: _fittedWidth, child: column),
         );
       },
     );

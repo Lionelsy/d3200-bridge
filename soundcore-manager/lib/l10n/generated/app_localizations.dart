@@ -906,7 +906,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeAutoDeleteNoticeTitle.
   ///
   /// In zh, this message translates to:
-  /// **'用完删除设备录音（已开启）'**
+  /// **'用完自动清理设备录音（已开启）'**
   String get homeAutoDeleteNoticeTitle;
 
   /// No description provided for @homeAutoDeleteNoticeSummary.
@@ -918,7 +918,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeAutoDeleteNoticeMessage.
   ///
   /// In zh, this message translates to:
-  /// **'这是已有设置，不是本次更新新增的删除行为。仅当本次录音由本 App 开始并正常结束、且 Mac 本地副本完整校验通过时，才会删除设备内的这份录音。\n设备按键开始的录音、暂停过或断连过的录音一律保留；Mac 副本和文字稿始终保留。\n可在「设置 → 录音保留」关闭该功能；关闭这张卡片后不再提示。'**
+  /// **'这是已有设置，不是本次更新新增的删除行为。仅当本次录音由本 App 开始并正常结束、且 Mac 本地副本完整校验通过时，才会删除设备内的这份录音。\n设备按键开始的录音、暂停过或断连过的录音一律保留；Mac 副本和文字稿始终保留。\n可在「设置 → 录音存储与保留」关闭该功能；关闭这张卡片后不再提示。'**
   String get homeAutoDeleteNoticeMessage;
 
   /// No description provided for @homeNotificationBannerSemantics.
@@ -1144,7 +1144,7 @@ abstract class AppLocalizations {
   /// No description provided for @recordingDeviceDeleteKeptAutoDeleteDisabled.
   ///
   /// In zh, this message translates to:
-  /// **'未开启用完删除 · 设备录音已保留'**
+  /// **'未开启自动清理 · 设备录音已保留'**
   String get recordingDeviceDeleteKeptAutoDeleteDisabled;
 
   /// No description provided for @recordingDeviceDeleteKeptAckRejected.
@@ -1376,13 +1376,13 @@ abstract class AppLocalizations {
   /// No description provided for @libraryAutoDeleteEnabled.
   ///
   /// In zh, this message translates to:
-  /// **'用完删除设备录音：开'**
+  /// **'用完自动清理设备录音：开'**
   String get libraryAutoDeleteEnabled;
 
   /// No description provided for @libraryAutoDeleteDisabled.
   ///
   /// In zh, this message translates to:
-  /// **'用完删除设备录音：关'**
+  /// **'用完自动清理设备录音：关'**
   String get libraryAutoDeleteDisabled;
 
   /// No description provided for @librarySortNewest.
@@ -3815,31 +3815,31 @@ abstract class AppLocalizations {
   /// No description provided for @settingsSectionRetention.
   ///
   /// In zh, this message translates to:
-  /// **'录音保留'**
+  /// **'录音存储与保留'**
   String get settingsSectionRetention;
 
   /// No description provided for @settingsAutoDeleteTitle.
   ///
   /// In zh, this message translates to:
-  /// **'用完删除设备录音'**
+  /// **'用完自动清理设备录音'**
   String get settingsAutoDeleteTitle;
 
   /// No description provided for @settingsAutoDeleteSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'作为麦克风录完后，仅当本 App 开始并正常结束、且 Mac 本地副本完整校验通过时，才删除设备内的本次录音。设备按键开始、暂停过或断连过的录音保留；Mac 副本和文字稿保留。该开关默认开启。'**
+  /// **'由本 App 开始并正常结束的录音，在 Mac 本地副本校验完整后会自动从设备删除；设备按键开始、暂停过或断连过的录音会保留，Mac 副本和文字稿不受影响。'**
   String get settingsAutoDeleteSubtitle;
 
   /// No description provided for @settingsAutoWavTitle.
   ///
   /// In zh, this message translates to:
-  /// **'同时保留 WAV 副本'**
+  /// **'额外保存 WAV 副本'**
   String get settingsAutoWavTitle;
 
   /// No description provided for @settingsAutoWavSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'默认关闭：录音只保留原始 .opus；播放与分享按需生成 .ogg，转写由 ASR 服务处理。开启后新录音额外生成 48 kHz WAV（约 5.76 MB/分钟）。历史 WAV 仍可在「清理 WAV 副本」中删除。'**
+  /// **'开启后，新录音会额外保存一份 48 kHz WAV（约 5.76 MB/分钟），占用更多存储空间。'**
   String get settingsAutoWavSubtitle;
 
   /// No description provided for @settingsSectionAsr.
@@ -3848,28 +3848,22 @@ abstract class AppLocalizations {
   /// **'语音转文字'**
   String get settingsSectionAsr;
 
-  /// No description provided for @settingsSectionStorage.
-  ///
-  /// In zh, this message translates to:
-  /// **'本地存储'**
-  String get settingsSectionStorage;
-
   /// No description provided for @settingsLocalStorageTitle.
   ///
   /// In zh, this message translates to:
-  /// **'本地录音文件'**
+  /// **'本地录音目录'**
   String get settingsLocalStorageTitle;
 
   /// No description provided for @settingsLocalStorageSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'已导出的录音保存在本机；自动删除设备录音前，被隔离的旧文件也保留在这里。'**
+  /// **'已导出的录音保存在本机；当新录音与旧录音编号重复时，被移出的旧文件会存放在隔离目录。'**
   String get settingsLocalStorageSubtitle;
 
   /// No description provided for @settingsOpenExportsAction.
   ///
   /// In zh, this message translates to:
-  /// **'打开本地录音目录'**
+  /// **'打开目录'**
   String get settingsOpenExportsAction;
 
   /// No description provided for @settingsExportsMissing.
@@ -3917,7 +3911,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsSectionDiagnostics.
   ///
   /// In zh, this message translates to:
-  /// **'诊断'**
+  /// **'音频桥接与诊断'**
   String get settingsSectionDiagnostics;
 
   /// No description provided for @settingsSectionNotifications.
@@ -4196,12 +4190,6 @@ abstract class AppLocalizations {
   /// **'登录 macOS 后自动在菜单栏启动（使用系统登录项）。'**
   String get startupLaunchAtLoginSubtitle;
 
-  /// No description provided for @startupRefreshStatus.
-  ///
-  /// In zh, this message translates to:
-  /// **'刷新状态'**
-  String get startupRefreshStatus;
-
   /// No description provided for @startupLoginItemApprovalHint.
   ///
   /// In zh, this message translates to:
@@ -4277,13 +4265,13 @@ abstract class AppLocalizations {
   /// No description provided for @bridgeLogSubtitleExists.
   ///
   /// In zh, this message translates to:
-  /// **'用于诊断 soundcore Work 无声、helper 重启等问题'**
+  /// **'排查 soundcore Work 没有声音、音频桥接重启等问题'**
   String get bridgeLogSubtitleExists;
 
   /// No description provided for @bridgeLogSubtitleMissing.
   ///
   /// In zh, this message translates to:
-  /// **'还没有日志；桥接启动后会生成'**
+  /// **'还没有日志；音频桥接启动后会自动生成'**
   String get bridgeLogSubtitleMissing;
 
   /// No description provided for @bridgeLogCopyTail.
@@ -4301,13 +4289,13 @@ abstract class AppLocalizations {
   /// No description provided for @bridgeMonitorIdleSleepTitle.
   ///
   /// In zh, this message translates to:
-  /// **'空闲时暂停回读监听'**
+  /// **'空闲时暂停音频监听'**
   String get bridgeMonitorIdleSleepTitle;
 
   /// No description provided for @bridgeMonitorIdleSleepSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'默认开启：空闲时暂停回读监听，通常可让菜单栏麦克风指示灯熄灭；极端情况下录音开头可能延迟恢复。下次桥接启动后生效。'**
+  /// **'空闲时暂停后台音频监听，通常可让菜单栏的麦克风指示灯熄灭；极少数情况下开始录音会短暂延迟，等待监听恢复。下次音频桥接启动后生效。'**
   String get bridgeMonitorIdleSleepSubtitle;
 
   /// No description provided for @settingsDiagnosticsExportSuccess.
@@ -4337,13 +4325,25 @@ abstract class AppLocalizations {
   /// No description provided for @settingsDiagnosticsExportAction.
   ///
   /// In zh, this message translates to:
-  /// **'导出诊断包…'**
+  /// **'导出…'**
   String get settingsDiagnosticsExportAction;
+
+  /// No description provided for @settingsDiagnosticsBundleTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'故障诊断包'**
+  String get settingsDiagnosticsBundleTitle;
+
+  /// No description provided for @settingsDiagnosticsBundleSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出已脱敏的诊断信息，便于排查音频、连接或转写问题。'**
+  String get settingsDiagnosticsBundleSubtitle;
 
   /// No description provided for @settingsOpenQuarantineAction.
   ///
   /// In zh, this message translates to:
-  /// **'打开隔离目录'**
+  /// **'隔离目录'**
   String get settingsOpenQuarantineAction;
 
   /// No description provided for @settingsDeviceRecheckAction.
@@ -4351,6 +4351,24 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'重新校验并删除设备副本'**
   String get settingsDeviceRecheckAction;
+
+  /// No description provided for @settingsDeviceCleanupTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'清理设备残留录音'**
+  String get settingsDeviceCleanupTitle;
+
+  /// No description provided for @settingsDeviceCleanupSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'列出仍留在设备上的录音副本，重新校验后可逐条删除；Mac 本地副本会保留。'**
+  String get settingsDeviceCleanupSubtitle;
+
+  /// No description provided for @settingsDeviceCleanupAction.
+  ///
+  /// In zh, this message translates to:
+  /// **'清理…'**
+  String get settingsDeviceCleanupAction;
 
   /// No description provided for @settingsDeviceRecheckReasonLocalIncomplete.
   ///
@@ -4433,7 +4451,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsDeviceRecheckReasonAutoDeleteDisabled.
   ///
   /// In zh, this message translates to:
-  /// **'未开启「用完删除设备录音」'**
+  /// **'未开启「用完自动清理设备录音」'**
   String get settingsDeviceRecheckReasonAutoDeleteDisabled;
 
   /// No description provided for @settingsDeviceRecheckReasonListTimeout.
@@ -4529,7 +4547,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsDeviceRecheckStatusKeptAutoDeleteDisabled.
   ///
   /// In zh, this message translates to:
-  /// **'未开启用完删除 · 设备副本已保留'**
+  /// **'未开启自动清理 · 设备副本已保留'**
   String get settingsDeviceRecheckStatusKeptAutoDeleteDisabled;
 
   /// No description provided for @settingsDeviceRecheckStatusKeptAckRejected.
@@ -4589,7 +4607,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsDeviceRecheckUnavailableHint.
   ///
   /// In zh, this message translates to:
-  /// **'请先连接设备、开启「用完删除设备录音」，并等待录音、导出或清理结束后重试'**
+  /// **'请先连接设备、开启「用完自动清理设备录音」，并等待录音、导出或清理结束后重试'**
   String get settingsDeviceRecheckUnavailableHint;
 
   /// No description provided for @settingsDeviceRecheckResultDeleted.
@@ -5789,6 +5807,48 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'已暂停，设备仍保留本次录音'**
   String get snapshotStatusPausedKept;
+
+  /// No description provided for @snapshotStatusDeviceButtonTake.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备按键发起，请在录音豆上按键结束'**
+  String get snapshotStatusDeviceButtonTake;
+
+  /// No description provided for @snapshotStatusDeviceButtonTakePaused.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备按键发起，请在录音豆上继续或结束'**
+  String get snapshotStatusDeviceButtonTakePaused;
+
+  /// No description provided for @snapshotStatusTakeUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'录音状态待确认，请在录音豆上按键结束'**
+  String get snapshotStatusTakeUnconfirmed;
+
+  /// No description provided for @detailDeviceTakeTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备按键发起'**
+  String get detailDeviceTakeTitle;
+
+  /// No description provided for @detailDeviceTakeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'请在录音豆上按键结束，设备原文件自动保留'**
+  String get detailDeviceTakeHint;
+
+  /// No description provided for @deviceTakeReadOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'本次录音由设备按键发起，请在录音豆上操作'**
+  String get deviceTakeReadOnly;
+
+  /// No description provided for @takeUnconfirmedReadOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'录音状态待确认，请在录音豆上操作'**
+  String get takeUnconfirmedReadOnly;
 
   /// No description provided for @snapshotBridgeError.
   ///

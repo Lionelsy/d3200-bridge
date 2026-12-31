@@ -54,7 +54,7 @@ See [INSTALL.en.md](INSTALL.en.md) for full setup, upgrades, uninstallation, and
 ### Linen Cobalt Desktop Polish & Multi-Device Safety
 - **Linen Cobalt Light & Dark design system:** Warm linen light and warm charcoal dark palettes with cobalt accents, a unified transparent titlebar, macOS Source List sidebar, 8-second live input-level recording hero, two-column macOS Settings forms, and a unified inline batch-task progress strip; instant **System / Light / Dark** switching, English & Simplified Chinese UI, and 4 Settings groups (**General & Appearance / Audio & Device / Speech & Hotwords / Storage & Diagnostics**).
 - **Safe multi-device BLE binding:** Scan results sort by RSSI and display MAC suffixes plus **Paired / Unpaired / Bound to another device** badges; hardware MAC canonical ownership survives macOS BLE UUID rotation, never auto-claims nearby strangers' recorders, requires explicit confirmation for foreign bound units, and verifies serial numbers on reconnect.
-- **One-click Wi-Fi export & smart retention:** Automatically joins the recorder's SoftAP to pull recordings in bulk, verifies files before closing the hotspot, and restores your original Wi-Fi network afterward. Auto-delete removes only app-started sessions verified on disk and never touches independent hardware-button recordings.
+- **One-click Wi-Fi export & smart retention:** Automatically joins the recorder's SoftAP to pull recordings in bulk, verifies files before closing the hotspot, and restores your original Wi-Fi network afterward. Auto-cleanup removes only app-started sessions verified on disk and never touches independent hardware-button recordings (which stay strictly read-only in the app and menu bar).
 
 ---
 

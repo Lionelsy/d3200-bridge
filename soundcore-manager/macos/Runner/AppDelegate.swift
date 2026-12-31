@@ -278,7 +278,7 @@ final class MenuBarController: NSObject {
   /// True while the "更多…" footer menu is tracking. The popover already owns
   /// the status header and the transport, so `render()` hides those duplicate
   /// rows for this presentation mode. Only the footer path may set this; the
-  /// right-click path keeps `legacyMenuVisible` and the full 17-row menu.
+  /// right-click path keeps `legacyMenuVisible` and the full 21-item menu.
   private var popoverFooterMenuActive = false
 #if DEBUG
   /// Native tests have no status-item window; this lets the footer menu run
@@ -346,6 +346,7 @@ final class MenuBarController: NSObject {
   private var stopItem: NSMenuItem?
   private var separatorAfterStatus: NSMenuItem?
   private var separatorBeforeTransport: NSMenuItem?
+  private var separatorBeforeAudioProfile: NSMenuItem?
   private var candidatesSubmenu: NSMenu?
   private var candidateSlots: [NSMenuItem] = []
   private var connectOfflineItem: NSMenuItem?
@@ -549,6 +550,7 @@ final class MenuBarController: NSObject {
     menu.addItem(stopItem)
 
     menu.addItem(.separator())
+    let separatorBeforeAudioProfile = menu.items.last
     menu.addItem(makeAudioProfileMenu())
     menu.addItem(.separator())
 
@@ -574,6 +576,7 @@ final class MenuBarController: NSObject {
     self.stopItem = stopItem
     self.separatorAfterStatus = separatorAfterStatus
     self.separatorBeforeTransport = separatorBeforeTransport
+    self.separatorBeforeAudioProfile = separatorBeforeAudioProfile
     self.showWindowItem = showWindowItem
     self.quitItem = quitItem
 
@@ -1175,6 +1178,8 @@ final class MenuBarController: NSObject {
       showWindowItem?.isHidden = true
       separatorAfterStatus?.isHidden = true
       separatorBeforeTransport?.isHidden = true
+      audioProfileRootItem?.isHidden = true
+      separatorBeforeAudioProfile?.isHidden = true
     } else {
       // The five info rows above already have their content-driven values;
       // only the always-present rows and their separators need the full-menu
@@ -1187,6 +1192,8 @@ final class MenuBarController: NSObject {
       showWindowItem?.isHidden = false
       separatorAfterStatus?.isHidden = false
       separatorBeforeTransport?.isHidden = false
+      audioProfileRootItem?.isHidden = false
+      separatorBeforeAudioProfile?.isHidden = false
     }
 
     // Connection submenu separators follow the visible groups in both menu
@@ -1793,6 +1800,7 @@ extension MenuBarController {
     stopItem = nil
     separatorAfterStatus = nil
     separatorBeforeTransport = nil
+    separatorBeforeAudioProfile = nil
     candidatesSubmenu = nil
     candidateSlots = []
     connectOfflineItem = nil

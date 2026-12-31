@@ -25,6 +25,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import '../support/device_take_authority.dart';
 import '../support/fake_ble_service_base.dart';
 import '../support/notification_isolation.dart';
 
@@ -2109,7 +2110,7 @@ void main() {
   });
 }
 
-class _ScreenController extends RecorderController {
+class _ScreenController extends RecorderController with DeviceTakeAuthority {
   _ScreenController() : super(loadPersistedState: false);
 
   bool startEnabled = false;

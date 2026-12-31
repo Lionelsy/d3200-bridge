@@ -69,60 +69,23 @@ class _BridgeLogRow extends StatelessWidget {
       builder: (context, _, _) {
         final l = context.l10n;
         final exists = _file.existsSync();
-        final title = Text(l.bridgeLogTitle, style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary));
-        final subtitle = Text(
-          exists ? l.bridgeLogSubtitleExists : l.bridgeLogSubtitleMissing,
-          style: AppType.secondary.copyWith(color: context.appColors.textMuted),
-        );
-        final actions = Wrap(
-          spacing: AppSpacing.xs,
-          runSpacing: AppSpacing.sm,
-          children: [
-            TextButton(
+        return _SettingsActionRow(
+          key: const ValueKey('settings-bridge-log-row'),
+          title: l.bridgeLogTitle,
+          subtitle: exists
+              ? l.bridgeLogSubtitleExists
+              : l.bridgeLogSubtitleMissing,
+          actions: [
+            _SettingsAction(
               key: const ValueKey('settings-bridge-log-copy'),
-              style: _rowActionStyle,
+              label: l.bridgeLogCopyTail,
               onPressed: exists ? () => _copy(context) : null,
-              child: Text(l.bridgeLogCopyTail),
             ),
-            TextButton(
+            _SettingsAction(
               key: const ValueKey('settings-bridge-log-open'),
-              style: _rowActionStyle,
+              label: l.bridgeLogOpen,
               onPressed: exists ? () => _open(context) : null,
-              child: Text(l.bridgeLogOpen),
             ),
-          ],
-        );
-        // At the default text size the two actions sit at the row end, level
-        // with the title block instead of floating below the description.
-        // Large text keeps its own right-aligned line so the copy never
-        // squeezes.
-        if (MediaQuery.textScalerOf(context).scale(14) > 18) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              title,
-              const SizedBox(height: AppSpacing.xxs),
-              subtitle,
-              const SizedBox(height: AppSpacing.xs),
-              Align(alignment: Alignment.centerRight, child: actions),
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  title,
-                  const SizedBox(height: AppSpacing.xxs),
-                  subtitle,
-                ],
-              ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            actions,
           ],
         );
       },
@@ -130,20 +93,9 @@ class _BridgeLogRow extends StatelessWidget {
   }
 }
 
-class _DiagnosticsDivider extends StatelessWidget {
-  const _DiagnosticsDivider();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
-      child: Divider(height: 1, thickness: 1),
-    );
-  }
-}
-
-/// 「空闲时暂停回读监听」: persisted as `monitorSleepWhenIdle`, applied on the
-/// next bridge start.
+/// 「空闲时暂停音频监听」: persisted as `monitorSleepWhenIdle`, applied on the
+/// next bridge start. Renders the divider after its own row once loaded so
+/// the card has no empty leading divider on the first frame.
 class _MonitorSleepRow extends StatefulWidget {
   const _MonitorSleepRow();
 
@@ -202,17 +154,24 @@ class _MonitorSleepRowState extends State<_MonitorSleepRow> {
     final value = _value;
     if (value == null) return const SizedBox.shrink();
     final l = context.l10n;
-    return _SettingsSwitch(
-      key: const ValueKey('settings-monitor-idle-sleep'),
-      title: l.bridgeMonitorIdleSleepTitle,
-      subtitle: l.bridgeMonitorIdleSleepSubtitle,
-      value: value,
-      onChanged: _saving ? null : _toggle,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SettingsSwitch(
+          key: const ValueKey('settings-monitor-idle-sleep'),
+          title: l.bridgeMonitorIdleSleepTitle,
+          subtitle: l.bridgeMonitorIdleSleepSubtitle,
+          value: value,
+          onChanged: _saving ? null : _toggle,
+        ),
+        const Divider(height: AppSpacing.xxl),
+      ],
     );
   }
 }
 
-/// 本地存储 group: local recordings folder and quarantine folder actions.
+/// Local recordings directory row: opens the exports folder and its
+/// quarantine folder.
 class _StorageLocationsSection extends StatefulWidget {
   const _StorageLocationsSection({
     this.exportsDirectory,
@@ -300,50 +259,78 @@ class _StorageLocationsSectionState extends State<_StorageLocationsSection> {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          l.settingsLocalStorageTitle,
-          style: AppType.rowTitle.copyWith(color: context.appColors.textPrimary),
+    return _SettingsActionRow(
+      key: const ValueKey('settings-local-directory-row'),
+      title: l.settingsLocalStorageTitle,
+      subtitle: l.settingsLocalStorageSubtitle,
+      actions: [
+        _SettingsAction(
+          key: const ValueKey('settings-open-exports-directory'),
+          label: l.settingsOpenExportsAction,
+          onPressed: _busy ? null : _openExports,
         ),
-        const SizedBox(height: AppSpacing.xs),
-        Text(
-          l.settingsLocalStorageSubtitle,
-          style: AppType.secondary.copyWith(
-            color: context.appColors.textSecondary,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        Wrap(
-          alignment: WrapAlignment.end,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.sm,
-          children: [
-            TextButton(
-              key: const ValueKey('settings-open-exports-directory'),
-              style: _rowActionStyle,
-              onPressed: _busy ? null : _openExports,
-              child: Text(l.settingsOpenExportsAction),
-            ),
-            TextButton(
-              key: const ValueKey('settings-open-quarantine'),
-              style: _rowActionStyle,
-              onPressed: _busy ? null : _openQuarantine,
-              child: Text(l.settingsOpenQuarantineAction),
-            ),
-          ],
+        _SettingsAction(
+          key: const ValueKey('settings-open-quarantine'),
+          label: l.settingsOpenQuarantineAction,
+          onPressed: _busy ? null : _openQuarantine,
         ),
       ],
     );
   }
 }
 
-/// 诊断 group's action row: diagnostics export and the device-copy recheck
-/// dialog.
-class _DiagnosticsActions extends StatefulWidget {
-  const _DiagnosticsActions({
+/// Device copy cleanup row: opens the recheck dialog that lists device copies
+/// still kept for manual recheck and deletion.
+class _DeviceCleanupRow extends StatelessWidget {
+  const _DeviceCleanupRow();
+
+  Future<void> _openDeviceRecheck(BuildContext context) async {
+    final controller = context.read<RecorderController>();
+    final entries = <_DeviceRecheckEntry>[];
+    final seen = <int>{};
+    for (final path in List<String>.of(controller.exportedPaths)) {
+      final fileId = controller.fileIdFromPath(path);
+      if (fileId == null || !seen.add(fileId)) continue;
+      final status = controller.deviceDeleteStatusForFileId(fileId);
+      if (status == null) continue;
+      if (status.stage != DeviceDeleteStage.kept &&
+          status.stage != DeviceDeleteStage.unknown) {
+        continue;
+      }
+      final editable = ExportCatalog.editableLabelFromPath(path);
+      final label = editable.isEmpty ? p.basename(path) : editable;
+      entries.add(
+        _DeviceRecheckEntry(fileId: fileId, label: label, status: status),
+      );
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) =>
+          _DeviceRecheckDialog(controller: controller, entries: entries),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return _SettingsActionRow(
+      key: const ValueKey('settings-device-cleanup-row'),
+      title: l.settingsDeviceCleanupTitle,
+      subtitle: l.settingsDeviceCleanupSubtitle,
+      actions: [
+        _SettingsAction(
+          key: const ValueKey('settings-device-recheck'),
+          label: l.settingsDeviceCleanupAction,
+          onPressed: () => _openDeviceRecheck(context),
+        ),
+      ],
+    );
+  }
+}
+
+/// Diagnostics bundle row: exports the redacted diagnostics bundle.
+class _DiagnosticsBundleRow extends StatefulWidget {
+  const _DiagnosticsBundleRow({
     this.pickDiagnosticsDirectory,
     this.exportDiagnosticsBundle,
   });
@@ -353,10 +340,10 @@ class _DiagnosticsActions extends StatefulWidget {
   exportDiagnosticsBundle;
 
   @override
-  State<_DiagnosticsActions> createState() => _DiagnosticsActionsState();
+  State<_DiagnosticsBundleRow> createState() => _DiagnosticsBundleRowState();
 }
 
-class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
+class _DiagnosticsBundleRowState extends State<_DiagnosticsBundleRow> {
   bool _exporting = false;
 
   Future<String?> _defaultPickDirectory() {
@@ -401,63 +388,22 @@ class _DiagnosticsActionsState extends State<_DiagnosticsActions> {
     }
   }
 
-  Future<void> _openDeviceRecheck() async {
-    final controller = context.read<RecorderController>();
-    final entries = <_DeviceRecheckEntry>[];
-    final seen = <int>{};
-    for (final path in List<String>.of(controller.exportedPaths)) {
-      final fileId = controller.fileIdFromPath(path);
-      if (fileId == null || !seen.add(fileId)) continue;
-      final status = controller.deviceDeleteStatusForFileId(fileId);
-      if (status == null) continue;
-      if (status.stage != DeviceDeleteStage.kept &&
-          status.stage != DeviceDeleteStage.unknown) {
-        continue;
-      }
-      final editable = ExportCatalog.editableLabelFromPath(path);
-      final label = editable.isEmpty ? p.basename(path) : editable;
-      entries.add(
-        _DeviceRecheckEntry(fileId: fileId, label: label, status: status),
-      );
-    }
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _DeviceRecheckDialog(
-        controller: controller,
-        entries: entries,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-      child: Wrap(
-        alignment: WrapAlignment.end,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: AppSpacing.sm,
-        runSpacing: AppSpacing.sm,
-        children: [
-          TextButton(
-            key: const ValueKey('settings-export-diagnostics'),
-            style: _rowActionStyle,
-            onPressed: _exporting ? null : _exportDiagnostics,
-            child: Text(
-              _exporting
-                  ? l.wifiSheetTitleTransferring
-                  : l.settingsDiagnosticsExportAction,
-            ),
-          ),
-          TextButton(
-            key: const ValueKey('settings-device-recheck'),
-            style: _rowActionStyle,
-            onPressed: _openDeviceRecheck,
-            child: Text(l.settingsDeviceRecheckAction),
-          ),
-        ],
-      ),
+    return _SettingsActionRow(
+      key: const ValueKey('settings-diagnostics-bundle-row'),
+      title: l.settingsDiagnosticsBundleTitle,
+      subtitle: l.settingsDiagnosticsBundleSubtitle,
+      actions: [
+        _SettingsAction(
+          key: const ValueKey('settings-export-diagnostics'),
+          label: _exporting
+              ? l.wifiSheetTitleTransferring
+              : l.settingsDiagnosticsExportAction,
+          onPressed: _exporting ? null : _exportDiagnostics,
+        ),
+      ],
     );
   }
 }

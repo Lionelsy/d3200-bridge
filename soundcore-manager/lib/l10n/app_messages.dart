@@ -1255,6 +1255,16 @@ abstract final class M {
     build: (l, _) => l.statusNoPausedRecording,
   );
 
+  static final UserMessage deviceTakeReadOnly = UserMessage(
+    key: 'deviceTakeReadOnly',
+    build: (l, _) => l.deviceTakeReadOnly,
+  );
+
+  static final UserMessage takeUnconfirmedReadOnly = UserMessage(
+    key: 'takeUnconfirmedReadOnly',
+    build: (l, _) => l.takeUnconfirmedReadOnly,
+  );
+
   static final UserMessage notCharging = UserMessage(
     key: 'statusNotCharging',
     build: (l, _) => l.statusNotCharging,

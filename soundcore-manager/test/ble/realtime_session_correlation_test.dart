@@ -902,9 +902,26 @@ void main() {
       final x = _newFileId();
       final y = _newFileId();
 
-      // Gate the pull's 1A/07 in flight. The takeover can only submit its
-      // 1A/11 after the controller's 2 s wait for the abandoned pull; that
-      // frame then waits behind this in-flight write.
+      // Hold the pull in its directory probe (before any wire write) so the
+      // wire stays free for the App start: a pull started on top of a live
+      // take is refused, and a start queued behind the gated 1A/07 would miss
+      // its interactive deadline. The take must be App-owned because the user
+      // stops it below and a device-key take is read-only.
+      final dirGate = Completer<void>();
+      final dirEntered = Completer<void>();
+      var firstCall = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (_) async {
+              if (firstCall) {
+                firstCall = false;
+                if (!dirEntered.isCompleted) dirEntered.complete();
+                await dirGate.future;
+              }
+              return _root.path;
+            },
+          );
       ble.blockStartFor(x);
       unawaited(
         c.downloadFileOverBle(
@@ -914,6 +931,15 @@ void main() {
           ),
         ),
       );
+      await dirEntered.future.timeout(const Duration(seconds: 4));
+
+      // The App starts the take while the wire is still free: the probe and
+      // the 01 pass. Releasing the directory gate then puts the pull's gated
+      // 1A/07 on the wire. The takeover can only submit its 1A/11 after the
+      // controller's 2 s wait for the abandoned pull; that frame then waits
+      // behind this in-flight write.
+      expect(await c.startRecord(), isTrue);
+      dirGate.complete();
       await _until(
         () => ble.startFramesFor(x).isNotEmpty,
         reason: 'the pull 1A/07 is on the wire (gated)',
@@ -1156,10 +1182,25 @@ void main() {
       addTearDown(() => ble.releaseStartFor(a));
 
       ble.blockStartFor(a);
+      // The take is App-owned: a device-key take is read-only, so the resume
+      // below would be refused.
+      expect(await c.startRecord(), isTrue);
+      // The count below is the resume's `01`, not the start's own `01`.
+      ble.writes.clear();
       ble.emitRecordStatus(a);
       await _until(
         () => ble.startFramesFor(a).isNotEmpty,
         reason: "A's start frame is blocked in the write",
+      );
+      // A post-start announcement admits a slice while A's start is in
+      // flight; it is held as pending bytes. The take stays inactive, but it
+      // has live evidence, which is what confirms the device pause below for
+      // an App-owned take.
+      ble.emitRecordStatus(a);
+      ble.emitSlice(0, 0x11);
+      await _until(
+        () => c.realtimeState.bytesReceived == 160,
+        reason: 'the blocked start holds the slice as pending bytes',
       );
       expect(c.realtimeState.active, isFalse, reason: 'A is still starting');
 
@@ -1200,6 +1241,9 @@ void main() {
       );
       expect(c.realtimeState.finalizeReason, isNull);
 
+      // The slice admitted before the pause was written once the blocked start
+      // completed. Sending it again is a byte-identical retransmit: it must be
+      // ignored, so the export below stays at exactly 160 bytes.
       ble.emitSlice(0, 0x11);
       await _until(
         () => c.realtimeState.bytesReceived == 160,

@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import '../support/app_test_root.dart';
+import '../support/device_take_authority.dart';
 import '../support/notification_isolation.dart';
 
 final _fakeEndpoint = WifiEndpoint(
@@ -1336,7 +1337,8 @@ WifiExportPlan _planFor(int fileId, int payloadBytes) => WifiExportPlan(
   items: [WifiExportPlanItem(fileId: fileId, payloadBytes: payloadBytes)],
 );
 
-class _PendingFakeController extends RecorderController {
+class _PendingFakeController extends RecorderController
+    with DeviceTakeAuthority {
   _PendingFakeController() : super(loadPersistedState: false) {
     connected = true;
   }

@@ -282,7 +282,7 @@ class SettingsControlsController extends RecorderController {
 
 
   @override
-  Future<void> refreshLoginItemStatus() async {}
+  Future<void> refreshLoginItemStatus({bool silent = false}) async {}
 
   bool _testDisposed = false;
 

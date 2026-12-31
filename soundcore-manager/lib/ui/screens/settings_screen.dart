@@ -675,7 +675,7 @@ class _CategoryContent extends StatelessWidget {
         return [
           SectionLabel(l.settingsSectionRetention),
           SectionGroup(
-            key: const ValueKey('settings-device-retention-group'),
+            key: const ValueKey('settings-storage-group'),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -694,17 +694,15 @@ class _CategoryContent extends StatelessWidget {
                   value: s.autoGenerateWav,
                   onChanged: s.settingsReady ? c.setAutoGenerateWav : null,
                 ),
+                const Divider(height: AppSpacing.xxl),
+                _StorageLocationsSection(
+                  exportsDirectory: exportsDirectory,
+                  quarantineDirectory: quarantineDirectory,
+                  openDirectoryPath: openDirectoryPath,
+                ),
+                const Divider(height: AppSpacing.xxl),
+                const _DeviceCleanupRow(),
               ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sectionGap),
-          SectionLabel(l.settingsSectionStorage),
-          SectionGroup(
-            key: const ValueKey('settings-storage-group'),
-            child: _StorageLocationsSection(
-              exportsDirectory: exportsDirectory,
-              quarantineDirectory: quarantineDirectory,
-              openDirectoryPath: openDirectoryPath,
             ),
           ),
           const SizedBox(height: AppSpacing.sectionGap),
@@ -712,16 +710,12 @@ class _CategoryContent extends StatelessWidget {
           SectionGroup(
             key: const ValueKey('settings-diagnostics-group'),
             child: Column(
-              // Stretch keeps `_BridgeLogRow`'s width constraint (and with it
-              // the copy/open right edge) exactly as it was before the entry
-              // below was added.
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _BridgeLogRow(logFile: bridgeLogFile, health: bridgeHealth),
-                const _DiagnosticsDivider(),
                 const _MonitorSleepRow(),
-                const _DiagnosticsDivider(),
-                _DiagnosticsActions(
+                _BridgeLogRow(logFile: bridgeLogFile, health: bridgeHealth),
+                const Divider(height: AppSpacing.xxl),
+                _DiagnosticsBundleRow(
                   pickDiagnosticsDirectory: pickDiagnosticsDirectory,
                   exportDiagnosticsBundle: exportDiagnosticsBundle,
                 ),

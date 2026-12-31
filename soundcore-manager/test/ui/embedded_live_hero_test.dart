@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../support/device_take_authority.dart';
 import '../support/settings_surface_isolation.dart';
 
 Uint8List _pcm(int samples, int amplitude) {
@@ -21,7 +22,7 @@ Uint8List _pcm(int samples, int amplitude) {
   return data.buffer.asUint8List();
 }
 
-class _Controller extends RecorderController {
+class _Controller extends RecorderController with DeviceTakeAuthority {
   _Controller() : super(loadPersistedState: false) {
     connected = true;
     recording = true;

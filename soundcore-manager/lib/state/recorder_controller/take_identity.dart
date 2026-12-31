@@ -13,6 +13,7 @@ extension _RecorderControllerTakeIdentity on RecorderController {
     }
     final restored = _takeIdentity.latestResumableAppTake();
     if (restored == null) return;
+    _restoredTakeControlProven = false;
     _restoredTake = restored;
     // The restored identity already exists in the journal; a cold-start
     // inventory may supply its duration. `Duration.zero` keeps the
@@ -458,6 +459,84 @@ extension _RecorderControllerTakeIdentity on RecorderController {
     stderr.writeln(
       '[MicMode] adopt device take after App stop: token $deviceToken '
       'file ${fileId ?? "-"}',
+    );
+  }
+
+  /// File the positive [token] is held for when no in-memory App take owns it.
+  ///
+  /// Only the long-pause memo and the journal-restored take hold such a token,
+  /// and both name the file they belong to. A probe-timeout start holds nothing
+  /// and yields null: its first file cannot be told from a device-button take.
+  int? _heldTakeFileFor(int token) {
+    if (token <= 0) return null;
+    final memo = _pausedAppTakeMemo;
+    if (memo != null && memo.token == token) return memo.fileId;
+    final restored = _restoredTake;
+    if (restored != null && restored.token == token) return restored.fileId;
+    return null;
+  }
+
+  /// Replaces a held App take (positive token, no `_AppTake`) with the device
+  /// take that superseded it while its stop was not observed.
+  ///
+  /// This is a take boundary: every live-start attempt bound to the held token
+  /// is invalidated, and a queued request for that token is dropped, so a stale
+  /// attempt parked on an await cannot resume afterwards and open the held file
+  /// fresh under the superseded token. The held take ends as `superseded` (so
+  /// the journal cannot offer it again and nothing here can create delete
+  /// ownership) and the new take gets a device token: no control proven for the
+  /// held take can reach it. The adopting file is never in the new take's
+  /// pre-start ledger (it is this take's own first live file); the held file is
+  /// recorded explicitly as pre-start.
+  void _adoptDeviceTakeOverHeldTake({
+    required int fileId,
+    required int heldFileId,
+  }) {
+    final heldToken = _takeToken;
+    _liveStartGeneration++;
+    if (_liveStartQueuedToken == heldToken) {
+      _liveStartQueuedFileId = null;
+      _liveStartQueuedToken = null;
+    }
+    // Snapshot before the held take is retired: its file and the current
+    // observation predate the take replacing it. The adopting file is this
+    // take's own first live file even when a page or the in-flight start
+    // already recorded it, so it never joins the new take's ledger; the held
+    // file is added explicitly for a holder without an in-memory recording.
+    final preStartIds = _coldPreStartSnapshot(extra: <int?>[heldFileId])
+      ..remove(fileId);
+    if (heldToken != null) {
+      _finishOrphanToken(
+        heldToken,
+        phase: TakePhase.superseded,
+        fileId: heldFileId,
+      );
+    }
+    if (_pausedAppTakeMemo?.token == heldToken) _pausedAppTakeMemo = null;
+    if (heldToken != null && _restoredTake?.token == heldToken) {
+      _restoredTake = null;
+    }
+    _invalidateControlProof();
+    _clearAppDeviceTakeOpenForCurrentDevice();
+    _resumeHint = null;
+    _clearTransportObservation();
+    _takeToken = _mintDeviceToken(
+      owner: TakeOwner.device,
+      preStartIds: preStartIds,
+    );
+    final deviceToken = _takeToken!;
+    _journalTake(
+      token: deviceToken,
+      owner: TakeOwner.device,
+      phase: TakePhase.starting,
+      fileId: fileId,
+    );
+    // The held take's pause claim, live-evidence latch, App pause epoch and
+    // stop fallback end with it.
+    _resetTakeScopedLatches();
+    stderr.writeln(
+      '[MicMode] device take $fileId replaces held take $heldFileId: '
+      'token $deviceToken',
     );
   }
 

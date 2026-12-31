@@ -15,7 +15,7 @@ soundcore Work --BLE--> macOS App --PCM 48k/16bit/mono--> 127.0.0.1:17890
 - 输出：只查找 HAL 插件 `io.github.lionelsy.d3200mic.driver`（`D3200Mic.driver`）内名为 `soundcore Work` 的设备；插件未装或无该设备时打印 `device not found` 并以 1 退出，不回退到插件外同名设备。位置参数只覆盖名称，不改变插件过滤。
 - `--parent-pid <pid>`：父进程消失时 helper 自行退出，避免占用虚拟设备。
 - `--profile far|shirt|close|off`：初始声场模式；`off` 旁路 DSP。`--profile-file <path>` 监听 JSON 所在目录的写入/改名/删除事件（约 50 ms 合并、≤15 s 兜底轮询）热切换声场，不重启桥接；写入方须用同目录临时文件 + rename 原子替换。
-- `--monitor-idle-sleep`：可选；App 默认传入（配置键 `monitorSleepWhenIdle` 默认开启，可在设置 → 诊断关闭）。空闲 20 s 后暂停回读监听并释放 `AVAudioEngine`，来音频时重建唤醒，唤醒失败则本进程余下时间禁用休眠；独立运行默认不传，保持常开。
+- `--monitor-idle-sleep`：可选；App 默认传入（配置键 `monitorSleepWhenIdle` 默认开启，可在设置 → 存储与诊断 → 音频桥接与诊断 →「空闲时暂停音频监听」关闭）。空闲 20 s 后暂停回读监听并释放 `AVAudioEngine`，来音频时重建唤醒，唤醒失败则本进程余下时间禁用休眠；独立运行默认不传，保持常开。
 - `--self-test`：不依赖 CoreAudio 的逻辑自检（含队列、休眠、预卷、DSP facade 与漏读脉冲追踪器）。
 
 ## 构建与调试
