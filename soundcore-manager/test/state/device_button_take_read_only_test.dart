@@ -374,8 +374,7 @@ void main() {
     await _startAppTakeLive(c, ble, store, id);
     await _reconnectAndProve(c, ble, id);
 
-    ble.emitConnection(false);
-    await _until(() => !c.connected, reason: 'second passive drop');
+    await _dropAndSettleStop(c, ble, reason: 'second passive drop');
     ble.emitConnection(true);
     await _until(() => c.connected, reason: 'second reconnect');
     // 无 fileId 的 0x18/0x82 status 1：仍是这笔 App take（保留原 token）。
@@ -420,8 +419,7 @@ void main() {
       await _startAppTakeLive(c, ble, store, id);
       await _feed(c, ble, const [0]);
 
-      ble.emitConnection(false);
-      await _until(() => !c.connected, reason: 'passive drop');
+      await _dropAndSettleStop(c, ble, reason: 'passive drop');
       ble.emitConnection(true);
       await _until(() => c.connected, reason: 'reconnect');
       final listRequestsBefore = ble.listRequests;
@@ -466,8 +464,7 @@ void main() {
       expect(c.recording, isTrue);
 
       // 下一次链路上的无 fileId status 1 没有 token 可继承：mint 设备 token。
-      ble.emitConnection(false);
-      await _until(() => !c.connected, reason: 'second passive drop');
+      await _dropAndSettleStop(c, ble, reason: 'second passive drop');
       ble.emitConnection(true);
       await _until(() => c.connected, reason: 'second reconnect');
       ble.emitStatus(1);
@@ -805,8 +802,7 @@ void main() {
       final c = _controller(ble, store: store);
       final id = _newFileId();
       await _startAppTakeLive(c, ble, store, id);
-      ble.emitConnection(false);
-      await _until(() => !c.connected);
+      await _dropAndSettleStop(c, ble, reason: 'passive drop');
       ble.emitConnection(true);
       await _until(() => c.connected);
       expect(c.deviceTakeMayBeOpen, isTrue);
@@ -997,8 +993,7 @@ Future<void> _reconnectAndProve(
   ButtonBle ble,
   int fileId,
 ) async {
-  ble.emitConnection(false);
-  await _until(() => !c.connected, reason: 'passive drop');
+  await _dropAndSettleStop(c, ble, reason: 'passive drop');
   ble.emitConnection(true);
   await _until(() => c.connected, reason: 'reconnect');
   _emitDeviceInfo(ble, recording: true);

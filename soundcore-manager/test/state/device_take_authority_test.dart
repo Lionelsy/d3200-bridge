@@ -309,8 +309,7 @@ void main() {
     expect(_controlPayloads(ble.writes), contains(2));
 
     // 断连重连：暂停中的 App take 保持暂停，token 仍是正的。
-    ble.emitConnection(false);
-    await _until(() => !c.connected, reason: 'passive drop while paused');
+    await _dropAndSettleStop(c, ble, reason: 'passive drop while paused');
     ble.emitConnection(true);
     await _until(() => c.connected, reason: 'reconnect');
     expect(c.recordingPaused, isTrue);
@@ -363,8 +362,7 @@ void main() {
         await _feed(c, ble, const [0]);
 
         // 第一次断连重连：device_info recording=true 只是让录音重新可见，未证明前只读。
-        ble.emitConnection(false);
-        await _until(() => !c.connected, reason: 'first drop');
+        await _dropAndSettleStop(c, ble, reason: 'first drop');
         ble.emitConnection(true);
         await _until(() => c.connected, reason: 'first reconnect');
         _emitDeviceInfo(ble, recording: true);
@@ -389,8 +387,7 @@ void main() {
         expect(c.shutdownMayNeedStop, isTrue);
 
         // 第二次断连重连：证明不跨链路。device_info 让录音重新可见，但只读。
-        ble.emitConnection(false);
-        await _until(() => !c.connected, reason: 'second drop');
+        await _dropAndSettleStop(c, ble, reason: 'second drop');
         ble.emitConnection(true);
         await _until(() => c.connected, reason: 'second reconnect');
         _emitDeviceInfo(ble, recording: true);
@@ -450,8 +447,7 @@ void main() {
         await _startAppTakeLive(c, ble, store, id);
         await _feed(c, ble, const [0]);
 
-        ble.emitConnection(false);
-        await _until(() => !c.connected, reason: 'first drop');
+        await _dropAndSettleStop(c, ble, reason: 'first drop');
         ble.emitConnection(true);
         await _until(() => c.connected, reason: 'first reconnect');
         _emitDeviceInfo(ble, recording: true);
@@ -466,8 +462,7 @@ void main() {
         );
         expect(c.canControlActiveTake, isTrue);
 
-        ble.emitConnection(false);
-        await _until(() => !c.connected, reason: 'second drop');
+        await _dropAndSettleStop(c, ble, reason: 'second drop');
         ble.emitConnection(true);
         await _until(() => c.connected, reason: 'second reconnect');
         ble.emitStatus(1);
@@ -546,8 +541,7 @@ void main() {
     );
 
     // 断连后走生产 connect()：device_info recording=true 先于清单到达。
-    ble.emitConnection(false);
-    await _until(() => !c.connected, reason: 'passive drop');
+    await _dropAndSettleStop(c, ble, reason: 'passive drop');
     expect(c.recording, isFalse);
     ble
       ..deviceInfoRecording = true
@@ -830,8 +824,7 @@ void main() {
     await _feed(c, ble, const [0]);
 
     // 第一次断连重连：device_info recording=true 让录音重新可见，未证明前只读。
-    ble.emitConnection(false);
-    await _until(() => !c.connected, reason: 'first drop');
+    await _dropAndSettleStop(c, ble, reason: 'first drop');
     ble.emitConnection(true);
     await _until(() => c.connected, reason: 'first reconnect');
     _emitDeviceInfo(ble, recording: true);
@@ -872,8 +865,7 @@ void main() {
     expect(c.canStopRecording, isTrue);
 
     // 再次断连重连：证明不跨链路，只读；暂停与结束不写控制帧。
-    ble.emitConnection(false);
-    await _until(() => !c.connected, reason: 'second drop');
+    await _dropAndSettleStop(c, ble, reason: 'second drop');
     ble.emitConnection(true);
     await _until(() => c.connected, reason: 'second reconnect');
     _emitDeviceInfo(ble, recording: true);
@@ -922,12 +914,7 @@ void main() {
     await _feed(c, ble, const [0]);
 
     // 第一次断连重连：device_info recording=true 让录音重新可见，未证明前只读。
-    ble.emitConnection(false);
-    await _until(() => !c.connected, reason: 'first drop');
-    await _until(
-      () => !c.realtimeState.active && c.realtimeState.finalizeReason == 'stop',
-      reason: 'the dropped stream finalizes while still disconnected',
-    );
+    await _dropAndSettleStop(c, ble, reason: 'first drop');
     ble.emitConnection(true);
     await _until(() => c.connected, reason: 'first reconnect');
     _emitDeviceInfo(ble, recording: true);
@@ -2264,8 +2251,7 @@ void main() {
       final c = _controller(ble, store: store, device: _device());
       final id = _newFileId();
       await _startAppTakeLive(c, ble, store, id);
-      ble.emitConnection(false);
-      await _until(() => !c.connected);
+      await _dropAndSettleStop(c, ble, reason: 'passive drop');
       ble.emitConnection(true);
       await _until(() => c.connected);
       expect(c.deviceTakeMayBeOpen, isTrue);
@@ -3058,6 +3044,23 @@ Future<void> _expectDeviceTakeReplacedHeld(
   expect(snap.canPause, isFalse);
   expect(snap.canResume, isFalse);
   expect(snap.canStop, isFalse);
+}
+
+/// 断连后等被丢弃的实时会话在断链期间送出 stop final，再允许重连。
+///
+/// 生产里重连要经过扫描，收尾总在断链期间完成；测试若立刻重连，收尾的
+/// final 可能落到重连之后，把 App take 当成没有 1A0A 的结束而丢掉 token。
+Future<void> _dropAndSettleStop(
+  RecorderController c,
+  FakeBleServiceBase ble, {
+  required String reason,
+}) async {
+  ble.emitConnection(false);
+  await _until(() => !c.connected, reason: reason);
+  await _until(
+    () => !c.realtimeState.active && c.realtimeState.finalizeReason == 'stop',
+    reason: 'the dropped stream finalizes while still disconnected',
+  );
 }
 
 /// `0x18/0x82` 控制帧（01 开始/继续、02 暂停、00 结束）。
