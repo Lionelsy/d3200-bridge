@@ -4,17 +4,17 @@
 
 [English](README.en.md) · [安装指南](INSTALL.md) · [文档索引](docs/README.md) · [从源码构建](docs/install-from-source.md) · [更新日志](CHANGELOG.md)
 
-[![Release v1.9.0 · macOS 14+ Apple Silicon](https://img.shields.io/badge/release-v1.9.0%20%C2%B7%20macOS%2014%2B%20Apple%20Silicon-2E5AD8)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.9.0) [![legacy v1.3.0 · macOS 12+ universal](https://img.shields.io/badge/legacy-v1.3.0%20%C2%B7%20macOS%2012%2B%20universal-555555)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.md#gatekeeper-放行) [![License: MIT + GPL-3.0-only](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only-555555)](#许可与声明)
+[![Release v1.10.0 · macOS 14+ Apple Silicon](https://img.shields.io/badge/release-v1.10.0%20%C2%B7%20macOS%2014%2B%20Apple%20Silicon-2E5AD8)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.10.0) [![legacy v1.3.0 · macOS 12+ universal](https://img.shields.io/badge/legacy-v1.3.0%20%C2%B7%20macOS%2012%2B%20universal-555555)](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0) [![pkg unsigned | ad-hoc app/driver](https://img.shields.io/badge/pkg-unsigned%20%7C%20ad--hoc%20app%2Fdriver-C43C3F)](INSTALL.md#gatekeeper-放行) [![License: MIT + GPL-3.0-only](https://img.shields.io/badge/license-MIT%20%2B%20GPL--3.0--only-555555)](#许可与声明)
 
 > **非官方说明**：本项目为第三方社区开源工具，与 Anker Innovations、soundcore 及字节跳动 / 飞书（Lark）没有任何隶属、授权或背书关系。
 >
-> **平台与签名**：最新 **`v1.9.0`** 仅支持 **Apple Silicon（M 系列）+ macOS 14.0+**；Intel Mac 或 macOS 12/13 请使用 legacy [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（universal，不含本地转写引擎）。安装包由 GitHub Actions 自动构建，**未签名、未公证**，首次打开如遇 Gatekeeper 拦截请按 [INSTALL.md](INSTALL.md#gatekeeper-放行) 放行（不要关闭 SIP 或 Gatekeeper）。
+> **平台与签名**：最新 **`v1.10.0`** 仅支持 **Apple Silicon（M 系列）+ macOS 14.0+**；Intel Mac 或 macOS 12/13 请使用 legacy [`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（universal，不含本地转写引擎）。安装包由 GitHub Actions 自动构建，**未签名、未公证**，首次打开如遇 Gatekeeper 拦截请按 [INSTALL.md](INSTALL.md#gatekeeper-放行) 放行（不要关闭 SIP 或 Gatekeeper）。
 
 ---
 
 ## 快速开始
 
-1. **下载安装包**：前往 [v1.9.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.9.0) 下载 **`D3200Bridge-Installer.pkg`**（同时安装 App 与虚拟麦克风驱动）。推荐一并下载 `SHA256SUMS.txt` 校验：
+1. **下载安装包**：前往 [v1.10.0 Release](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.10.0) 下载 **`D3200Bridge-Installer.pkg`**（同时安装 App 与虚拟麦克风驱动）。推荐一并下载 `SHA256SUMS.txt` 校验：
    ```bash
    shasum -a 256 -c --ignore-missing SHA256SUMS.txt
    ```
@@ -82,7 +82,7 @@
 
 | 版本 | 适用设备与系统 | 说明 |
 |---|---|---|
-| **`v1.9.0`（最新）** | Apple Silicon（M 系列）+ **macOS 14.0+** | Linen Cobalt 双模式界面与排版升级、Wi-Fi 导出 MAC 归属修复、统一批量任务进度条与逐段复制 |
+| **`v1.10.0`（最新）** | Apple Silicon（M 系列）+ **macOS 14.0+** | Linen Cobalt 原生菜单栏弹出面板改版与桌面精修、设置页重构、物理按键录音只读保护与录音期 WAV 统计修复 |
 | **[`v1.3.0`](https://github.com/lionelsy/d3200-bridge/releases/tag/v1.3.0)（Legacy）** | Intel Mac 或 **macOS 12 / 13**（universal） | 仅含蓝牙录音与虚拟麦克风，不含 `pcm2text` 本地转写 |
 
 普通用户通过 `.pkg` 安装不需要 Xcode 或 Flutter，仅安装/卸载驱动需要管理员密码；如需自行编译请看 [从源码构建](docs/install-from-source.md)。本项目仅支持 macOS。

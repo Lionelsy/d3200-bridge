@@ -34,8 +34,8 @@
  Upstream source: https://github.com/ExistentialAudio/BlackHole (0.7.1, 6008d29)
  Modified version source: this repository, blackhole-src/ (the complete
  corresponding source and packaging scripts; the current source version
- 1.9.0+21 is prepared for release as tag v1.9.0; 1.8.0+20 was released as
- tag v1.8.0; 1.7.1+19 was released as
+ 1.10.0+22 is prepared for release as tag v1.10.0; 1.9.0+21 was released as
+ tag v1.9.0; 1.8.0+20 was released as tag v1.8.0; 1.7.1+19 was released as
  tag v1.7.1 (superseding unreleased tag v1.7.0 / 1.7.0+18); 1.6.0+17 was
  released as tag v1.6.0; 1.5.0+16 was released as tag v1.5.0; 1.4.0+15 was
  released as tag v1.4.0; 1.3.0+14 was released as tag v1.3.0, and the first
